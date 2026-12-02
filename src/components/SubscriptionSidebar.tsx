@@ -1,4 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
+import { ContextMenu } from "@astryxdesign/core/ContextMenu";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import {
   Copy,
@@ -116,15 +117,41 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
 
       {ready ? (
         <div className="topic-all-wrapper">
-          <button
-            type="button"
-            className={`topic-all-row${selection === null ? " is-selected" : ""}`}
-            onClick={() => onSelectScope(null)}
+          <ContextMenu
+            label="全部主题操作"
+            className="explorer-context-menu"
+            triggerAs="div"
+            size="sm"
+            menuWidth={160}
+            items={[
+              {
+                label: "查看全部消息",
+                icon: <Layers size={14} aria-hidden="true" />,
+                onClick: () => onSelectScope(null),
+              },
+              { type: "divider" },
+              {
+                label: t("topics.newSub"),
+                icon: <Plus size={14} aria-hidden="true" />,
+                onClick: () => onCreateSubscription(0),
+              },
+              {
+                label: t("topics.newFolder"),
+                icon: <FolderPlus size={14} aria-hidden="true" />,
+                onClick: () => onCreateFolder(0),
+              },
+            ]}
           >
-            <Layers size={14} strokeWidth={1.6} className="explorer-row-icon" aria-hidden="true" />
-            <span className="topic-all-label">{t("topics.all")}</span>
-            <span className="tree-count-pill">{deferredMessages.length}</span>
-          </button>
+            <button
+              type="button"
+              className={`topic-all-row${selection === null ? " is-selected" : ""}`}
+              onClick={() => onSelectScope(null)}
+            >
+              <Layers size={14} strokeWidth={1.6} className="explorer-row-icon" aria-hidden="true" />
+              <span className="topic-all-label">{t("topics.all")}</span>
+              <span className="tree-count-pill">{deferredMessages.length}</span>
+            </button>
+          </ContextMenu>
         </div>
       ) : null}
 

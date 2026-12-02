@@ -14,7 +14,13 @@ import type { SubscriptionDialogRequest } from "./components/SubscriptionDialog"
 import { SubscriptionSidebar } from "./components/SubscriptionSidebar";
 import { WindowControls } from "./components/WindowControls";
 import { useI18n } from "./lib/i18n";
-import { formatJsonPayload, generateDefaultClientId, isConcretePublishTopic } from "./lib/mqttTopic";
+import {
+  collectFolderSubscriptions,
+  formatJsonPayload,
+  generateDefaultClientId,
+  isConcretePublishTopic,
+  matchesTopicFilter,
+} from "./lib/mqttTopic";
 import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
 import type { AppSettings } from "./lib/settings";
 import type { ConnectionStatus, MqttMessage, PublishDraft } from "./lib/types";
@@ -882,9 +888,38 @@ export function App({
 
   async function handleClearMessages() {
     if (!selectedConnection) return;
+    const connId = selectedConnection.id;
+
+    let scopeFilters: string[] | null = null;
+    let successText = "已清空全部消息";
+
+    if (topicSelection?.kind === "entry") {
+      const sub = topicCatalog.subscriptions.find((item) => item.id === topicSelection.id);
+      if (!sub) return;
+      scopeFilters = [sub.topicFilter];
+      successText = "已清空当前主题消息";
+    } else if (topicSelection?.kind === "folder") {
+      const subs = collectFolderSubscriptions(
+        topicSelection.id,
+        topicCatalog.folders,
+        topicCatalog.subscriptions,
+      );
+      scopeFilters = subs.map((item) => item.topicFilter);
+      successText = "已清空当前目录消息";
+    }
+
+    if (scopeFilters !== null && scopeFilters.length === 0) {
+      showToast({ body: "当前目录下暂无订阅主题", uniqueID: "clear-messages-empty" });
+      return;
+    }
+
     if (hasRuntime) {
       try {
-        await MQTT.clearMessages(selectedConnection.id);
+        if (scopeFilters === null) {
+          await MQTT.clearMessages(connId);
+        } else {
+          await MQTT.clearMessagesByTopicFilters(connId, scopeFilters);
+        }
       } catch (err) {
         showToast({
           body: err instanceof Error ? err.message : "清空消息失败",
@@ -894,9 +929,32 @@ export function App({
         return;
       }
     }
-    setMessagesByConn((prev) => ({ ...prev, [selectedConnection.id]: [] }));
-    showToast({ body: "已清空当前连接消息记录", uniqueID: "clear-messages" });
+
+    if (scopeFilters === null) {
+      setMessagesByConn((prev) => ({ ...prev, [connId]: [] }));
+    } else {
+      const filtersToRemove = scopeFilters;
+      setMessagesByConn((prev) => ({
+        ...prev,
+        [connId]: (prev[connId] ?? []).filter(
+          (msg) => !filtersToRemove.some((filter) => matchesTopicFilter(msg.topic, filter)),
+        ),
+      }));
+    }
+    showToast({ body: successText, uniqueID: "clear-messages" });
   }
+
+  const handleFilterByTopic = useCallback(
+    (topic: string): boolean => {
+      const exactSub = topicCatalog.subscriptions.find((sub) => sub.topicFilter === topic);
+      if (exactSub) {
+        setTopicSelection({ kind: "entry", id: exactSub.id });
+        return true;
+      }
+      return false;
+    },
+    [topicCatalog.subscriptions],
+  );
 
   function handlePreviewExport(): string {
     const topicFolders: TopicFolder[] = [];
@@ -1157,6 +1215,7 @@ export function App({
                       onClearMessages={() => void handleClearMessages()}
                       isReceivePaused={isReceivePaused}
                       onToggleReceivePaused={handleToggleReceivePaused}
+                      onFilterByTopic={handleFilterByTopic}
                       defaultMessageDisplay={settings.defaultMessageDisplay}
                       publishOpen={!publishPanel.isCollapsed}
                       onTogglePublish={(open) => (open ? publishPanel.expand() : publishPanel.collapse())}

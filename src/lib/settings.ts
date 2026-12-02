@@ -12,6 +12,7 @@ export interface AppSettings {
   defaultMessageDisplay: DefaultMessageDisplay;
   maxMessages: number;
   unlimitedMessages: boolean;
+  developerMode: boolean;
 }
 
 export const SETTINGS_STORAGE_KEY = "mqtt-pilot.settings.v1";
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultMessageDisplay: "expanded",
   maxMessages: 500,
   unlimitedMessages: false,
+  developerMode: false,
 };
 
 export const FALLBACK_UI_FONTS = [
@@ -92,6 +94,10 @@ export function loadSettings(): AppSettings {
         typeof parsed.unlimitedMessages === "boolean"
           ? parsed.unlimitedMessages
           : DEFAULT_SETTINGS.unlimitedMessages,
+      developerMode:
+        typeof parsed.developerMode === "boolean"
+          ? parsed.developerMode
+          : DEFAULT_SETTINGS.developerMode,
     };
   } catch {
     return {

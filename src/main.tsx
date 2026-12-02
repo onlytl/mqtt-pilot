@@ -3,6 +3,7 @@ import enUS from "@astryxdesign/core/locales/en.generated.js";
 import zhCN from "@astryxdesign/core/locales/zh-CN.generated.js";
 import { Theme } from "@astryxdesign/core/theme";
 import { ToastViewport } from "@astryxdesign/core/Toast";
+import { isMyGo } from "mygo-runtime";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -14,6 +15,7 @@ import {
   saveSettings,
   type AppSettings,
 } from "./lib/settings";
+import { System } from "./mygo";
 
 // Astryx ships precompiled styles. The generated theme module adds its CSS and fonts.
 import "@astryxdesign/core/reset.css";
@@ -45,6 +47,53 @@ function ThemedWorkspace() {
     docEl.style.setProperty("--app-message-font", resolveMessageFontCss(settings.messageFont));
     docEl.lang = settings.language;
   }, [settings.animationsEnabled, settings.uiFont, settings.messageFont, settings.language]);
+
+  // Sync developer mode to Go runtime, handle F12/Ctrl+Shift+I, and guard web context menu.
+  useEffect(() => {
+    const inDesktop = isMyGo();
+    if (inDesktop) {
+      void System.setDeveloperMode(settings.developerMode).catch(() => {});
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const isDevShortcut =
+        event.key === "F12" ||
+        ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "i");
+      if (!isDevShortcut) return;
+
+      if (!settings.developerMode) {
+        event.preventDefault();
+        return;
+      }
+      if (inDesktop) {
+        event.preventDefault();
+        void System.toggleDevTools().catch(() => {});
+      }
+    };
+
+    const onContextMenu = (event: MouseEvent) => {
+      if (inDesktop || settings.developerMode) return;
+      const target = event.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target?.closest('input, textarea, [contenteditable="true"], .cm-content'),
+      );
+      const hasSelection = Boolean(window.getSelection()?.toString().trim());
+      if (!isEditable && !hasSelection) {
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    if (!inDesktop) {
+      window.addEventListener("contextmenu", onContextMenu);
+    }
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (!inDesktop) {
+        window.removeEventListener("contextmenu", onContextMenu);
+      }
+    };
+  }, [settings.developerMode]);
 
   const localeEntry =
     SUPPORTED_LOCALES.find((item) => item.code === settings.language) ?? SUPPORTED_LOCALES[0]!;

@@ -153,6 +153,8 @@ export const Subscriptions = {
 export const MQTT = {
   /** ClearMessages deletes all persisted messages for connectionID. */
   clearMessages: bind<[number], void>("MQTT.ClearMessages", (connectionID: number) => [connectionID]),
+  /** ClearMessagesByTopicFilters deletes persisted messages for connectionID matching any filter in filters. */
+  clearMessagesByTopicFilters: bind<[number, string[]], void>("MQTT.ClearMessagesByTopicFilters", (connectionID: number, filters: string[]) => [connectionID, filters]),
   /** CloseAll disconnects every active MQTT session during application shutdown. */
   closeAll: bind<[], void>("MQTT.CloseAll", () => []),
   /** Connect establishes a live MQTT connection and subscribes all saved topic filters for connectionID. */
@@ -173,16 +175,24 @@ export const MQTT = {
   syncSubscription: bind<[number, string, string, number], void>("MQTT.SyncSubscription", (connectionID: number, oldFilter: string, newFilter: string, qos: number) => [connectionID, oldFilter, newFilter, qos]),
 } as const;
 
-/** System exposes platform metadata, installed fonts, and workspace backup import/export. */
+/** System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls. */
 export const System = {
   /** ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON. */
   exportWorkspace: bind<[], string>("System.ExportWorkspace", () => []),
   /** ImportWorkspace imports folders, connections, topic folders, and subscriptions from an exported JSON bundle. */
   importWorkspace: bind<[string], ImportResult>("System.ImportWorkspace", (rawJSON: string) => [rawJSON]),
+  /** IsDevToolsOpen reports whether the native WebView developer console is currently open. */
+  isDevToolsOpen: bind<[], boolean>("System.IsDevToolsOpen", () => []),
   /** ListSystemFonts returns sorted unique font family names installed on the host OS. */
   listSystemFonts: bind<[], string[]>("System.ListSystemFonts", () => []),
+  /** OpenDevTools opens the native WebView developer console when developer mode is enabled. */
+  openDevTools: bind<[], void>("System.OpenDevTools", () => []),
+  /** SetDeveloperMode enables or disables developer tools access; disabling closes any open inspector. */
+  setDeveloperMode: bind<[boolean], void>("System.SetDeveloperMode", (enabled: boolean) => [enabled]),
   /** SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy. */
   supportInfo: bind<[], SupportInfo>("System.SupportInfo", () => []),
+  /** ToggleDevTools toggles the native WebView developer console when developer mode is enabled. */
+  toggleDevTools: bind<[], boolean>("System.ToggleDevTools", () => []),
 } as const;
 
 // ---- Events ----

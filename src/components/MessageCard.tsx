@@ -133,6 +133,10 @@ function getFormattedPayload(
   return entry;
 }
 
+export function formatMessageForCopy(msg: MqttMessage, format: PayloadFormat): string {
+  return getFormattedPayload(msg, format, true).text;
+}
+
 function getTokenClassName(type: JsonToken["type"]): string | undefined {
   switch (type) {
     case "key":
@@ -209,6 +213,7 @@ export const MessageCard = memo(function MessageCard({
 
   return (
     <article
+      data-message-id={msg.id}
       className={`message-card ${isReceived ? "is-received" : "is-published"}${
         isCollapsed ? " is-collapsed" : ""
       }`}

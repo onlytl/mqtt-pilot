@@ -1,5 +1,6 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
+import { ContextMenu, type ContextMenuOption } from "@astryxdesign/core/ContextMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { ResizeHandle, type ResizableRegion } from "@astryxdesign/core/Resizable";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -13,6 +14,7 @@ import {
   ArrowUp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Copy,
   Folder,
   Hash,
   Layers,
@@ -42,7 +44,7 @@ import type {
 } from "../lib/types";
 import type { Connection, SubscriptionCatalog } from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
-import { MessageCard } from "./MessageCard";
+import { formatMessageForCopy, MessageCard } from "./MessageCard";
 import { PublishPanel } from "./PublishPanel";
 import { VirtualMessageList } from "./VirtualMessageList";
 
@@ -58,6 +60,7 @@ interface MessagePaneProps {
   onClearMessages: () => void;
   isReceivePaused: boolean;
   onToggleReceivePaused: (paused: boolean) => void;
+  onFilterByTopic?: (topic: string) => boolean;
   defaultMessageDisplay: DefaultMessageDisplay;
   publishOpen: boolean;
   onTogglePublish: (open: boolean) => void;
@@ -88,6 +91,7 @@ export function MessagePane({
   onClearMessages,
   isReceivePaused,
   onToggleReceivePaused,
+  onFilterByTopic,
   defaultMessageDisplay,
   publishOpen,
   onTogglePublish,
@@ -113,6 +117,10 @@ export function MessagePane({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isScrolledAway, setIsScrolledAway] = useState(false);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
+  const [streamMenuTarget, setStreamMenuTarget] = useState<{
+    messageId: string | null;
+    selectedText: string;
+  }>({ messageId: null, selectedText: "" });
 
   // Sync when the user changes the default message display setting.
   useEffect(() => {
@@ -230,11 +238,11 @@ export function MessagePane({
     setExpandedLongIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  function handleToggleCollapseAll() {
+  const handleToggleCollapseAll = useCallback(() => {
     const nextDefault = !allCollapsed;
     setDefaultCollapsed(nextDefault);
     setCollapseOverrides({});
-  }
+  }, [allCollapsed]);
 
   function resetFilters() {
     setSearch("");
@@ -292,6 +300,137 @@ export function MessagePane({
     ],
   );
 
+  const hasScopeFilter = Boolean(activeSubscription || activeFolder);
+  const clearActionLabel = activeSubscription
+    ? "清空当前主题消息"
+    : activeFolder
+      ? "清空当前目录消息"
+      : "清空全部消息";
+
+  const streamMenuItems = useMemo<ContextMenuOption[]>(() => {
+    const items: ContextMenuOption[] = [];
+    if (streamMenuTarget.selectedText) {
+      items.push({
+        label: "复制选中文本",
+        icon: <Copy size={14} aria-hidden="true" />,
+        onClick: () => {
+          void navigator.clipboard?.writeText(streamMenuTarget.selectedText).then(
+            () => showToast({ body: "已复制选中文本", uniqueID: "copy-sel-ok" }),
+            () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-sel-err" }),
+          );
+        },
+      });
+    }
+
+    const targetMsg = streamMenuTarget.messageId
+      ? filteredMessages.find((item) => item.id === streamMenuTarget.messageId)
+      : undefined;
+
+    if (targetMsg) {
+      if (items.length > 0) items.push({ type: "divider" });
+      const msgCollapsed = collapseOverrides[targetMsg.id] ?? defaultCollapsed;
+      items.push(
+        {
+          label: msgCollapsed ? "展开消息" : "收起消息",
+          icon: msgCollapsed ? (
+            <ChevronsUpDown size={14} aria-hidden="true" />
+          ) : (
+            <ChevronsDownUp size={14} aria-hidden="true" />
+          ),
+          onClick: () => handleToggleCollapseOne(targetMsg.id),
+        },
+        {
+          label: "复制消息内容",
+          icon: <Copy size={14} aria-hidden="true" />,
+          onClick: () => handleCopyPayload(targetMsg.id, formatMessageForCopy(targetMsg, payloadFormat)),
+        },
+        {
+          label: "复制主题",
+          icon: <Hash size={14} aria-hidden="true" />,
+          onClick: () => {
+            void navigator.clipboard?.writeText(targetMsg.topic).then(
+              () => showToast({ body: "已复制主题", uniqueID: "copy-msg-topic" }),
+              () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-topic-err" }),
+            );
+          },
+        },
+        {
+          label: "填入发布区重发",
+          icon: <Send size={14} aria-hidden="true" />,
+          onClick: () => onFillPublish(targetMsg.topic, targetMsg.payload, targetMsg.qos),
+        },
+        { type: "divider" },
+        {
+          label: "仅查看此主题消息",
+          icon: <Search size={14} aria-hidden="true" />,
+          onClick: () => {
+            if (!onFilterByTopic?.(targetMsg.topic)) {
+              setSearch(targetMsg.topic);
+            }
+          },
+        },
+      );
+      return items;
+    }
+
+    if (items.length > 0) items.push({ type: "divider" });
+    items.push(
+      {
+        label: allCollapsed ? "展开全部消息" : "收缩全部消息",
+        icon: allCollapsed ? (
+          <ChevronsUpDown size={14} aria-hidden="true" />
+        ) : (
+          <ChevronsDownUp size={14} aria-hidden="true" />
+        ),
+        isDisabled: filteredMessages.length === 0,
+        onClick: handleToggleCollapseAll,
+      },
+      {
+        label: isReceivePaused ? "继续接收" : "暂停接收",
+        icon: isReceivePaused ? (
+          <Play size={14} aria-hidden="true" />
+        ) : (
+          <Pause size={14} aria-hidden="true" />
+        ),
+        onClick: () => onToggleReceivePaused(!isReceivePaused),
+      },
+      {
+        label: publishOpen ? "隐藏发布区" : "打开发布区",
+        icon: <Send size={14} aria-hidden="true" />,
+        onClick: () => onTogglePublish(!publishOpen),
+      },
+      { type: "divider" },
+      {
+        label: clearActionLabel,
+        icon: <Trash2 size={14} aria-hidden="true" />,
+        variant: "destructive",
+        isDisabled: scopedMessages.length === 0,
+        onClick: onClearMessages,
+      },
+    );
+    return items;
+  }, [
+    streamMenuTarget,
+    filteredMessages,
+    collapseOverrides,
+    defaultCollapsed,
+    payloadFormat,
+    allCollapsed,
+    isReceivePaused,
+    publishOpen,
+    clearActionLabel,
+    scopedMessages.length,
+    showToast,
+    handleToggleCollapseOne,
+    handleToggleCollapseAll,
+    handleCopyPayload,
+    onFillPublish,
+    onFilterByTopic,
+    onToggleReceivePaused,
+    onTogglePublish,
+    onClearMessages,
+  ]);
+
   if (!connection) {
     return (
       <main className="message-pane message-pane-empty" aria-label="消息工作区">
@@ -309,7 +448,6 @@ export function MessagePane({
 
   const isConnected = connectionStatus === "connected";
   const isConnecting = connectionStatus === "connecting";
-  const hasScopeFilter = Boolean(activeSubscription || activeFolder);
   const brokerEndpoint = formatBrokerEndpoint(connection);
 
   return (
@@ -449,14 +587,14 @@ export function MessagePane({
             tooltip={isReceivePaused ? "当前已暂停接收，点击继续接收消息" : "暂停接收新消息"}
           />
 
-          <Tooltip content="清空当前消息" placement="below">
+          <Tooltip content={clearActionLabel} placement="below">
             <Button
-              label="清空当前消息"
+              label={clearActionLabel}
               icon={<Trash2 size={14} strokeWidth={1.6} aria-hidden="true" />}
               variant="ghost"
               size="sm"
               isIconOnly
-              isDisabled={messages.length === 0}
+              isDisabled={scopedMessages.length === 0}
               onClick={onClearMessages}
             />
           </Tooltip>
@@ -493,78 +631,98 @@ export function MessagePane({
         </div>
       </div>
 
-      {/* Middle Virtualized Message Stream */}
-      {filteredMessages.length === 0 ? (
-        <div className="message-stream" role="region" aria-label="消息列表">
-          <div className="message-stream-empty">
-            {messages.length === 0 ? (
-              <EmptyState
-                isCompact
-                icon={<MessageSquare size={22} strokeWidth={1.5} aria-hidden="true" />}
-                title="暂无消息记录"
-                description={
-                  isConnected
-                    ? "点击工具栏右侧发布按钮打开发布区发送消息，或等待订阅主题推送。"
-                    : "连接 Broker 开始收发消息，也可打开发布区进行本地消息调试。"
-                }
-                actions={
-                  <Button
-                    label={publishOpen ? "聚焦发布区" : "打开发布区"}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onTogglePublish(true)}
+      {/* Middle Virtualized Message Stream with Delegated Context Menu */}
+      <div className="message-stream-context">
+        <ContextMenu
+          label="消息列表右键菜单"
+          className="explorer-context-menu"
+          triggerAs="div"
+          size="sm"
+          menuWidth={184}
+          items={streamMenuItems}
+          onContextMenuCapture={(event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            const cardEl = target?.closest<HTMLElement>("[data-message-id]") ?? null;
+            const selectedText = window.getSelection()?.toString().trim() ?? "";
+            setStreamMenuTarget({
+              messageId: cardEl?.dataset.messageId ?? null,
+              selectedText,
+            });
+          }}
+        >
+          {filteredMessages.length === 0 ? (
+            <div className="message-stream" role="region" aria-label="消息列表">
+              <div className="message-stream-empty">
+                {messages.length === 0 ? (
+                  <EmptyState
+                    isCompact
+                    icon={<MessageSquare size={22} strokeWidth={1.5} aria-hidden="true" />}
+                    title="暂无消息记录"
+                    description={
+                      isConnected
+                        ? "点击工具栏右侧发布按钮打开发布区发送消息，或等待订阅主题推送。"
+                        : "连接 Broker 开始收发消息，也可打开发布区进行本地消息调试。"
+                    }
+                    actions={
+                      <Button
+                        label={publishOpen ? "聚焦发布区" : "打开发布区"}
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onTogglePublish(true)}
+                      />
+                    }
                   />
-                }
+                ) : activeFolder && activeFolderSubs.length === 0 ? (
+                  <EmptyState
+                    isCompact
+                    icon={<Folder size={22} strokeWidth={1.5} aria-hidden="true" />}
+                    title="该目录下暂无订阅"
+                    description="在左侧主题目录中右键新建订阅后，选中目录即可聚合查看下属全部主题消息。"
+                    actions={
+                      <Button label="查看全部主题" variant="secondary" size="sm" onClick={onClearTopicSelection} />
+                    }
+                  />
+                ) : (
+                  <EmptyState
+                    isCompact
+                    icon={<Search size={22} strokeWidth={1.5} aria-hidden="true" />}
+                    title="没有匹配的消息"
+                    description="当前主题筛选、方向或关键词未匹配到消息。"
+                    actions={
+                      <Button label="重置筛选" variant="secondary" size="sm" onClick={resetFilters} />
+                    }
+                  />
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="message-stream-wrap">
+              <VirtualMessageList
+                items={filteredMessages}
+                getLayoutKey={getMessageLayoutKey}
+                estimateHeight={estimateMessageHeight}
+                renderItem={renderMessageItem}
+                gap={6}
+                overscan={4}
+                className="message-stream"
+                ariaLabel="消息列表"
+                onScrolledAwayChange={setIsScrolledAway}
+                scrollToTopSignal={scrollToTopSignal}
               />
-            ) : activeFolder && activeFolderSubs.length === 0 ? (
-              <EmptyState
-                isCompact
-                icon={<Folder size={22} strokeWidth={1.5} aria-hidden="true" />}
-                title="该目录下暂无订阅"
-                description="在左侧主题目录中右键新建订阅后，选中目录即可聚合查看下属全部主题消息。"
-                actions={
-                  <Button label="查看全部主题" variant="secondary" size="sm" onClick={onClearTopicSelection} />
-                }
-              />
-            ) : (
-              <EmptyState
-                isCompact
-                icon={<Search size={22} strokeWidth={1.5} aria-hidden="true" />}
-                title="没有匹配的消息"
-                description="当前主题筛选、方向或关键词未匹配到消息。"
-                actions={
-                  <Button label="重置筛选" variant="secondary" size="sm" onClick={resetFilters} />
-                }
-              />
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="message-stream-wrap">
-          <VirtualMessageList
-            items={filteredMessages}
-            getLayoutKey={getMessageLayoutKey}
-            estimateHeight={estimateMessageHeight}
-            renderItem={renderMessageItem}
-            gap={6}
-            overscan={4}
-            className="message-stream"
-            ariaLabel="消息列表"
-            onScrolledAwayChange={setIsScrolledAway}
-            scrollToTopSignal={scrollToTopSignal}
-          />
-          {isScrolledAway ? (
-            <button
-              type="button"
-              className="message-jump-top-btn"
-              onClick={() => setScrollToTopSignal((n) => n + 1)}
-            >
-              <ArrowUp size={13} strokeWidth={2} aria-hidden="true" />
-              <span>回到最新消息</span>
-            </button>
-          ) : null}
-        </div>
-      )}
+              {isScrolledAway ? (
+                <button
+                  type="button"
+                  className="message-jump-top-btn"
+                  onClick={() => setScrollToTopSignal((n) => n + 1)}
+                >
+                  <ArrowUp size={13} strokeWidth={2} aria-hidden="true" />
+                  <span>回到最新消息</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+        </ContextMenu>
+      </div>
 
       {/* Bottom Collapsible & Resizable Publish Drawer */}
       {publishOpen ? (

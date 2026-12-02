@@ -401,6 +401,100 @@ func (m *MQTT) ClearMessages(ctx context.Context, connectionID int64) error {
 	return nil
 }
 
+// ClearMessagesByTopicFilters deletes persisted messages for connectionID matching any filter in filters.
+func (m *MQTT) ClearMessagesByTopicFilters(ctx context.Context, connectionID int64, filters []string) error {
+	if m.db == nil || len(filters) == 0 {
+		return nil
+	}
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin scoped clear tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id, topic FROM messages WHERE connection_id = ?`, connectionID)
+	if err != nil {
+		return fmt.Errorf("query scoped messages: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var topic string
+		if err := rows.Scan(&id, &topic); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan scoped message: %w", err)
+		}
+		for _, filter := range filters {
+			if matchesTopicFilter(topic, filter) {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate scoped messages: %w", err)
+	}
+	rows.Close()
+
+	if len(ids) > 0 {
+		stmt, err := tx.PrepareContext(ctx, `DELETE FROM messages WHERE connection_id = ? AND id = ?`)
+		if err != nil {
+			return fmt.Errorf("prepare scoped delete: %w", err)
+		}
+		defer stmt.Close()
+		for _, id := range ids {
+			if _, err := stmt.ExecContext(ctx, connectionID, id); err != nil {
+				return fmt.Errorf("delete scoped message: %w", err)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit scoped clear: %w", err)
+	}
+	return nil
+}
+
+func stripSharePrefix(filter string) string {
+	if rest, ok := strings.CutPrefix(filter, "$share/"); ok {
+		group, topic, hasSep := strings.Cut(rest, "/")
+		if hasSep && group != "" && topic != "" {
+			return topic
+		}
+	}
+	return filter
+}
+
+func matchesTopicFilter(topic, filter string) bool {
+	if topic == "" || filter == "" {
+		return false
+	}
+	effectiveFilter := stripSharePrefix(filter)
+	if strings.HasPrefix(topic, "$SYS") && (strings.HasPrefix(effectiveFilter, "+") || strings.HasPrefix(effectiveFilter, "#")) {
+		return false
+	}
+	if effectiveFilter == "#" {
+		return true
+	}
+
+	topicLevels := strings.Split(topic, "/")
+	filterLevels := strings.Split(effectiveFilter, "/")
+
+	for i, fl := range filterLevels {
+		if fl == "#" {
+			return true
+		}
+		if i >= len(topicLevels) {
+			return false
+		}
+		if fl != "+" && fl != topicLevels[i] {
+			return false
+		}
+	}
+	return len(topicLevels) == len(filterLevels)
+}
+
 // SyncSubscription updates live MQTT subscriptions if connectionID currently has an active session.
 func (m *MQTT) SyncSubscription(ctx context.Context, connectionID int64, oldFilter, newFilter string, qos int) error {
 	session := m.activeSession(connectionID)

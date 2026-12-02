@@ -17,6 +17,7 @@ import {
   Palette,
   Radio,
   SlidersHorizontal,
+  Terminal,
   Upload,
 } from "lucide-react";
 import { isMyGo } from "mygo-runtime";
@@ -460,6 +461,59 @@ export default function SettingsDialog({
                         onChange={(unlimitedMessages) => onSettingsChange({ unlimitedMessages })}
                       />
                     </div>
+                  </div>
+                </div>
+
+                <div className="settings-group-heading">{t("settings.features.devGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.developerMode")}</span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.developerModeDesc")}
+                      </span>
+                    </div>
+                    <Switch
+                      label={t("settings.features.developerMode")}
+                      isLabelHidden
+                      size="sm"
+                      value={settings.developerMode}
+                      onChange={(developerMode) => onSettingsChange({ developerMode })}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.openDevTools")}</span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.openDevToolsDesc")}
+                      </span>
+                    </div>
+                    <Button
+                      label={t("settings.features.openDevToolsBtn")}
+                      icon={<Terminal size={13} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="secondary"
+                      size="sm"
+                      isDisabled={!settings.developerMode}
+                      onClick={() => {
+                        if (!hasRuntime) {
+                          showToast({
+                            body: "请在桌面端运行环境下打开开发者控制台（或按浏览器 F12）",
+                            uniqueID: "devtools-preview",
+                          });
+                          return;
+                        }
+                        void System.openDevTools().catch((err) => {
+                          showToast({
+                            body: err instanceof Error ? err.message : "无法打开控制台",
+                            type: "error",
+                            uniqueID: "devtools-err",
+                          });
+                        });
+                      }}
+                    />
                   </div>
                 </div>
               </div>

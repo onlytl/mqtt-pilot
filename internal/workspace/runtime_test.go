@@ -90,3 +90,58 @@ func TestRuntimeMessagesAndPauseState(t *testing.T) {
 		t.Fatalf("expected cleared messages, got %+v", list)
 	}
 }
+
+func TestClearMessagesByTopicFilters(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "scoped-clear.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	conn, err := NewConnections(db).SaveConnection(ctx, Connection{
+		Name:            "Scoped",
+		BrokerURL:       "mqtt://127.0.0.1",
+		Port:            1883,
+		ProtocolVersion: "5.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rt := NewMQTT(db, nil, nil)
+	rt.mu.Lock()
+	rt.sessions[conn.ID] = &managedSession{gen: 1, status: "connected"}
+	rt.mu.Unlock()
+
+	now := time.Now().UnixMilli()
+	topics := []string{
+		"sensors/a/temp",
+		"sensors/b/temp",
+		"sensors/a/humidity",
+		"alerts/critical/node1",
+		"$SYS/broker/clients/connected",
+	}
+	for i, topic := range topics {
+		rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+			Topic:       topic,
+			Payload:     []byte("ok"),
+			TimestampMs: now + int64(i),
+		})
+	}
+
+	if err := rt.ClearMessagesByTopicFilters(ctx, conn.ID, []string{"sensors/+/temp", "$share/ops/alerts/#"}); err != nil {
+		t.Fatal(err)
+	}
+
+	remaining, err := rt.ListMessages(ctx, conn.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 2 {
+		t.Fatalf("expected 2 remaining messages, got %d: %+v", len(remaining), remaining)
+	}
+	if remaining[0].Topic != "$SYS/broker/clients/connected" || remaining[1].Topic != "sensors/a/humidity" {
+		t.Fatalf("unexpected remaining topics: %+v", remaining)
+	}
+}

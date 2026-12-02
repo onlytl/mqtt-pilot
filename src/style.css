@@ -566,6 +566,22 @@ body,
 }
 
 /* Virtualized Message Stream */
+.message-stream-context {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.message-stream-context > div:first-child:not([popover]) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
 .message-stream-wrap {
   position: relative;
   flex: 1;
@@ -1058,6 +1074,20 @@ body,
   gap: 8px;
 }
 
+.broker-address-group {
+  width: 100%;
+}
+
+.broker-address-group > :first-child {
+  flex: 0 0 84px;
+  width: 84px;
+}
+
+.broker-address-group > :last-child {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
 .connection-auth-section {
   display: grid;
   gap: 8px;
@@ -1114,13 +1144,6 @@ body,
   display: grid;
   gap: 10px;
   padding-top: 10px;
-}
-
-.connection-reconnect-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: end;
-  gap: 8px;
 }
 
 .connection-reconnect-switch {

@@ -329,12 +329,18 @@ function ConnectionFields({
         onChange={(name) => onChange({ ...connection, name })}
       />
 
-      <InputGroup label="Broker 地址" size="sm" isRequired isDisabled={isDisabled}>
+      <InputGroup
+        label="Broker 地址"
+        size="sm"
+        isRequired
+        isDisabled={isDisabled}
+        className="broker-address-group"
+      >
         <Selector
           label="传输协议"
           isLabelHidden
           size="sm"
-          width={98}
+          width={84}
           options={brokerProtocols}
           value={brokerProtocol}
           isDisabled={isDisabled}
@@ -510,56 +516,54 @@ function ConnectionFields({
               isDisabled={isDisabled}
             />
 
-            <div className="connection-fields-row">
-              <NumberInput
-                label="连接超时"
+            <NumberInput
+              label="连接超时"
+              size="sm"
+              min={1}
+              max={300}
+              isIntegerOnly
+              units="秒"
+              isDisabled={isDisabled}
+              value={connection.connectTimeout || 10}
+              onChange={(connectTimeout) => onChange({ ...connection, connectTimeout })}
+            />
+
+            <NumberInput
+              label="Keep Alive"
+              size="sm"
+              min={0}
+              max={65535}
+              isIntegerOnly
+              units="秒"
+              isDisabled={isDisabled}
+              value={connection.keepAlive}
+              onChange={(keepAlive) => onChange({ ...connection, keepAlive })}
+            />
+
+            <div className="connection-reconnect-switch">
+              <Switch
+                label="自动重连"
                 size="sm"
-                min={1}
-                max={300}
-                isIntegerOnly
-                units="秒"
+                labelSpacing="spread"
+                labelPosition="start"
+                width="100%"
+                value={connection.autoReconnect}
                 isDisabled={isDisabled}
-                value={connection.connectTimeout || 10}
-                onChange={(connectTimeout) => onChange({ ...connection, connectTimeout })}
-              />
-              <NumberInput
-                label="Keep Alive"
-                size="sm"
-                min={0}
-                max={65535}
-                isIntegerOnly
-                units="秒"
-                isDisabled={isDisabled}
-                value={connection.keepAlive}
-                onChange={(keepAlive) => onChange({ ...connection, keepAlive })}
+                onChange={(autoReconnect) => onChange({ ...connection, autoReconnect })}
               />
             </div>
 
-            <div className="connection-reconnect-row">
-              <div className="connection-reconnect-switch">
-                <Switch
-                  label="自动重连"
-                  size="sm"
-                  labelSpacing="spread"
-                  labelPosition="start"
-                  width="100%"
-                  value={connection.autoReconnect}
-                  isDisabled={isDisabled}
-                  onChange={(autoReconnect) => onChange({ ...connection, autoReconnect })}
-                />
-              </div>
-              <NumberInput
-                label="重连周期"
-                size="sm"
-                min={1}
-                max={3600}
-                isIntegerOnly
-                units="秒"
-                isDisabled={isDisabled || !connection.autoReconnect}
-                value={connection.reconnectPeriod || 4}
-                onChange={(reconnectPeriod) => onChange({ ...connection, reconnectPeriod })}
-              />
-            </div>
+            <NumberInput
+              label="重连周期"
+              size="sm"
+              min={1}
+              max={3600}
+              isIntegerOnly
+              units="秒"
+              isDisabled={isDisabled || !connection.autoReconnect}
+              value={connection.reconnectPeriod || 4}
+              onChange={(reconnectPeriod) => onChange({ ...connection, reconnectPeriod })}
+            />
           </div>
         </Collapsible>
       </div>

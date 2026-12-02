@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,15 +36,85 @@ type workspaceExportBundle struct {
 	Subscriptions     []Subscription     `json:"subscriptions"`
 }
 
-// System exposes platform metadata, installed fonts, and workspace backup import/export.
+// DevToolsHooks provides native WebView inspector callbacks owned by the app window layer.
+type DevToolsHooks struct {
+	Open   func()
+	Close  func()
+	Toggle func()
+	IsOpen func() bool
+}
+
+// System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls.
 type System struct {
-	db      *sql.DB
-	version string
+	db       *sql.DB
+	version  string
+	devMode  *atomic.Bool
+	devHooks *DevToolsHooks
 }
 
 // NewSystem creates the system utility service bound to the SQLite database.
 func NewSystem(db *sql.DB, version string) *System {
-	return &System{db: db, version: version}
+	return &System{
+		db:      db,
+		version: version,
+		devMode: &atomic.Bool{},
+	}
+}
+
+// NewSystemWithDevTools creates the system utility service wired to native DevTools controls.
+func NewSystemWithDevTools(db *sql.DB, version string, devMode *atomic.Bool, hooks *DevToolsHooks) *System {
+	if devMode == nil {
+		devMode = &atomic.Bool{}
+	}
+	return &System{
+		db:       db,
+		version:  version,
+		devMode:  devMode,
+		devHooks: hooks,
+	}
+}
+
+// SetDeveloperMode enables or disables developer tools access; disabling closes any open inspector.
+func (s *System) SetDeveloperMode(_ context.Context, enabled bool) {
+	s.devMode.Store(enabled)
+	if !enabled && s.devHooks != nil && s.devHooks.IsOpen != nil && s.devHooks.IsOpen() && s.devHooks.Close != nil {
+		s.devHooks.Close()
+	}
+}
+
+// OpenDevTools opens the native WebView developer console when developer mode is enabled.
+func (s *System) OpenDevTools(_ context.Context) error {
+	if !s.devMode.Load() {
+		return errors.New("请先在设置中开启开发者模式")
+	}
+	if s.devHooks == nil || s.devHooks.Open == nil {
+		return errors.New("当前窗口尚未就绪")
+	}
+	s.devHooks.Open()
+	return nil
+}
+
+// ToggleDevTools toggles the native WebView developer console when developer mode is enabled.
+func (s *System) ToggleDevTools(_ context.Context) (bool, error) {
+	if !s.devMode.Load() {
+		return false, errors.New("请先在设置中开启开发者模式")
+	}
+	if s.devHooks == nil || s.devHooks.Toggle == nil {
+		return false, errors.New("当前窗口尚未就绪")
+	}
+	s.devHooks.Toggle()
+	if s.devHooks.IsOpen != nil {
+		return s.devHooks.IsOpen(), nil
+	}
+	return true, nil
+}
+
+// IsDevToolsOpen reports whether the native WebView developer console is currently open.
+func (s *System) IsDevToolsOpen(_ context.Context) bool {
+	if s.devHooks == nil || s.devHooks.IsOpen == nil {
+		return false
+	}
+	return s.devHooks.IsOpen()
 }
 
 // SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy.
