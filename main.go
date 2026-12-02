@@ -6,42 +6,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
 
 	"mqtt-pilot/internal/storage"
+	"mqtt-pilot/internal/workspace"
 )
 
 const appName = "mqtt-pilot"
-
-// Greeter is callable from the frontend: `mygo generate` turns its methods
-// into typed TypeScript functions in src/mygo.ts.
-type Greeter struct{}
-
-// Greet returns a greeting for name.
-func (Greeter) Greet(name string) string {
-	if name == "" {
-		name = "stranger"
-	}
-	return "Hello, " + name + "! This message comes from Go."
-}
-
-// SystemInfo describes the machine the app runs on.
-type SystemInfo struct {
-	OS        string `json:"os"`
-	Arch      string `json:"arch"`
-	GoVersion string `json:"goVersion"`
-}
-
-// Info returns information about the system.
-func (Greeter) Info() SystemInfo {
-	return SystemInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, GoVersion: runtime.Version()}
-}
-
-// Tick is sent to the page every second.
-var Tick = mygo.NewEvent[time.Time]("tick")
 
 func main() {
 	if err := run(); err != nil {
@@ -51,11 +24,12 @@ func main() {
 
 func run() error {
 	mygo.App.SetName(appName)
-	mygo.Bind(Greeter{})
 	mygo.App.WhenReady(openWindow)
 
 	// MyGo runs this entry point to generate bindings without starting the app.
 	if os.Getenv("MYGO_GENERATE") != "" {
+		mygo.Bind(workspace.NewConnections(nil))
+		mygo.Bind(workspace.NewSubscriptions(nil))
 		return mygo.App.Run()
 	}
 
@@ -76,28 +50,23 @@ func run() error {
 			log.Printf("close SQLite database: %v", err)
 		}
 	}()
+	mygo.Bind(workspace.NewConnections(db))
+	mygo.Bind(workspace.NewSubscriptions(db))
 	return mygo.App.Run()
 }
 
 func openWindow() {
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:     appName,
-		Width:     960,
-		Height:    640,
-		MinWidth:  480,
-		MinHeight: 360,
-		// Match the Neutral theme's body colors before the page loads.
-		BackgroundColor: "light-dark(#f1f1f1, #1b1b1b)",
+	mygo.NewWindow(mygo.WindowOptions{
+		Title:             "MQTT Pilot",
+		Width:             1160,
+		Height:            720,
+		MinWidth:          680,
+		MinHeight:         420,
+		TitleBarStyle:     mygo.TitleBarHidden,
+		HideWindowButtons: true,
+		// Match the workspace background before the page loads.
+		BackgroundColor: "light-dark(#f3f6f7, #1b1b1b)",
 		StateKey:        "main",
 		URL:             "/",
 	})
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for t := range ticker.C {
-			if Tick.Emit(win, t) != nil {
-				return // the window was closed
-			}
-		}
-	}()
 }

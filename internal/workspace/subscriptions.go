@@ -1,0 +1,217 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// TopicFolder is a directory within one saved connection's subscription tree.
+type TopicFolder struct {
+	ID           int64  `json:"id"`
+	ConnectionID int64  `json:"connectionId"`
+	ParentID     int64  `json:"parentId"`
+	Name         string `json:"name"`
+}
+
+// Subscription stores a topic filter and QoS for one saved connection.
+type Subscription struct {
+	ID           int64  `json:"id"`
+	ConnectionID int64  `json:"connectionId"`
+	FolderID     int64  `json:"folderId"`
+	TopicFilter  string `json:"topicFilter"`
+	QoS          int    `json:"qos"`
+}
+
+// SubscriptionCatalog is a consistent snapshot of one connection's subscription tree.
+type SubscriptionCatalog struct {
+	Folders       []TopicFolder  `json:"folders"`
+	Subscriptions []Subscription `json:"subscriptions"`
+}
+
+// Subscriptions is the MyGo service for local subscription settings.
+type Subscriptions struct {
+	db *sql.DB
+}
+
+// NewSubscriptions creates a subscription service for an open database.
+func NewSubscriptions(db *sql.DB) *Subscriptions {
+	return &Subscriptions{db: db}
+}
+
+// List returns the folders and subscriptions owned by the selected connection.
+func (s *Subscriptions) List(ctx context.Context, connectionID int64) (SubscriptionCatalog, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SubscriptionCatalog{}, fmt.Errorf("read subscription catalog: %w", err)
+	}
+	defer tx.Rollback()
+
+	folders, err := listTopicFolders(ctx, tx, connectionID)
+	if err != nil {
+		return SubscriptionCatalog{}, fmt.Errorf("read topic folders: %w", err)
+	}
+	subscriptions, err := listSubscriptions(ctx, tx, connectionID)
+	if err != nil {
+		return SubscriptionCatalog{}, fmt.Errorf("read subscriptions: %w", err)
+	}
+	return SubscriptionCatalog{Folders: folders, Subscriptions: subscriptions}, nil
+}
+
+func listTopicFolders(ctx context.Context, tx *sql.Tx, connectionID int64) ([]TopicFolder, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, COALESCE(parent_id, 0), name FROM topic_folders
+		WHERE connection_id = ? ORDER BY position, name COLLATE NOCASE, id`, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	folders := []TopicFolder{}
+	for rows.Next() {
+		folder := TopicFolder{ConnectionID: connectionID}
+		if err := rows.Scan(&folder.ID, &folder.ParentID, &folder.Name); err != nil {
+			return nil, err
+		}
+		folders = append(folders, folder)
+	}
+	return folders, rows.Err()
+}
+
+func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]Subscription, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, COALESCE(folder_id, 0), topic_filter, qos FROM subscriptions
+		WHERE connection_id = ? ORDER BY position, topic_filter COLLATE NOCASE, id`, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	subscriptions := []Subscription{}
+	for rows.Next() {
+		subscription := Subscription{ConnectionID: connectionID}
+		if err := rows.Scan(&subscription.ID, &subscription.FolderID, &subscription.TopicFilter, &subscription.QoS); err != nil {
+			return nil, err
+		}
+		subscriptions = append(subscriptions, subscription)
+	}
+	return subscriptions, rows.Err()
+}
+
+// SaveFolder creates or updates a subscription directory within its connection.
+func (s *Subscriptions) SaveFolder(ctx context.Context, folder TopicFolder) (TopicFolder, error) {
+	folder.Name = strings.TrimSpace(folder.Name)
+	if folder.Name == "" {
+		return TopicFolder{}, errors.New("请输入目录名称")
+	}
+	if folder.ID == 0 {
+		err := s.db.QueryRowContext(ctx, `
+			INSERT INTO topic_folders (connection_id, parent_id, name) VALUES (?, NULLIF(?, 0), ?) RETURNING id`,
+			folder.ConnectionID, folder.ParentID, folder.Name).Scan(&folder.ID)
+		if err != nil {
+			return TopicFolder{}, fmt.Errorf("save topic folder: %w", err)
+		}
+		return folder, nil
+	}
+
+	// Check ancestors atomically with the move. The composite foreign key also
+	// ensures that the destination belongs to the same connection.
+	err := s.db.QueryRowContext(ctx, `
+		WITH RECURSIVE ancestors(id) AS (
+			SELECT NULLIF(?, 0)
+			UNION
+			SELECT parent_id FROM topic_folders JOIN ancestors USING (id)
+			WHERE connection_id = ? AND parent_id IS NOT NULL
+		)
+		UPDATE topic_folders SET parent_id = NULLIF(?, 0), name = ?
+		WHERE connection_id = ? AND id = ? AND id NOT IN (SELECT id FROM ancestors WHERE id IS NOT NULL)
+		RETURNING id`, folder.ParentID, folder.ConnectionID, folder.ParentID, folder.Name, folder.ConnectionID, folder.ID).Scan(&folder.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TopicFolder{}, errors.New("目录不存在，或目标目录位于当前目录内")
+	}
+	if err != nil {
+		return TopicFolder{}, fmt.Errorf("update topic folder: %w", err)
+	}
+	return folder, nil
+}
+
+// SaveSubscription creates or updates a local subscription configuration.
+func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subscription) (Subscription, error) {
+	if err := validateTopicFilter(subscription.TopicFilter); err != nil {
+		return Subscription{}, err
+	}
+	if subscription.QoS < 0 || subscription.QoS > 2 {
+		return Subscription{}, errors.New("请选择 QoS 0、1 或 2")
+	}
+
+	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, connection_id)
+		VALUES (NULLIF(?, 0), ?, ?, ?) RETURNING id`
+	args := []any{subscription.FolderID, subscription.TopicFilter, subscription.QoS, subscription.ConnectionID}
+	if subscription.ID != 0 {
+		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?
+			WHERE connection_id = ? AND id = ? RETURNING id`
+		args = append(args, subscription.ID)
+	}
+	if err := s.db.QueryRowContext(ctx, statement, args...).Scan(&subscription.ID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Subscription{}, errors.New("订阅已不存在")
+		}
+		return Subscription{}, fmt.Errorf("save subscription: %w", err)
+	}
+	return subscription, nil
+}
+
+func validateTopicFilter(filter string) error {
+	if filter == "" || len(filter) > 65_535 || !utf8.ValidString(filter) || strings.ContainsRune(filter, 0) {
+		return errors.New("请输入有效的 MQTT 主题过滤器")
+	}
+	if shared, ok := strings.CutPrefix(filter, "$share/"); ok {
+		group, topic, hasSeparator := strings.Cut(shared, "/")
+		if !hasSeparator || group == "" || topic == "" || strings.ContainsAny(group, "+#") {
+			return errors.New("共享订阅的格式应为 $share/组名/主题")
+		}
+		filter = topic
+	}
+	levels := strings.Split(filter, "/")
+	for i, level := range levels {
+		if strings.Contains(level, "+") && level != "+" || strings.Contains(level, "#") && (level != "#" || i != len(levels)-1) {
+			return errors.New("通配符 + 和 # 必须独占一层，且 # 只能出现在末尾")
+		}
+	}
+	return nil
+}
+
+// DeleteSubscription removes a local subscription configuration.
+func (s *Subscriptions) DeleteSubscription(ctx context.Context, connectionID, id int64) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM subscriptions WHERE connection_id = ? AND id = ?`, connectionID, id); err != nil {
+		return fmt.Errorf("delete subscription: %w", err)
+	}
+	return nil
+}
+
+// DeleteFolder removes a subscription directory after moving its contents to the parent.
+func (s *Subscriptions) DeleteFolder(ctx context.Context, connectionID, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("delete topic folder: %w", err)
+	}
+	defer tx.Rollback()
+	var parentID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT parent_id FROM topic_folders WHERE connection_id = ? AND id = ?`, connectionID, id).Scan(&parentID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("read topic folder parent: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE topic_folders SET parent_id = ? WHERE connection_id = ? AND parent_id = ?`, parentID, connectionID, id); err != nil {
+		return fmt.Errorf("move child topic folders: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET folder_id = ? WHERE connection_id = ? AND folder_id = ?`, parentID, connectionID, id); err != nil {
+		return fmt.Errorf("move subscriptions: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM topic_folders WHERE connection_id = ? AND id = ?`, connectionID, id); err != nil {
+		return fmt.Errorf("delete topic folder: %w", err)
+	}
+	return tx.Commit()
+}
