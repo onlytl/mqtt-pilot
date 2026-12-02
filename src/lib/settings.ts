@@ -1,0 +1,133 @@
+import type { AppLocale } from "./i18n";
+
+export type Appearance = "system" | "light" | "dark";
+export type DefaultMessageDisplay = "expanded" | "collapsed";
+
+export interface AppSettings {
+  language: AppLocale;
+  appearance: Appearance;
+  animationsEnabled: boolean;
+  uiFont: string;
+  messageFont: string;
+  defaultMessageDisplay: DefaultMessageDisplay;
+  maxMessages: number;
+  unlimitedMessages: boolean;
+}
+
+export const SETTINGS_STORAGE_KEY = "mqtt-pilot.settings.v1";
+const LEGACY_APPEARANCE_KEY = "mqtt-pilot.appearance";
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  language: "zh-CN",
+  appearance: "system",
+  animationsEnabled: true,
+  uiFont: "",
+  messageFont: "",
+  defaultMessageDisplay: "expanded",
+  maxMessages: 500,
+  unlimitedMessages: false,
+};
+
+export const FALLBACK_UI_FONTS = [
+  "Microsoft YaHei UI",
+  "PingFang SC",
+  "Segoe UI",
+  "Figtree",
+  "Inter",
+  "Noto Sans SC",
+  "Arial",
+];
+
+export const FALLBACK_MESSAGE_FONTS = [
+  "Cascadia Mono",
+  "Consolas",
+  "JetBrains Mono",
+  "SF Mono",
+  "Fira Code",
+  "Monaco",
+  "Courier New",
+];
+
+export function loadSettings(): AppSettings {
+  let legacyAppearance: Appearance | undefined;
+  try {
+    const legacy = localStorage.getItem(LEGACY_APPEARANCE_KEY);
+    if (legacy === "light" || legacy === "dark" || legacy === "system") {
+      legacyAppearance = legacy;
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        ...DEFAULT_SETTINGS,
+        appearance: legacyAppearance ?? DEFAULT_SETTINGS.appearance,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      language: parsed.language === "en-US" ? "en-US" : "zh-CN",
+      appearance:
+        parsed.appearance === "light" || parsed.appearance === "dark" || parsed.appearance === "system"
+          ? parsed.appearance
+          : (legacyAppearance ?? DEFAULT_SETTINGS.appearance),
+      animationsEnabled:
+        typeof parsed.animationsEnabled === "boolean"
+          ? parsed.animationsEnabled
+          : DEFAULT_SETTINGS.animationsEnabled,
+      uiFont: typeof parsed.uiFont === "string" ? parsed.uiFont : "",
+      messageFont: typeof parsed.messageFont === "string" ? parsed.messageFont : "",
+      defaultMessageDisplay:
+        parsed.defaultMessageDisplay === "collapsed" ? "collapsed" : "expanded",
+      maxMessages:
+        typeof parsed.maxMessages === "number" &&
+        Number.isFinite(parsed.maxMessages) &&
+        parsed.maxMessages >= 10
+          ? Math.round(parsed.maxMessages)
+          : DEFAULT_SETTINGS.maxMessages,
+      unlimitedMessages:
+        typeof parsed.unlimitedMessages === "boolean"
+          ? parsed.unlimitedMessages
+          : DEFAULT_SETTINGS.unlimitedMessages,
+    };
+  } catch {
+    return {
+      ...DEFAULT_SETTINGS,
+      appearance: legacyAppearance ?? DEFAULT_SETTINGS.appearance,
+    };
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(LEGACY_APPEARANCE_KEY, settings.appearance);
+  } catch {
+    // Settings still apply to the current active window.
+  }
+}
+
+function quoteFontName(name: string): string {
+  const safe = name.replace(/["\\]/g, "");
+  return /[\s,]/.test(safe) ? `"${safe}"` : safe;
+}
+
+const DEFAULT_UI_FONT_STACK =
+  'Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Roboto, Helvetica, Arial, sans-serif';
+const DEFAULT_MESSAGE_FONT_STACK =
+  'ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Monaco, "Courier New", monospace';
+
+export function resolveUiFontCss(font: string): string {
+  const trimmed = font.trim();
+  return trimmed ? `${quoteFontName(trimmed)}, ${DEFAULT_UI_FONT_STACK}` : DEFAULT_UI_FONT_STACK;
+}
+
+export function resolveMessageFontCss(font: string): string {
+  const trimmed = font.trim();
+  return trimmed
+    ? `${quoteFontName(trimmed)}, ${DEFAULT_MESSAGE_FONT_STACK}`
+    : DEFAULT_MESSAGE_FONT_STACK;
+}

@@ -1,30 +1,593 @@
+import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import { Divider } from "@astryxdesign/core/Divider";
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Switch } from "@astryxdesign/core/Switch";
+import { useToast } from "@astryxdesign/core/Toast";
+import {
+  Check,
+  Copy,
+  Database,
+  Download,
+  Info,
+  Palette,
+  Radio,
+  SlidersHorizontal,
+  Upload,
+} from "lucide-react";
+import { isMyGo } from "mygo-runtime";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CHANGELOG_ENTRIES } from "../lib/changelog";
+import { SUPPORTED_LOCALES, useI18n, type AppLocale } from "../lib/i18n";
+import {
+  FALLBACK_MESSAGE_FONTS,
+  FALLBACK_UI_FONTS,
+  resolveMessageFontCss,
+  resolveUiFontCss,
+  type Appearance,
+  type AppSettings,
+  type DefaultMessageDisplay,
+} from "../lib/settings";
+import { System, type SupportInfo } from "../mygo";
 
-export type Appearance = "system" | "light" | "dark";
+export type { Appearance } from "../lib/settings";
 
-const appearances: { value: Appearance; label: string }[] = [
-  { value: "system", label: "跟随系统" },
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-];
+type SettingsSection = "appearance" | "features" | "data" | "about";
 
-export default function SettingsDialog({ appearance, onAppearanceChange, onClose }: {
-  appearance: Appearance;
-  onAppearanceChange: (appearance: Appearance) => void;
+interface SettingsDialogProps {
+  settings: AppSettings;
+  onSettingsChange: (patch: Partial<AppSettings>) => void;
+  onExportPreview?: () => string;
+  onImportPreview?: (rawJSON: string) => {
+    folders: number;
+    connections: number;
+    topicFolders: number;
+    subscriptions: number;
+  };
+  onWorkspaceImported: () => void;
   onClose: () => void;
-}) {
+}
+
+export default function SettingsDialog({
+  settings,
+  onSettingsChange,
+  onExportPreview,
+  onImportPreview,
+  onWorkspaceImported,
+  onClose,
+}: SettingsDialogProps) {
+  const { t, locale } = useI18n();
+  const showToast = useToast();
+  const hasRuntime = isMyGo();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [section, setSection] = useState<SettingsSection>("appearance");
+  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  const [supportInfo, setSupportInfo] = useState<SupportInfo>({
+    version: "0.1.0",
+    os: typeof navigator !== "undefined" ? navigator.platform || "Web" : "Web",
+    arch: "x64",
+  });
+  const [copiedSupport, setCopiedSupport] = useState(false);
+  const [dataBusy, setDataBusy] = useState(false);
+
+  useEffect(() => {
+    if (!hasRuntime) return;
+    let active = true;
+    void System.listSystemFonts().then(
+      (fonts) => {
+        if (active && fonts.length > 0) setSystemFonts(fonts);
+      },
+      () => {},
+    );
+    void System.supportInfo().then(
+      (info) => {
+        if (active) setSupportInfo(info);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [hasRuntime]);
+
+  const uiFontOptions = useMemo(() => {
+    const merged = Array.from(new Set([...systemFonts, ...FALLBACK_UI_FONTS])).sort((a, b) =>
+      a.localeCompare(b),
+    );
+    return [
+      { value: "", label: t("settings.appearance.fontDefault") },
+      ...merged.map((name) => ({ value: name, label: name })),
+    ];
+  }, [systemFonts, t]);
+
+  const messageFontOptions = useMemo(() => {
+    const prioritized = Array.from(
+      new Set([...FALLBACK_MESSAGE_FONTS, ...systemFonts]),
+    );
+    return [
+      { value: "", label: t("settings.appearance.fontDefault") },
+      ...prioritized.map((name) => ({ value: name, label: name })),
+    ];
+  }, [systemFonts, t]);
+
+  const localeOptions = useMemo(
+    () => SUPPORTED_LOCALES.map((item) => ({ value: item.code, label: item.label })),
+    [],
+  );
+
+  const navItems: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
+    { id: "appearance", label: t("settings.nav.appearance"), icon: Palette },
+    { id: "features", label: t("settings.nav.features"), icon: SlidersHorizontal },
+    { id: "data", label: t("settings.nav.data"), icon: Database },
+    { id: "about", label: t("settings.nav.about"), icon: Info },
+  ];
+
+  async function handleExportData() {
+    if (dataBusy) return;
+    setDataBusy(true);
+    try {
+      const jsonContent = hasRuntime
+        ? await System.exportWorkspace()
+        : (onExportPreview?.() ?? "{}");
+      const blob = new Blob([jsonContent], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const dateStr = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `mqtt-pilot-backup-${dateStr}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast({ body: "已导出工作区数据备份", uniqueID: "export-ok" });
+    } catch (err) {
+      showToast({
+        body: err instanceof Error ? err.message : "导出失败",
+        type: "error",
+        uniqueID: "export-err",
+      });
+    } finally {
+      setDataBusy(false);
+    }
+  }
+
+  async function handleImportFile(file: File) {
+    if (dataBusy) return;
+    setDataBusy(true);
+    try {
+      const rawJSON = await file.text();
+      const res = hasRuntime
+        ? await System.importWorkspace(rawJSON)
+        : (onImportPreview?.(rawJSON) ?? {
+            folders: 0,
+            connections: 0,
+            topicFolders: 0,
+            subscriptions: 0,
+          });
+      onWorkspaceImported();
+      showToast({
+        body: `导入成功：${res.connections} 个连接、${res.subscriptions} 个订阅（${res.folders + res.topicFolders} 个目录）`,
+        uniqueID: "import-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: err instanceof Error ? err.message : "导入失败，请检查文件格式",
+        type: "error",
+        uniqueID: "import-err",
+      });
+    } finally {
+      setDataBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function handleCopySupportInfo() {
+    const text = [
+      `MQTT Pilot v${supportInfo.version}`,
+      `OS: ${supportInfo.os}`,
+      `Arch: ${supportInfo.arch}`,
+      `Locale: ${settings.language}`,
+    ].join("\n");
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text).then(
+        () => {
+          setCopiedSupport(true);
+          showToast({ body: t("settings.about.copied"), uniqueID: "support-copied" });
+          window.setTimeout(() => setCopiedSupport(false), 1600);
+        },
+        () => {
+          showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "support-copy-err" });
+        },
+      );
+    }
+  }
+
   return (
-    <Dialog isOpen onOpenChange={(open) => { if (!open) onClose(); }} className="workspace-dialog" width={370} padding={0}>
-      <DialogHeader title="设置" className="connection-dialog-heading" />
-      <div className="connection-dialog-content">
-        <Selector label="外观" size="sm" options={appearances} value={appearance} onChange={(value) => {
-          if (value === "light" || value === "dark" || value === "system") onAppearanceChange(value);
-        }} />
-      </div>
-      <div className="connection-dialog-actions">
-        <Button label="关闭" size="sm" onClick={onClose} />
+    <Dialog
+      isOpen
+      aria-label={t("settings.title")}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      className="workspace-dialog settings-dialog-root"
+      width={700}
+      maxHeight="84dvh"
+      padding={0}
+    >
+      <div className="settings-shell">
+        {/* Left Navigation Rail */}
+        <aside className="settings-sidebar" aria-label={t("settings.title")}>
+          <div className="settings-sidebar-header">
+            <h2 className="settings-sidebar-title">{t("settings.title")}</h2>
+          </div>
+          <nav className="settings-nav" aria-label="设置分类">
+            {navItems.map((item) => {
+              const IconComp = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`settings-nav-item${active ? " is-active" : ""}`}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setSection(item.id)}
+                >
+                  <IconComp size={13} strokeWidth={1.7} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Right Scrollable Content Pane */}
+        <div className="settings-main">
+          <div key={section} className="settings-content">
+            {section === "appearance" ? (
+              <div className="settings-section-panel">
+                <div className="settings-section-intro">
+                  <h3>{t("settings.appearance.title")}</h3>
+                  <p>{t("settings.appearance.subtitle")}</p>
+                </div>
+
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.language")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.languageDesc")}</span>
+                    </div>
+                    <Selector
+                      label={t("settings.appearance.language")}
+                      isLabelHidden
+                      size="sm"
+                      width={176}
+                      options={localeOptions}
+                      value={settings.language}
+                      onChange={(value) => onSettingsChange({ language: value as AppLocale })}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.theme")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.themeDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.appearance.theme")}
+                      size="sm"
+                      value={settings.appearance}
+                      onChange={(value) => {
+                        if (value === "system" || value === "light" || value === "dark") {
+                          onSettingsChange({ appearance: value as Appearance });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem value="light" label={t("settings.appearance.theme.light")} />
+                      <SegmentedControlItem value="dark" label={t("settings.appearance.theme.dark")} />
+                      <SegmentedControlItem value="system" label={t("settings.appearance.theme.system")} />
+                    </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.animations")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.animationsDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.appearance.animations")}
+                      isLabelHidden
+                      size="sm"
+                      value={settings.animationsEnabled}
+                      onChange={(animationsEnabled) => onSettingsChange({ animationsEnabled })}
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-group-heading">{t("settings.appearance.fonts")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.uiFont")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.uiFontDesc")}</span>
+                    </div>
+                    <Selector
+                      label={t("settings.appearance.uiFont")}
+                      isLabelHidden
+                      size="sm"
+                      width={220}
+                      hasSearch
+                      searchPlaceholder={t("settings.appearance.fontSearch")}
+                      options={uiFontOptions}
+                      value={settings.uiFont}
+                      renderOption={(option) => (
+                        <span
+                          className="font-option-preview"
+                          style={option.value ? { fontFamily: resolveUiFontCss(option.value) } : undefined}
+                        >
+                          {option.label ?? option.value}
+                        </span>
+                      )}
+                      renderValue={(option) => (
+                        <span
+                          className="font-option-preview"
+                          style={option.value ? { fontFamily: resolveUiFontCss(option.value) } : undefined}
+                        >
+                          {option.label ?? option.value}
+                        </span>
+                      )}
+                      onChange={(uiFont) => onSettingsChange({ uiFont })}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.messageFont")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.messageFontDesc")}</span>
+                    </div>
+                    <Selector
+                      label={t("settings.appearance.messageFont")}
+                      isLabelHidden
+                      size="sm"
+                      width={220}
+                      hasSearch
+                      searchPlaceholder={t("settings.appearance.fontSearch")}
+                      options={messageFontOptions}
+                      value={settings.messageFont}
+                      renderOption={(option) => (
+                        <span
+                          className="font-option-preview"
+                          style={
+                            option.value ? { fontFamily: resolveMessageFontCss(option.value) } : undefined
+                          }
+                        >
+                          {option.label ?? option.value}
+                        </span>
+                      )}
+                      renderValue={(option) => (
+                        <span
+                          className="font-option-preview"
+                          style={
+                            option.value ? { fontFamily: resolveMessageFontCss(option.value) } : undefined
+                          }
+                        >
+                          {option.label ?? option.value}
+                        </span>
+                      )}
+                      onChange={(messageFont) => onSettingsChange({ messageFont })}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {section === "features" ? (
+              <div className="settings-section-panel">
+                <div className="settings-section-intro">
+                  <h3>{t("settings.features.title")}</h3>
+                  <p>{t("settings.features.subtitle")}</p>
+                </div>
+
+                <div className="settings-group-heading">{t("settings.features.receiveGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.displayMode")}</span>
+                      <span className="settings-row-desc">{t("settings.features.displayModeDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.features.displayMode")}
+                      size="sm"
+                      value={settings.defaultMessageDisplay}
+                      onChange={(value) => {
+                        if (value === "expanded" || value === "collapsed") {
+                          onSettingsChange({
+                            defaultMessageDisplay: value as DefaultMessageDisplay,
+                          });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem
+                        value="expanded"
+                        label={t("settings.features.displayExpanded")}
+                      />
+                      <SegmentedControlItem
+                        value="collapsed"
+                        label={t("settings.features.displayCollapsed")}
+                      />
+                    </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.maxMessages")}</span>
+                      <span className="settings-row-desc">
+                        {settings.unlimitedMessages
+                          ? t("settings.features.unlimitedHint")
+                          : t("settings.features.maxMessagesDesc")}
+                      </span>
+                    </div>
+                    <div className="settings-max-messages-control">
+                      <NumberInput
+                        label={t("settings.features.maxMessages")}
+                        isLabelHidden
+                        size="sm"
+                        width={116}
+                        min={10}
+                        max={100000}
+                        step={50}
+                        isIntegerOnly
+                        isDisabled={settings.unlimitedMessages}
+                        value={settings.maxMessages}
+                        onChange={(maxMessages) => onSettingsChange({ maxMessages })}
+                      />
+                      <Switch
+                        label={t("settings.features.unlimited")}
+                        size="sm"
+                        value={settings.unlimitedMessages}
+                        onChange={(unlimitedMessages) => onSettingsChange({ unlimitedMessages })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {section === "data" ? (
+              <div className="settings-section-panel">
+                <div className="settings-section-intro">
+                  <h3>{t("settings.data.title")}</h3>
+                  <p>{t("settings.data.subtitle")}</p>
+                </div>
+
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.data.exportTitle")}</span>
+                      <span className="settings-row-desc">{t("settings.data.exportDesc")}</span>
+                    </div>
+                    <Button
+                      label={t("settings.data.exportBtn")}
+                      icon={<Download size={14} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="secondary"
+                      size="sm"
+                      isLoading={dataBusy}
+                      onClick={() => void handleExportData()}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.data.importTitle")}</span>
+                      <span className="settings-row-desc">{t("settings.data.importDesc")}</span>
+                    </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="visually-hidden-file-input"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) void handleImportFile(file);
+                      }}
+                    />
+                    <Button
+                      label={t("settings.data.importBtn")}
+                      icon={<Upload size={14} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="secondary"
+                      size="sm"
+                      isLoading={dataBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {section === "about" ? (
+              <div className="settings-section-panel">
+                <div className="settings-about-hero">
+                  <span className="settings-about-icon">
+                    <Radio size={20} strokeWidth={1.8} aria-hidden="true" />
+                  </span>
+                  <div className="settings-about-meta">
+                    <div className="settings-about-title-row">
+                      <h3>{t("settings.about.title")}</h3>
+                      <Badge variant="neutral" label={`v${supportInfo.version}`} />
+                    </div>
+                    <p>{t("settings.about.subtitle")}</p>
+                  </div>
+                </div>
+
+                <div className="settings-group-header-row">
+                  <span className="settings-group-heading">{t("settings.about.supportTitle")}</span>
+                  <Button
+                    label={copiedSupport ? t("settings.about.copied") : t("settings.about.copySupport")}
+                    icon={
+                      copiedSupport ? (
+                        <Check size={13} strokeWidth={2} aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
+                      )
+                    }
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleCopySupportInfo}
+                  />
+                </div>
+
+                <div className="settings-card settings-support-card">
+                  <MetadataList>
+                    <MetadataListItem label={t("settings.about.version")}>
+                      {supportInfo.version}
+                    </MetadataListItem>
+                    <MetadataListItem label={t("settings.about.os")}>
+                      {supportInfo.os}
+                    </MetadataListItem>
+                    <MetadataListItem label={t("settings.about.arch")}>
+                      {supportInfo.arch}
+                    </MetadataListItem>
+                  </MetadataList>
+                </div>
+
+                <div className="settings-group-heading">{t("settings.about.changelog")}</div>
+                <div className="settings-changelog-list">
+                  {CHANGELOG_ENTRIES.map((entry) => (
+                    <div key={entry.version} className="settings-card settings-changelog-item">
+                      <div className="settings-changelog-header">
+                        <Badge variant="info" label={entry.version} />
+                        <span className="settings-changelog-date">{entry.date}</span>
+                      </div>
+                      <ul className="settings-changelog-notes">
+                        {entry.highlights[locale].map((line) => (
+                          <li key={line}>{line}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="settings-footer">
+            <Button label={t("common.close")} variant="secondary" size="sm" onClick={onClose} />
+          </div>
+        </div>
       </div>
     </Dialog>
   );

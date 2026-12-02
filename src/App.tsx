@@ -10,12 +10,13 @@ import type { ConnectionDialogRequest } from "./components/ConnectionDialog";
 import { ConnectionSidebar, type CatalogNode } from "./components/ConnectionSidebar";
 import type { ExplorerSelection } from "./components/ExplorerTree";
 import { MessagePane } from "./components/MessagePane";
-import type { Appearance } from "./components/SettingsDialog";
 import type { SubscriptionDialogRequest } from "./components/SubscriptionDialog";
 import { SubscriptionSidebar } from "./components/SubscriptionSidebar";
 import { WindowControls } from "./components/WindowControls";
+import { useI18n } from "./lib/i18n";
 import { formatJsonPayload, generateDefaultClientId, isConcretePublishTopic } from "./lib/mqttTopic";
 import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
+import type { AppSettings } from "./lib/settings";
 import type { ConnectionStatus, MqttMessage, PublishDraft } from "./lib/types";
 import {
   Connections,
@@ -25,7 +26,9 @@ import {
   type Connection,
   type ConnectionCatalog,
   type Message as GoMessage,
+  type Subscription,
   type SubscriptionCatalog,
+  type TopicFolder,
 } from "./mygo";
 
 const emptyCatalog: ConnectionCatalog = { folders: [], connections: [] };
@@ -34,12 +37,6 @@ const emptySubscriptionCatalog: SubscriptionCatalog = { folders: [], subscriptio
 const ConnectionDialog = lazy(() => import("./components/ConnectionDialog"));
 const SubscriptionDialog = lazy(() => import("./components/SubscriptionDialog"));
 const SettingsDialog = lazy(() => import("./components/SettingsDialog"));
-
-const appearanceLabels: Record<Appearance, string> = {
-  system: "跟随系统",
-  light: "浅色",
-  dark: "深色",
-};
 
 const defaultPublishDraft: PublishDraft = {
   topic: "factory/line-a/cmd",
@@ -68,16 +65,28 @@ function normalizeStatus(status: string): ConnectionStatus {
   return "disconnected";
 }
 
+function capMessageList(list: MqttMessage[], limit: number): MqttMessage[] {
+  if (!Number.isFinite(limit) || limit <= 0 || list.length <= limit) {
+    return list;
+  }
+  return list.slice(0, limit);
+}
+
 export function App({
-  appearance,
-  onAppearanceChange,
+  settings,
+  onSettingsChange,
 }: {
-  appearance: Appearance;
-  onAppearanceChange: (appearance: Appearance) => void;
+  settings: AppSettings;
+  onSettingsChange: (patch: Partial<AppSettings>) => void;
 }) {
   const hasRuntime = isMyGo();
   const hasWindowControls = hasRuntime && ["win32", "darwin", "linux"].includes(runtime().platform);
   const showToast = useToast();
+  const { t } = useI18n();
+
+  const messageRetentionLimit = settings.unlimitedMessages ? Infinity : settings.maxMessages;
+  const messageLimitRef = useRef(messageRetentionLimit);
+  messageLimitRef.current = messageRetentionLimit;
 
   // Resizable & collapsible panels for Connections, Topics, and bottom Publish Drawer
   const connectionsPanel = useResizable({
@@ -131,7 +140,7 @@ export function App({
     hasRuntime ? {} : PREVIEW_MESSAGES,
   );
 
-  // Subscription catalog state (owned here so MessagePane can filter by folder or subscription)
+  // Subscription catalog state
   const [previewSubsByConn, setPreviewSubsByConn] = useState<Record<number, SubscriptionCatalog>>(
     () => (hasRuntime ? {} : PREVIEW_SUBSCRIPTIONS),
   );
@@ -151,6 +160,25 @@ export function App({
     return nextPreviewIdRef.current;
   };
 
+  // Enforce updated maxMessages cap immediately when settings change.
+  useEffect(() => {
+    if (!Number.isFinite(messageRetentionLimit)) return;
+    setMessagesByConn((prev) => {
+      let changed = false;
+      const next: Record<number, MqttMessage[]> = {};
+      for (const [k, list] of Object.entries(prev)) {
+        const key = Number(k);
+        if (list.length > messageRetentionLimit) {
+          next[key] = list.slice(0, messageRetentionLimit);
+          changed = true;
+        } else {
+          next[key] = list;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [messageRetentionLimit]);
+
   // Load connection catalog in MyGo desktop runtime
   useEffect(() => {
     if (!hasRuntime) return;
@@ -168,7 +196,7 @@ export function App({
     return () => request.abort();
   }, [hasRuntime, connRevision]);
 
-  // Subscribe to live Go MQTT state and incoming message events
+  // Subscribe to live Go MQTT state and batched incoming message events
   useEffect(() => {
     if (!hasRuntime) return;
 
@@ -197,23 +225,62 @@ export function App({
       }
     });
 
-    const offMessage = events.mqttMessage.on((msg) => {
-      const converted = toFrontendMessage(msg);
+    // Batch incoming MQTT messages to keep UI silky smooth under high throughput.
+    const pendingQueue: MqttMessage[] = [];
+    let flushTimer: number | null = null;
+
+    const flushPending = () => {
+      flushTimer = null;
+      if (pendingQueue.length === 0) return;
+      const batch = pendingQueue.splice(0, pendingQueue.length);
+      const limit = messageLimitRef.current;
+
       setMessagesByConn((prev) => {
-        const current = prev[converted.connectionId] ?? [];
-        if (current.some((item) => item.id === converted.id)) {
-          return prev;
+        const next = { ...prev };
+        const grouped = new Map<number, MqttMessage[]>();
+        for (const msg of batch) {
+          const list = grouped.get(msg.connectionId);
+          if (list) list.push(msg);
+          else grouped.set(msg.connectionId, [msg]);
         }
-        return {
-          ...prev,
-          [converted.connectionId]: [converted, ...current].slice(0, 1000),
-        };
+
+        for (const [connId, incoming] of grouped.entries()) {
+          const existing = next[connId] ?? [];
+          const recentScanLimit = Math.min(existing.length, 100);
+          const recentIds = new Set<string>();
+          for (let i = 0; i < recentScanLimit; i += 1) {
+            recentIds.add(existing[i]!.id);
+          }
+          const batchIds = new Set<string>();
+          const additions: MqttMessage[] = [];
+          for (let i = incoming.length - 1; i >= 0; i -= 1) {
+            const item = incoming[i]!;
+            if (!recentIds.has(item.id) && !batchIds.has(item.id)) {
+              batchIds.add(item.id);
+              additions.push(item);
+            }
+          }
+          if (additions.length > 0) {
+            next[connId] = capMessageList([...additions, ...existing], limit);
+          }
+        }
+        return next;
       });
+    };
+
+    const offMessage = events.mqttMessage.on((msg) => {
+      pendingQueue.push(toFrontendMessage(msg));
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flushPending, 80);
+      }
     });
 
     return () => {
       offState();
       offMessage();
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+      }
     };
   }, [hasRuntime, showToast]);
 
@@ -233,14 +300,18 @@ export function App({
   useEffect(() => {
     if (!hasRuntime || selectedConnectionId === undefined) return;
     const request = new AbortController();
-    void MQTT.listMessages.with({ signal: request.signal })(selectedConnectionId, 500).then(
+    const fetchLimit = Number.isFinite(messageRetentionLimit)
+      ? Math.min(2000, Math.max(50, messageRetentionLimit))
+      : 2000;
+    void MQTT.listMessages.with({ signal: request.signal })(selectedConnectionId, fetchLimit).then(
       (items) => {
         if (request.signal.aborted) return;
         const converted = items.map(toFrontendMessage);
+        const limit = messageLimitRef.current;
         setMessagesByConn((prev) => {
           const existing = prev[selectedConnectionId] ?? [];
           if (existing.length === 0) {
-            return { ...prev, [selectedConnectionId]: converted };
+            return { ...prev, [selectedConnectionId]: capMessageList(converted, limit) };
           }
           const seen = new Set(converted.map((item) => item.id));
           const merged = [...converted];
@@ -250,13 +321,13 @@ export function App({
             }
           }
           merged.sort((a, b) => b.timestampMs - a.timestampMs);
-          return { ...prev, [selectedConnectionId]: merged.slice(0, 1000) };
+          return { ...prev, [selectedConnectionId]: capMessageList(merged, limit) };
         });
       },
       () => {},
     );
     return () => request.abort();
-  }, [hasRuntime, selectedConnectionId]);
+  }, [hasRuntime, selectedConnectionId, messageRetentionLimit]);
 
   // Load subscription catalog for the active connection
   useEffect(() => {
@@ -317,62 +388,85 @@ export function App({
     setTopicRevision((v) => v + 1);
   }, [hasRuntime]);
 
-  function openConnEdit(node: CatalogNode) {
-    if (connStatus === "ready") setConnDialog({ mode: "edit", node });
-  }
+  const openConnEdit = useCallback(
+    (node: CatalogNode) => {
+      if (connStatus === "ready") setConnDialog({ mode: "edit", node });
+    },
+    [connStatus],
+  );
 
-  function createConnFolder(parentId = currentConnFolder) {
-    openConnEdit({ kind: "folder", item: { id: 0, parentId, name: "" } });
-  }
+  const createConnFolder = useCallback(
+    (parentId = currentConnFolder) => {
+      openConnEdit({ kind: "folder", item: { id: 0, parentId, name: "" } });
+    },
+    [currentConnFolder, openConnEdit],
+  );
 
-  function createConnection(folderId = currentConnFolder) {
-    openConnEdit({
-      kind: "entry",
-      item: {
-        id: 0,
-        folderId,
-        name: "",
-        brokerUrl: "",
-        port: 1883,
-        clientId: generateDefaultClientId(),
-        protocolVersion: "5.0",
-        authType: "none",
-        username: "",
-        password: "",
-        caCertPath: "",
-        clientCertPath: "",
-        clientKeyPath: "",
-        tlsEnabled: false,
-        keepAlive: 60,
-        connectTimeout: 10,
-        autoReconnect: true,
-        reconnectPeriod: 4,
-        notes: "",
-      },
-    });
-  }
-
-  function createTopicFolder(parentId = currentTopicFolder) {
-    if (selectedConnectionId === undefined || topicStatus !== "ready") return;
-    setSubDialog({
-      mode: "edit",
-      node: {
-        kind: "folder",
-        item: { id: 0, connectionId: selectedConnectionId, parentId, name: "" },
-      },
-    });
-  }
-
-  function createSubscription(folderId = currentTopicFolder) {
-    if (selectedConnectionId === undefined || topicStatus !== "ready") return;
-    setSubDialog({
-      mode: "edit",
-      node: {
+  const createConnection = useCallback(
+    (folderId = currentConnFolder) => {
+      openConnEdit({
         kind: "entry",
-        item: { id: 0, connectionId: selectedConnectionId, folderId, topicFilter: "", qos: 0 },
-      },
-    });
-  }
+        item: {
+          id: 0,
+          folderId,
+          name: "",
+          brokerUrl: "",
+          port: 1883,
+          clientId: generateDefaultClientId(),
+          protocolVersion: "5.0",
+          authType: "none",
+          username: "",
+          password: "",
+          caCertPath: "",
+          clientCertPath: "",
+          clientKeyPath: "",
+          tlsEnabled: false,
+          keepAlive: 60,
+          connectTimeout: 10,
+          autoReconnect: true,
+          reconnectPeriod: 4,
+          notes: "",
+        },
+      });
+    },
+    [currentConnFolder, openConnEdit],
+  );
+
+  const createTopicFolder = useCallback(
+    (parentId = currentTopicFolder) => {
+      if (selectedConnectionId === undefined || topicStatus !== "ready") return;
+      setSubDialog({
+        mode: "edit",
+        node: {
+          kind: "folder",
+          item: { id: 0, connectionId: selectedConnectionId, parentId, name: "" },
+        },
+      });
+    },
+    [selectedConnectionId, topicStatus, currentTopicFolder],
+  );
+
+  const createSubscription = useCallback(
+    (folderId = currentTopicFolder) => {
+      if (selectedConnectionId === undefined || topicStatus !== "ready") return;
+      setSubDialog({
+        mode: "edit",
+        node: {
+          kind: "entry",
+          item: {
+            id: 0,
+            connectionId: selectedConnectionId,
+            folderId,
+            topicFilter: "",
+            qos: 0,
+            alias: "",
+            enabled: true,
+          },
+        },
+      });
+    },
+    [selectedConnectionId, topicStatus, currentTopicFolder],
+  );
 
   async function commitConnection({ mode, node }: ConnectionDialogRequest) {
     if (!hasRuntime) {
@@ -492,7 +586,12 @@ export function App({
         } else {
           const topicFilter = node.item.topicFilter.trim();
           if (!topicFilter) throw new Error("请输入有效的 MQTT 主题过滤器");
-          const saved = { ...node.item, topicFilter, id: node.item.id || nextId() };
+          const saved = {
+            ...node.item,
+            topicFilter,
+            alias: node.item.alias.trim(),
+            id: node.item.id || nextId(),
+          };
           setPreviewSubsByConn((prev) => {
             const current = prev[connId] ?? emptySubscriptionCatalog;
             return {
@@ -568,48 +667,88 @@ export function App({
     refreshSubscriptions();
   }
 
-  async function handleToggleConnect(conn: Connection) {
-    const current = connectionStates[conn.id] ?? "disconnected";
-
+  async function handleToggleSubscriptionEnabled(sub: Subscription, enabled: boolean) {
     if (!hasRuntime) {
-      const next: ConnectionStatus = current === "connected" ? "disconnected" : "connected";
-      setConnectionStates((prev) => ({ ...prev, [conn.id]: next }));
+      setPreviewSubsByConn((prev) => {
+        const current = prev[sub.connectionId] ?? emptySubscriptionCatalog;
+        return {
+          ...prev,
+          [sub.connectionId]: {
+            ...current,
+            subscriptions: current.subscriptions.map((item) =>
+              item.id === sub.id ? { ...item, enabled } : item,
+            ),
+          },
+        };
+      });
       showToast({
-        body: next === "connected" ? `已连接会话：${conn.name}` : `已断开会话：${conn.name}`,
-        uniqueID: `conn-state-${conn.id}`,
+        body: enabled ? `已启用订阅：${sub.topicFilter}` : `已停用订阅：${sub.topicFilter}`,
+        uniqueID: `sub-toggle-${sub.id}`,
       });
       return;
     }
 
-    if (current === "connected" || current === "connecting") {
-      try {
-        await MQTT.disconnect(conn.id);
-        setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
-        showToast({ body: `已断开连接：${conn.name}`, uniqueID: `conn-state-${conn.id}` });
-      } catch (err) {
+    try {
+      await Subscriptions.setSubscriptionEnabled(sub.connectionId, sub.id, enabled);
+      refreshSubscriptions();
+      showToast({
+        body: enabled ? `已启用订阅：${sub.topicFilter}` : `已停用订阅：${sub.topicFilter}`,
+        uniqueID: `sub-toggle-${sub.id}`,
+      });
+    } catch (err) {
+      showToast({
+        body: err instanceof Error ? err.message : "切换订阅状态失败",
+        type: "error",
+        uniqueID: `sub-toggle-err-${sub.id}`,
+      });
+    }
+  }
+
+  const handleToggleConnect = useCallback(
+    async (conn: Connection) => {
+      const current = connectionStates[conn.id] ?? "disconnected";
+
+      if (!hasRuntime) {
+        const next: ConnectionStatus = current === "connected" ? "disconnected" : "connected";
+        setConnectionStates((prev) => ({ ...prev, [conn.id]: next }));
         showToast({
-          body: err instanceof Error ? err.message : "断开连接失败",
+          body: next === "connected" ? `已连接会话：${conn.name}` : `已断开会话：${conn.name}`,
+          uniqueID: `conn-state-${conn.id}`,
+        });
+        return;
+      }
+
+      if (current === "connected" || current === "connecting") {
+        try {
+          await MQTT.disconnect(conn.id);
+          setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
+          showToast({ body: `已断开连接：${conn.name}`, uniqueID: `conn-state-${conn.id}` });
+        } catch (err) {
+          showToast({
+            body: err instanceof Error ? err.message : "断开连接失败",
+            type: "error",
+            uniqueID: `conn-err-${conn.id}`,
+          });
+        }
+        return;
+      }
+
+      setConnectionStates((prev) => ({ ...prev, [conn.id]: "connecting" }));
+      try {
+        await MQTT.connect(conn.id);
+        setConnectionStates((prev) => ({ ...prev, [conn.id]: "connected" }));
+        showToast({ body: `已连接：${conn.name}`, uniqueID: `conn-state-${conn.id}` });
+      } catch (err) {
+        setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
+        showToast({
+          body: err instanceof Error ? err.message : "连接 Broker 失败",
           type: "error",
           uniqueID: `conn-err-${conn.id}`,
         });
       }
-      return;
-    }
-
-    setConnectionStates((prev) => ({ ...prev, [conn.id]: "connecting" }));
-    try {
-      await MQTT.connect(conn.id);
-      setConnectionStates((prev) => ({ ...prev, [conn.id]: "connected" }));
-      showToast({ body: `已连接：${conn.name}`, uniqueID: `conn-state-${conn.id}` });
-    } catch (err) {
-      setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
-      showToast({
-        body: err instanceof Error ? err.message : "连接 Broker 失败",
-        type: "error",
-        uniqueID: `conn-err-${conn.id}`,
-      });
-    }
-  }
+    },
+    [connectionStates, hasRuntime, showToast],
+  );
 
   function handleToggleReceivePaused(paused: boolean) {
     if (selectedConnectionId === undefined) return;
@@ -623,40 +762,52 @@ export function App({
     });
   }
 
-  function handleCopyText(text: string, label: string) {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(text).then(
-      () => showToast({ body: `已复制${label}`, uniqueID: "copy-ok" }),
-      () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-err" }),
-    );
-  }
+  const handleCopyText = useCallback(
+    (text: string, label: string) => {
+      if (typeof navigator === "undefined" || !navigator.clipboard) return;
+      void navigator.clipboard.writeText(text).then(
+        () => showToast({ body: `已复制${label}`, uniqueID: "copy-ok" }),
+        () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-err" }),
+      );
+    },
+    [showToast],
+  );
 
-  function handleSelectTopicScope(next: ExplorerSelection | null) {
-    setTopicSelection(next);
-    if (next?.kind === "entry") {
-      const sub = topicCatalog.subscriptions.find((item) => item.id === next.id);
-      if (sub && isConcretePublishTopic(sub.topicFilter) && publishDraft.topic.trim() === "") {
-        setPublishDraft((prev) => ({ ...prev, topic: sub.topicFilter }));
+  const handleSelectTopicScope = useCallback(
+    (next: ExplorerSelection | null) => {
+      setTopicSelection(next);
+      if (next?.kind === "entry") {
+        const sub = topicCatalog.subscriptions.find((item) => item.id === next.id);
+        if (sub && isConcretePublishTopic(sub.topicFilter) && publishDraft.topic.trim() === "") {
+          setPublishDraft((prev) => ({ ...prev, topic: sub.topicFilter }));
+        }
       }
-    }
-  }
+    },
+    [topicCatalog.subscriptions, publishDraft.topic],
+  );
 
-  function handleFillPublish(topic: string, payload: string, qos: 0 | 1 | 2) {
-    const jsonCheck = formatJsonPayload(payload);
-    setPublishDraft((prev) => ({
-      ...prev,
-      topic,
-      payload: jsonCheck.valid ? jsonCheck.formatted : payload,
-      qos,
-      format: jsonCheck.valid ? "json" : "plaintext",
-    }));
-    publishPanel.expand();
-  }
+  const handleFillPublish = useCallback(
+    (topic: string, payload: string, qos: 0 | 1 | 2) => {
+      const jsonCheck = formatJsonPayload(payload);
+      setPublishDraft((prev) => ({
+        ...prev,
+        topic,
+        payload: jsonCheck.valid ? jsonCheck.formatted : payload,
+        qos,
+        format: jsonCheck.valid ? "json" : "plaintext",
+      }));
+      publishPanel.expand();
+    },
+    [publishPanel],
+  );
 
-  function handleFillPublishTopic(topic: string) {
-    setPublishDraft((prev) => ({ ...prev, topic }));
-    publishPanel.expand();
-  }
+  const handleFillPublishTopic = useCallback(
+    (topic: string) => {
+      setPublishDraft((prev) => ({ ...prev, topic }));
+      publishPanel.expand();
+    },
+    [publishPanel],
+  );
 
   function handleClearPublish() {
     setPublishDraft((prev) => ({
@@ -684,7 +835,10 @@ export function App({
       };
       setMessagesByConn((prev) => ({
         ...prev,
-        [selectedConnection.id]: [newMsg, ...(prev[selectedConnection.id] ?? [])],
+        [selectedConnection.id]: capMessageList(
+          [newMsg, ...(prev[selectedConnection.id] ?? [])],
+          messageLimitRef.current,
+        ),
       }));
       showToast({
         body: `已发布到 ${topic}`,
@@ -707,7 +861,10 @@ export function App({
         if (current.some((item) => item.id === converted.id)) return prev;
         return {
           ...prev,
-          [selectedConnection.id]: [converted, ...current].slice(0, 1000),
+          [selectedConnection.id]: capMessageList(
+            [converted, ...current],
+            messageLimitRef.current,
+          ),
         };
       });
       showToast({
@@ -741,6 +898,98 @@ export function App({
     showToast({ body: "已清空当前连接消息记录", uniqueID: "clear-messages" });
   }
 
+  function handlePreviewExport(): string {
+    const topicFolders: TopicFolder[] = [];
+    const subscriptions: Subscription[] = [];
+    for (const subCat of Object.values(previewSubsByConn)) {
+      topicFolders.push(...subCat.folders);
+      subscriptions.push(...subCat.subscriptions);
+    }
+    return JSON.stringify(
+      {
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        connectionFolders: catalog.folders,
+        connections: catalog.connections,
+        topicFolders,
+        subscriptions,
+      },
+      null,
+      2,
+    );
+  }
+
+  function handlePreviewImport(rawJSON: string) {
+    const parsed = JSON.parse(rawJSON) as {
+      connectionFolders?: { id: number; parentId: number; name: string }[];
+      connections?: Connection[];
+      topicFolders?: TopicFolder[];
+      subscriptions?: Subscription[];
+    };
+    const folderMap = new Map<number, number>();
+    const newFolders = (parsed.connectionFolders ?? []).map((f) => {
+      const id = nextId();
+      folderMap.set(f.id, id);
+      return { ...f, id, parentId: f.parentId ? (folderMap.get(f.parentId) ?? 0) : 0 };
+    });
+    const connMap = new Map<number, number>();
+    const newConns = (parsed.connections ?? []).map((c) => {
+      const id = nextId();
+      connMap.set(c.id, id);
+      return { ...c, id, folderId: c.folderId ? (folderMap.get(c.folderId) ?? 0) : 0 };
+    });
+    setCatalog((prev) => ({
+      folders: [...prev.folders, ...newFolders],
+      connections: [...prev.connections, ...newConns],
+    }));
+
+    const tfMap = new Map<number, number>();
+    const subsPatch: Record<number, SubscriptionCatalog> = {};
+    for (const tf of parsed.topicFolders ?? []) {
+      const cid = connMap.get(tf.connectionId);
+      if (!cid) continue;
+      const id = nextId();
+      tfMap.set(tf.id, id);
+      subsPatch[cid] ??= { folders: [], subscriptions: [] };
+      subsPatch[cid]!.folders.push({
+        ...tf,
+        id,
+        connectionId: cid,
+        parentId: tf.parentId ? (tfMap.get(tf.parentId) ?? 0) : 0,
+      });
+    }
+    let subCount = 0;
+    for (const sub of parsed.subscriptions ?? []) {
+      const cid = connMap.get(sub.connectionId);
+      if (!cid) continue;
+      subsPatch[cid] ??= { folders: [], subscriptions: [] };
+      subsPatch[cid]!.subscriptions.push({
+        ...sub,
+        id: nextId(),
+        connectionId: cid,
+        folderId: sub.folderId ? (tfMap.get(sub.folderId) ?? 0) : 0,
+        alias: sub.alias ?? "",
+        enabled: sub.enabled ?? true,
+      });
+      subCount += 1;
+    }
+    setPreviewSubsByConn((prev) => ({ ...prev, ...subsPatch }));
+
+    return {
+      folders: newFolders.length,
+      connections: newConns.length,
+      topicFolders: tfMap.size,
+      subscriptions: subCount,
+    };
+  }
+
+  const appearanceLabel =
+    settings.appearance === "light"
+      ? t("settings.appearance.theme.light")
+      : settings.appearance === "dark"
+        ? t("settings.appearance.theme.dark")
+        : t("settings.appearance.theme.system");
+
   return (
     <div className="workbench-shell">
       <header className="workbench-titlebar">
@@ -749,7 +998,7 @@ export function App({
             <span className="brand-mark">
               <Radio size={13} strokeWidth={2} aria-hidden="true" />
             </span>
-            <h1>MQTT Pilot</h1>
+            <h1>{t("app.title")}</h1>
           </div>
         </div>
 
@@ -777,7 +1026,7 @@ export function App({
                     selection={selection}
                     status={connStatus}
                     connectionStates={connectionStates}
-                    appearanceLabel={appearanceLabels[appearance]}
+                    appearanceLabel={appearanceLabel}
                     onSelect={(node) => {
                       setSelection({ kind: node.kind, id: node.item.id });
                       if (node.kind === "entry" && topicsPanel.isCollapsed) {
@@ -799,9 +1048,9 @@ export function App({
                 </LayoutPanel>
               ) : (
                 <div className="collapsed-sidebar-rail collapsed-rail-connections">
-                  <Tooltip content="展开连接栏" placement="end">
+                  <Tooltip content={t("connections.expand")} placement="end">
                     <Button
-                      label="展开连接栏"
+                      label={t("connections.expand")}
                       icon={<PanelLeftOpen size={14} strokeWidth={1.7} aria-hidden="true" />}
                       variant="ghost"
                       size="sm"
@@ -809,11 +1058,11 @@ export function App({
                       onClick={() => connectionsPanel.expand()}
                     />
                   </Tooltip>
-                  <span className="collapsed-rail-title">连接</span>
+                  <span className="collapsed-rail-title">{t("connections.title")}</span>
                   <div className="collapsed-rail-footer">
-                    <Tooltip content="设置" placement="end">
+                    <Tooltip content={t("settings.open")} placement="end">
                       <Button
-                        label="设置"
+                        label={t("settings.open")}
                         icon={<Settings size={14} strokeWidth={1.6} aria-hidden="true" />}
                         variant="ghost"
                         size="sm"
@@ -857,19 +1106,20 @@ export function App({
                           onSelectScope={handleSelectTopicScope}
                           onCreateFolder={createTopicFolder}
                           onCreateSubscription={createSubscription}
+                          onToggleEnabled={(sub, enabled) => void handleToggleSubscriptionEnabled(sub, enabled)}
                           onEdit={(node) => setSubDialog({ mode: "edit", node })}
                           onDelete={(node) => setSubDialog({ mode: "delete", node })}
                           onFillPublishTopic={handleFillPublishTopic}
-                          onCopyTopic={(filter) => handleCopyText(filter, "主题过滤器")}
+                          onCopyTopic={(filter) => handleCopyText(filter, "主题")}
                           onRetry={refreshSubscriptions}
                           onCollapse={() => topicsPanel.collapse()}
                         />
                       </LayoutPanel>
                     ) : (
                       <div className="collapsed-sidebar-rail collapsed-rail-topics">
-                        <Tooltip content="展开主题栏" placement="end">
+                        <Tooltip content={t("topics.expand")} placement="end">
                           <Button
-                            label="展开主题栏"
+                            label={t("topics.expand")}
                             icon={<PanelLeftOpen size={14} strokeWidth={1.7} aria-hidden="true" />}
                             variant="ghost"
                             size="sm"
@@ -877,7 +1127,7 @@ export function App({
                             onClick={() => topicsPanel.expand()}
                           />
                         </Tooltip>
-                        <span className="collapsed-rail-title">主题</span>
+                        <span className="collapsed-rail-title">{t("topics.title")}</span>
                       </div>
                     )}
                     <ResizeHandle
@@ -907,6 +1157,7 @@ export function App({
                       onClearMessages={() => void handleClearMessages()}
                       isReceivePaused={isReceivePaused}
                       onToggleReceivePaused={handleToggleReceivePaused}
+                      defaultMessageDisplay={settings.defaultMessageDisplay}
                       publishOpen={!publishPanel.isCollapsed}
                       onTogglePublish={(open) => (open ? publishPanel.expand() : publishPanel.collapse())}
                       publishPanel={publishPanel}
@@ -949,8 +1200,14 @@ export function App({
       {settingsOpen ? (
         <Suspense fallback={null}>
           <SettingsDialog
-            appearance={appearance}
-            onAppearanceChange={onAppearanceChange}
+            settings={settings}
+            onSettingsChange={onSettingsChange}
+            onExportPreview={handlePreviewExport}
+            onImportPreview={handlePreviewImport}
+            onWorkspaceImported={() => {
+              refreshConnections();
+              refreshSubscriptions();
+            }}
             onClose={() => setSettingsOpen(false)}
           />
         </Suspense>

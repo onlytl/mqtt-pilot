@@ -47,6 +47,14 @@ export interface ConnectionStateEvent {
   error: string;
 }
 
+/** ImportResult reports how many folders, connections, and subscriptions were imported. */
+export interface ImportResult {
+  folders: number;
+  connections: number;
+  topicFolders: number;
+  subscriptions: number;
+}
+
 /** MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages. */
 export interface MQTT {}
 
@@ -71,19 +79,28 @@ export interface PublishRequest {
   retained: boolean;
 }
 
-/** Subscription stores a topic filter and QoS for one saved connection. */
+/** Subscription stores a topic filter, QoS, alias, and enabled state for one saved connection. */
 export interface Subscription {
   id: number;
   connectionId: number;
   folderId: number;
   topicFilter: string;
   qos: number;
+  alias: string;
+  enabled: boolean;
 }
 
 /** SubscriptionCatalog is a consistent snapshot of one connection's subscription tree. */
 export interface SubscriptionCatalog {
   folders: TopicFolder[];
   subscriptions: Subscription[];
+}
+
+/** SupportInfo describes the running application build and host platform. */
+export interface SupportInfo {
+  version: string;
+  os: string;
+  arch: string;
 }
 
 /** TopicFolder is a directory within one saved connection's subscription tree. */
@@ -128,6 +145,8 @@ export const Subscriptions = {
   saveSubscription: bind<[Subscription], Subscription>("Subscriptions.SaveSubscription", (subscription: Subscription) => [subscription]),
   /** SetRuntime attaches a live MQTT runtime so subscription edits sync with active sessions. */
   setRuntime: bind<[MQTT | null], void>("Subscriptions.SetRuntime", (rt: MQTT | null) => [rt]),
+  /** SetSubscriptionEnabled enables or disables a subscription and syncs with any live MQTT session. */
+  setSubscriptionEnabled: bind<[number, number, boolean], Subscription>("Subscriptions.SetSubscriptionEnabled", (connectionID: number, id: number, enabled: boolean) => [connectionID, id, enabled]),
 } as const;
 
 /** MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages. */
@@ -152,6 +171,18 @@ export const MQTT = {
   setReceivePaused: bind<[number, boolean], void>("MQTT.SetReceivePaused", (connectionID: number, paused: boolean) => [connectionID, paused]),
   /** SyncSubscription updates live MQTT subscriptions if connectionID currently has an active session. */
   syncSubscription: bind<[number, string, string, number], void>("MQTT.SyncSubscription", (connectionID: number, oldFilter: string, newFilter: string, qos: number) => [connectionID, oldFilter, newFilter, qos]),
+} as const;
+
+/** System exposes platform metadata, installed fonts, and workspace backup import/export. */
+export const System = {
+  /** ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON. */
+  exportWorkspace: bind<[], string>("System.ExportWorkspace", () => []),
+  /** ImportWorkspace imports folders, connections, topic folders, and subscriptions from an exported JSON bundle. */
+  importWorkspace: bind<[string], ImportResult>("System.ImportWorkspace", (rawJSON: string) => [rawJSON]),
+  /** ListSystemFonts returns sorted unique font family names installed on the host OS. */
+  listSystemFonts: bind<[], string[]>("System.ListSystemFonts", () => []),
+  /** SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy. */
+  supportInfo: bind<[], SupportInfo>("System.SupportInfo", () => []),
 } as const;
 
 // ---- Events ----

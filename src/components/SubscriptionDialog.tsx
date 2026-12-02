@@ -17,7 +17,12 @@ interface SubscriptionDialogProps {
 
 const qosOptions = ["0", "1", "2"].map((value) => ({ value, label: `QoS ${value}` }));
 
-export default function SubscriptionDialog({ request, folders, onSubmit, onClose }: SubscriptionDialogProps) {
+export default function SubscriptionDialog({
+  request,
+  folders,
+  onSubmit,
+  onClose,
+}: SubscriptionDialogProps) {
   const [draft, setDraft] = useState(request.node);
   const deleting = request.mode === "delete";
   const objectLabel = draft.kind === "folder" ? "目录" : "订阅";
@@ -32,7 +37,14 @@ export default function SubscriptionDialog({ request, folders, onSubmit, onClose
   }, "");
 
   return (
-    <ExplorerDialog title={title} deleting={deleting} pending={pending} error={error} action={submit} onClose={onClose}>
+    <ExplorerDialog
+      title={title}
+      deleting={deleting}
+      pending={pending}
+      error={error}
+      action={submit}
+      onClose={onClose}
+    >
       {deleting ? (
         <p className="delete-description">
           确定删除「{draft.kind === "folder" ? draft.item.name : draft.item.topicFilter}」？
@@ -40,22 +52,71 @@ export default function SubscriptionDialog({ request, folders, onSubmit, onClose
         </p>
       ) : draft.kind === "folder" ? (
         <>
-          <TextInput label="目录名称" size="sm" isRequired hasAutoFocus autoComplete="off" value={draft.item.name}
-            onChange={(name) => setDraft({ kind: "folder", item: { ...draft.item, name } })} isDisabled={pending} />
-          <Selector label="上级目录" size="sm" options={folderOptions(folders, draft.item.id)} value={String(draft.item.parentId)}
-            onChange={(value) => setDraft({ kind: "folder", item: { ...draft.item, parentId: Number(value) } })} isDisabled={pending} />
+          <TextInput
+            label="目录名称"
+            size="sm"
+            isRequired
+            hasAutoFocus
+            autoComplete="off"
+            value={draft.item.name}
+            onChange={(name) => setDraft({ kind: "folder", item: { ...draft.item, name } })}
+            isDisabled={pending}
+          />
+          <Selector
+            label="上级目录"
+            size="sm"
+            options={folderOptions(folders, draft.item.id)}
+            value={String(draft.item.parentId)}
+            onChange={(value) =>
+              setDraft({ kind: "folder", item: { ...draft.item, parentId: Number(value) } })
+            }
+            isDisabled={pending}
+          />
         </>
       ) : (
         <>
-          <TextInput label="主题过滤器" size="sm" isRequired hasAutoFocus autoComplete="off" placeholder="devices/+/status"
-            value={draft.item.topicFilter} onChange={(topicFilter) => setDraft({ kind: "entry", item: { ...draft.item, topicFilter } })}
-            isDisabled={pending} />
-          <div className="connection-fields-row">
-            <Selector label="服务质量" size="sm" options={qosOptions} value={String(draft.item.qos)}
-              onChange={(value) => setDraft({ kind: "entry", item: { ...draft.item, qos: Number(value) } })} isDisabled={pending} />
-            <Selector label="所属目录" size="sm" options={folderOptions(folders)} value={String(draft.item.folderId)}
-              onChange={(value) => setDraft({ kind: "entry", item: { ...draft.item, folderId: Number(value) } })} isDisabled={pending} />
-          </div>
+          <Selector
+            label="所属目录"
+            size="sm"
+            options={folderOptions(folders)}
+            value={String(draft.item.folderId)}
+            onChange={(value) =>
+              setDraft({ kind: "entry", item: { ...draft.item, folderId: Number(value) } })
+            }
+            isDisabled={pending}
+          />
+          <TextInput
+            label="主题"
+            size="sm"
+            isRequired
+            hasAutoFocus
+            autoComplete="off"
+            placeholder="例如：devices/+/status"
+            value={draft.item.topicFilter}
+            onChange={(topicFilter) =>
+              setDraft({ kind: "entry", item: { ...draft.item, topicFilter } })
+            }
+            isDisabled={pending}
+          />
+          <Selector
+            label="QoS"
+            size="sm"
+            options={qosOptions}
+            value={String(draft.item.qos)}
+            onChange={(value) =>
+              setDraft({ kind: "entry", item: { ...draft.item, qos: Number(value) } })
+            }
+            isDisabled={pending}
+          />
+          <TextInput
+            label="别名"
+            size="sm"
+            autoComplete="off"
+            placeholder="选填：悬浮主题时展示的备注名称"
+            value={draft.item.alias}
+            onChange={(alias) => setDraft({ kind: "entry", item: { ...draft.item, alias } })}
+            isDisabled={pending}
+          />
         </>
       )}
     </ExplorerDialog>

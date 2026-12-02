@@ -1,11 +1,19 @@
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import enUS from "@astryxdesign/core/locales/en.generated.js";
 import zhCN from "@astryxdesign/core/locales/zh-CN.generated.js";
 import { Theme } from "@astryxdesign/core/theme";
 import { ToastViewport } from "@astryxdesign/core/Toast";
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import type { Appearance } from "./components/SettingsDialog";
+import { I18nProvider, SUPPORTED_LOCALES } from "./lib/i18n";
+import {
+  loadSettings,
+  resolveMessageFontCss,
+  resolveUiFontCss,
+  saveSettings,
+  type AppSettings,
+} from "./lib/settings";
 
 // Astryx ships precompiled styles. The generated theme module adds its CSS and fonts.
 import "@astryxdesign/core/reset.css";
@@ -18,41 +26,47 @@ if (!root) {
   throw new Error("Missing React root element");
 }
 
-const appearanceKey = "mqtt-pilot.appearance";
-
 function ThemedWorkspace() {
-  const [appearance, setAppearance] = useState<Appearance>(() => {
-    try {
-      const saved = localStorage.getItem(appearanceKey);
-      if (saved === "light" || saved === "dark") return saved;
-    } catch {
-      // The default is also available when storage is disabled.
-    }
-    return "system";
-  });
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
 
-  function changeAppearance(value: Appearance) {
-    setAppearance(value);
-    try {
-      localStorage.setItem(appearanceKey, value);
-    } catch {
-      // The selection still applies to the current window.
-    }
+  function updateSettings(patch: Partial<AppSettings>) {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      return next;
+    });
   }
 
+  // Apply global font variables, animation toggle, and document language.
+  useEffect(() => {
+    const docEl = document.documentElement;
+    docEl.dataset.animations = settings.animationsEnabled ? "on" : "off";
+    docEl.style.setProperty("--app-ui-font", resolveUiFontCss(settings.uiFont));
+    docEl.style.setProperty("--app-message-font", resolveMessageFontCss(settings.messageFont));
+    docEl.lang = settings.language;
+  }, [settings.animationsEnabled, settings.uiFont, settings.messageFont, settings.language]);
+
+  const localeEntry =
+    SUPPORTED_LOCALES.find((item) => item.code === settings.language) ?? SUPPORTED_LOCALES[0]!;
+
   return (
-    <Theme theme={themes[defaultThemeSlug]} mode={appearance}>
-      <ToastViewport position="bottomEnd" maxVisible={3}>
-        <App appearance={appearance} onAppearanceChange={changeAppearance} />
-      </ToastViewport>
-    </Theme>
+    <InternationalizationProvider
+      locale={localeEntry.astryxLocale}
+      messages={{ "zh-CN": zhCN, en: enUS }}
+    >
+      <I18nProvider locale={settings.language}>
+        <Theme theme={themes[defaultThemeSlug]} mode={settings.appearance}>
+          <ToastViewport position="bottomEnd" maxVisible={3}>
+            <App settings={settings} onSettingsChange={updateSettings} />
+          </ToastViewport>
+        </Theme>
+      </I18nProvider>
+    </InternationalizationProvider>
   );
 }
 
 createRoot(root).render(
   <StrictMode>
-    <InternationalizationProvider locale="zh-CN" messages={{ "zh-CN": zhCN }}>
-      <ThemedWorkspace />
-    </InternationalizationProvider>
+    <ThemedWorkspace />
   </StrictMode>,
 );

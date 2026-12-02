@@ -1,9 +1,22 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Copy, FolderPlus, Hash, Layers, PanelLeftClose, Pencil, Plus, Send, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import {
+  Copy,
+  FolderPlus,
+  Layers,
+  PanelLeftClose,
+  PauseCircle,
+  Pencil,
+  PlayCircle,
+  Plus,
+  Send,
+  Trash2,
+} from "lucide-react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import { collectFolderSubscriptions, isConcretePublishTopic, matchesTopicFilter } from "../lib/mqttTopic";
 import type { MqttMessage } from "../lib/types";
-import type { Connection, SubscriptionCatalog } from "../mygo";
+import type { Connection, Subscription, SubscriptionCatalog } from "../mygo";
 import {
   ExplorerAction,
   ExplorerSearch,
@@ -21,6 +34,7 @@ interface SubscriptionSidebarProps {
   onSelectScope: (selection: ExplorerSelection | null) => void;
   onCreateFolder: (parentId?: number) => void;
   onCreateSubscription: (folderId?: number) => void;
+  onToggleEnabled: (subscription: Subscription, enabled: boolean) => void;
   onEdit: (node: TopicNode) => void;
   onDelete: (node: TopicNode) => void;
   onFillPublishTopic: (topic: string) => void;
@@ -29,7 +43,7 @@ interface SubscriptionSidebarProps {
   onCollapse: () => void;
 }
 
-export function SubscriptionSidebar({
+export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   connection,
   catalog,
   status,
@@ -38,6 +52,7 @@ export function SubscriptionSidebar({
   onSelectScope,
   onCreateFolder,
   onCreateSubscription,
+  onToggleEnabled,
   onEdit,
   onDelete,
   onFillPublishTopic,
@@ -45,14 +60,16 @@ export function SubscriptionSidebar({
   onRetry,
   onCollapse,
 }: SubscriptionSidebarProps) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
+  const deferredMessages = useDeferredValue(messages);
   const ready = connection !== undefined && status === "ready";
 
   const { subMatchCounts, folderMatchCounts } = useMemo(() => {
     const subCounts = new Map<number, number>();
     for (const sub of catalog.subscriptions) {
       let count = 0;
-      for (const msg of messages) {
+      for (const msg of deferredMessages) {
         if (matchesTopicFilter(msg.topic, sub.topicFilter)) {
           count += 1;
         }
@@ -68,7 +85,7 @@ export function SubscriptionSidebar({
         continue;
       }
       let count = 0;
-      for (const msg of messages) {
+      for (const msg of deferredMessages) {
         if (subs.some((sub) => matchesTopicFilter(msg.topic, sub.topicFilter))) {
           count += 1;
         }
@@ -77,25 +94,25 @@ export function SubscriptionSidebar({
     }
 
     return { subMatchCounts: subCounts, folderMatchCounts: folderCounts };
-  }, [catalog, messages]);
+  }, [catalog, deferredMessages]);
 
   return (
     <aside className="sidebar-pane sidebar-topics" aria-labelledby="topics-heading">
       <div className="sidebar-header">
         <div className="sidebar-title-group">
-          <h2 id="topics-heading">主题</h2>
+          <h2 id="topics-heading">{t("topics.title")}</h2>
           {ready && catalog.subscriptions.length > 0 ? (
             <span className="sidebar-count">{catalog.subscriptions.length}</span>
           ) : null}
         </div>
         <div className="pane-actions">
-          <ExplorerAction label="新建主题目录" icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
-          <ExplorerAction label="新建订阅" icon={Plus} disabled={!ready} onClick={() => onCreateSubscription()} />
-          <ExplorerAction label="折叠主题栏" icon={PanelLeftClose} onClick={onCollapse} />
+          <ExplorerAction label={t("topics.newFolder")} icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
+          <ExplorerAction label={t("topics.newSub")} icon={Plus} disabled={!ready} onClick={() => onCreateSubscription()} />
+          <ExplorerAction label={t("topics.collapse")} icon={PanelLeftClose} onClick={onCollapse} />
         </div>
       </div>
 
-      <ExplorerSearch label="搜索主题或目录" value={search} onChange={setSearch} disabled={!ready} />
+      <ExplorerSearch label={t("topics.search")} value={search} onChange={setSearch} disabled={!ready} />
 
       {ready ? (
         <div className="topic-all-wrapper">
@@ -105,19 +122,21 @@ export function SubscriptionSidebar({
             onClick={() => onSelectScope(null)}
           >
             <Layers size={14} strokeWidth={1.6} className="explorer-row-icon" aria-hidden="true" />
-            <span className="topic-all-label">全部主题</span>
-            <span className="tree-count-pill">{messages.length}</span>
+            <span className="topic-all-label">{t("topics.all")}</span>
+            <span className="tree-count-pill">{deferredMessages.length}</span>
           </button>
         </div>
       ) : null}
 
       <div className="sidebar-scroll">
-        {!connection ? <p className="pane-note">请先从左侧选择一个连接。</p> : null}
-        {connection && status === "loading" ? <p className="pane-note" role="status">正在读取订阅…</p> : null}
+        {!connection ? <p className="pane-note">{t("topics.selectConn")}</p> : null}
+        {connection && status === "loading" ? (
+          <p className="pane-note" role="status">{t("topics.loading")}</p>
+        ) : null}
         {connection && status === "error" ? (
           <div className="sidebar-empty" role="alert">
-            <p>无法读取订阅</p>
-            <Button label="重试" size="sm" onClick={onRetry} />
+            <p>{t("topics.error")}</p>
+            <Button label={t("connections.retry")} size="sm" onClick={onRetry} />
           </div>
         ) : null}
         {ready ? (
@@ -126,12 +145,28 @@ export function SubscriptionSidebar({
             folders={catalog.folders}
             entries={catalog.subscriptions}
             entryLabel={(subscription) => subscription.topicFilter}
-            entryIcon={Hash}
+            entrySearch={(subscription) => `${subscription.topicFilter} ${subscription.alias}`}
+            entryTooltip={(subscription) => {
+              const statusNote = subscription.enabled ? "" : "（已停用）";
+              return subscription.alias
+                ? `${subscription.alias}${statusNote}`
+                : statusNote
+                  ? `已停用订阅`
+                  : undefined;
+            }}
+            entryClassName={(subscription) => (subscription.enabled ? undefined : "is-disabled-entry")}
+            entryStartContent={(subscription) => (
+              <StatusDot
+                variant={subscription.enabled ? "success" : "neutral"}
+                label={subscription.enabled ? "已启用" : "已停用"}
+              />
+            )}
             entryMonospace
             entryEndContent={(subscription) => {
               const count = subMatchCounts.get(subscription.id) ?? 0;
               return (
                 <span className="topic-row-badges">
+                  {!subscription.enabled ? <span className="tree-meta-tag is-paused">停用</span> : null}
                   <span className="tree-meta-tag">Q{subscription.qos}</span>
                   {count > 0 ? <span className="tree-count-pill">{count}</span> : null}
                 </span>
@@ -143,16 +178,16 @@ export function SubscriptionSidebar({
             }}
             search={search}
             selection={selection}
-            emptyLabel="右键或点击 + 添加订阅"
+            emptyLabel={t("topics.empty")}
             onSelect={(node) => onSelectScope({ kind: node.kind, id: node.item.id })}
             emptyActions={() => [
               {
-                label: "新建订阅",
+                label: t("topics.newSub"),
                 icon: <Plus size={14} aria-hidden="true" />,
                 onClick: () => onCreateSubscription(0),
               },
               {
-                label: "新建目录",
+                label: t("topics.newFolder"),
                 icon: <FolderPlus size={14} aria-hidden="true" />,
                 onClick: () => onCreateFolder(0),
               },
@@ -185,17 +220,28 @@ export function SubscriptionSidebar({
                 ];
               }
               const filter = node.item.topicFilter;
+              const isEnabled = node.item.enabled;
               const publishTopic = isConcretePublishTopic(filter)
                 ? filter
                 : filter.replace(/\/#$/, "/test").replace(/\+/g, "item");
               return [
+                {
+                  label: isEnabled ? "停用订阅" : "启用订阅",
+                  icon: isEnabled ? (
+                    <PauseCircle size={14} aria-hidden="true" />
+                  ) : (
+                    <PlayCircle size={14} aria-hidden="true" />
+                  ),
+                  onClick: () => onToggleEnabled(node.item, !isEnabled),
+                },
+                { type: "divider" as const },
                 {
                   label: "填入发布主题",
                   icon: <Send size={14} aria-hidden="true" />,
                   onClick: () => onFillPublishTopic(publishTopic),
                 },
                 {
-                  label: "复制主题过滤器",
+                  label: "复制主题",
                   icon: <Copy size={14} aria-hidden="true" />,
                   onClick: () => onCopyTopic(filter),
                 },
@@ -218,4 +264,4 @@ export function SubscriptionSidebar({
       </div>
     </aside>
   );
-}
+});

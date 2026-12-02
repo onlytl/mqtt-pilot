@@ -14,7 +14,10 @@ import (
 	"mqtt-pilot/internal/workspace"
 )
 
-const appName = "mqtt-pilot"
+const (
+	appName    = "mqtt-pilot"
+	appVersion = "0.1.0"
+)
 
 var (
 	mqttMessageEvent = mygo.NewEvent[workspace.Message]("mqtt:message")
@@ -36,6 +39,7 @@ func run() error {
 		mygo.Bind(workspace.NewConnections(nil))
 		mygo.Bind(workspace.NewSubscriptions(nil))
 		mygo.Bind(workspace.NewMQTT(nil, nil, nil))
+		mygo.Bind(workspace.NewSystem(nil, appVersion))
 		return mygo.App.Run()
 	}
 
@@ -77,6 +81,7 @@ func run() error {
 	mygo.Bind(connSvc)
 	mygo.Bind(subSvc)
 	mygo.Bind(mqttSvc)
+	mygo.Bind(workspace.NewSystem(db, appVersion))
 	return mygo.App.Run()
 }
 

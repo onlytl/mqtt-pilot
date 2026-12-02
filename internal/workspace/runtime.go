@@ -145,6 +145,9 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 
 	initialSubs := make([]mqttclient.SubscriptionSpec, 0, len(subs))
 	for _, sub := range subs {
+		if !sub.Enabled {
+			continue
+		}
 		initialSubs = append(initialSubs, mqttclient.SubscriptionSpec{
 			TopicFilter: sub.TopicFilter,
 			QoS:         byte(sub.QoS),
@@ -451,7 +454,7 @@ func (m *MQTT) hasSubscriptionFilter(ctx context.Context, connectionID int64, fi
 	}
 	var count int
 	err := m.db.QueryRowContext(ctx, `
-		SELECT COUNT(1) FROM subscriptions WHERE connection_id = ? AND topic_filter = ?`,
+		SELECT COUNT(1) FROM subscriptions WHERE connection_id = ? AND topic_filter = ? AND enabled = 1`,
 		connectionID, filter).Scan(&count)
 	return err == nil && count > 0
 }

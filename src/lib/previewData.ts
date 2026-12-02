@@ -81,25 +81,25 @@ export const PREVIEW_SUBSCRIPTIONS: Record<number, SubscriptionCatalog> = {
       { id: 3, connectionId: 101, parentId: 0, name: "设备告警" },
     ],
     subscriptions: [
-      { id: 1001, connectionId: 101, folderId: 2, topicFilter: "factory/+/telemetry/temp", qos: 1 },
-      { id: 1002, connectionId: 101, folderId: 2, topicFilter: "factory/+/telemetry/humidity", qos: 0 },
-      { id: 1003, connectionId: 101, folderId: 1, topicFilter: "factory/line-a/status", qos: 1 },
-      { id: 1004, connectionId: 101, folderId: 3, topicFilter: "alerts/critical/#", qos: 2 },
-      { id: 1005, connectionId: 101, folderId: 0, topicFilter: "devices/+/shadow/ack", qos: 1 },
-      { id: 1006, connectionId: 101, folderId: 0, topicFilter: "$SYS/broker/clients/#", qos: 0 },
+      { id: 1001, connectionId: 101, folderId: 2, topicFilter: "factory/+/telemetry/temp", qos: 1, alias: "车间温度遥测", enabled: true },
+      { id: 1002, connectionId: 101, folderId: 2, topicFilter: "factory/+/telemetry/humidity", qos: 0, alias: "车间湿度遥测", enabled: true },
+      { id: 1003, connectionId: 101, folderId: 1, topicFilter: "factory/line-a/status", qos: 1, alias: "A线运行状态", enabled: true },
+      { id: 1004, connectionId: 101, folderId: 3, topicFilter: "alerts/critical/#", qos: 2, alias: "严重告警通道", enabled: true },
+      { id: 1005, connectionId: 101, folderId: 0, topicFilter: "devices/+/shadow/ack", qos: 1, alias: "设备影子确认", enabled: true },
+      { id: 1006, connectionId: 101, folderId: 0, topicFilter: "$SYS/broker/clients/#", qos: 0, alias: "Broker 客户端指标", enabled: true },
     ],
   },
   102: {
     folders: [{ id: 11, connectionId: 102, parentId: 0, name: "冷库节点" }],
     subscriptions: [
-      { id: 2001, connectionId: 102, folderId: 11, topicFilter: "coldchain/+/sensor", qos: 1 },
-      { id: 2002, connectionId: 102, folderId: 0, topicFilter: "coldchain/gateway/heartbeat", qos: 0 },
+      { id: 2001, connectionId: 102, folderId: 11, topicFilter: "coldchain/+/sensor", qos: 1, alias: "冷库传感器", enabled: true },
+      { id: 2002, connectionId: 102, folderId: 0, topicFilter: "coldchain/gateway/heartbeat", qos: 0, alias: "网关在线心跳", enabled: false },
     ],
   },
   103: {
     folders: [],
     subscriptions: [
-      { id: 3001, connectionId: 103, folderId: 0, topicFilter: "test/#", qos: 0 },
+      { id: 3001, connectionId: 103, folderId: 0, topicFilter: "test/#", qos: 0, alias: "本地测试主题", enabled: true },
     ],
   },
 };

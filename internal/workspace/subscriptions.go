@@ -17,13 +17,15 @@ type TopicFolder struct {
 	Name         string `json:"name"`
 }
 
-// Subscription stores a topic filter and QoS for one saved connection.
+// Subscription stores a topic filter, QoS, alias, and enabled state for one saved connection.
 type Subscription struct {
 	ID           int64  `json:"id"`
 	ConnectionID int64  `json:"connectionId"`
 	FolderID     int64  `json:"folderId"`
 	TopicFilter  string `json:"topicFilter"`
 	QoS          int    `json:"qos"`
+	Alias        string `json:"alias"`
+	Enabled      bool   `json:"enabled"`
 }
 
 // SubscriptionCatalog is a consistent snapshot of one connection's subscription tree.
@@ -88,7 +90,7 @@ func listTopicFolders(ctx context.Context, tx *sql.Tx, connectionID int64) ([]To
 
 func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]Subscription, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(folder_id, 0), topic_filter, qos FROM subscriptions
+		SELECT id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled FROM subscriptions
 		WHERE connection_id = ? ORDER BY position, topic_filter COLLATE NOCASE, id`, connectionID)
 	if err != nil {
 		return nil, err
@@ -97,9 +99,18 @@ func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]S
 	subscriptions := []Subscription{}
 	for rows.Next() {
 		subscription := Subscription{ConnectionID: connectionID}
-		if err := rows.Scan(&subscription.ID, &subscription.FolderID, &subscription.TopicFilter, &subscription.QoS); err != nil {
+		var enabledInt int
+		if err := rows.Scan(
+			&subscription.ID,
+			&subscription.FolderID,
+			&subscription.TopicFilter,
+			&subscription.QoS,
+			&subscription.Alias,
+			&enabledInt,
+		); err != nil {
 			return nil, err
 		}
+		subscription.Enabled = enabledInt != 0
 		subscriptions = append(subscriptions, subscription)
 	}
 	return subscriptions, rows.Err()
@@ -144,6 +155,8 @@ func (s *Subscriptions) SaveFolder(ctx context.Context, folder TopicFolder) (Top
 
 // SaveSubscription creates or updates a local subscription configuration.
 func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subscription) (Subscription, error) {
+	subscription.TopicFilter = strings.TrimSpace(subscription.TopicFilter)
+	subscription.Alias = strings.TrimSpace(subscription.Alias)
 	if err := validateTopicFilter(subscription.TopicFilter); err != nil {
 		return Subscription{}, err
 	}
@@ -158,11 +171,18 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 			subscription.ConnectionID, subscription.ID).Scan(&oldFilter)
 	}
 
-	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, connection_id)
-		VALUES (NULLIF(?, 0), ?, ?, ?) RETURNING id`
-	args := []any{subscription.FolderID, subscription.TopicFilter, subscription.QoS, subscription.ConnectionID}
+	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, alias, enabled, connection_id)
+		VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?) RETURNING id`
+	args := []any{
+		subscription.FolderID,
+		subscription.TopicFilter,
+		subscription.QoS,
+		subscription.Alias,
+		boolToInt(subscription.Enabled),
+		subscription.ConnectionID,
+	}
 	if subscription.ID != 0 {
-		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?
+		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?, alias = ?, enabled = ?
 			WHERE connection_id = ? AND id = ? RETURNING id`
 		args = append(args, subscription.ID)
 	}
@@ -174,11 +194,56 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 	}
 
 	if s.rt != nil {
-		if err := s.rt.SyncSubscription(ctx, subscription.ConnectionID, oldFilter, subscription.TopicFilter, subscription.QoS); err != nil {
-			return Subscription{}, err
+		if subscription.Enabled {
+			if err := s.rt.SyncSubscription(ctx, subscription.ConnectionID, oldFilter, subscription.TopicFilter, subscription.QoS); err != nil {
+				return Subscription{}, err
+			}
+		} else {
+			if oldFilter != "" {
+				if err := s.rt.RemoveSubscription(ctx, subscription.ConnectionID, oldFilter); err != nil {
+					return Subscription{}, err
+				}
+			}
+			if subscription.TopicFilter != oldFilter {
+				if err := s.rt.RemoveSubscription(ctx, subscription.ConnectionID, subscription.TopicFilter); err != nil {
+					return Subscription{}, err
+				}
+			}
 		}
 	}
 	return subscription, nil
+}
+
+// SetSubscriptionEnabled enables or disables a subscription and syncs with any live MQTT session.
+func (s *Subscriptions) SetSubscriptionEnabled(ctx context.Context, connectionID, id int64, enabled bool) (Subscription, error) {
+	sub := Subscription{ConnectionID: connectionID}
+	var enabledInt int
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE subscriptions SET enabled = ?
+		WHERE connection_id = ? AND id = ?
+		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled`,
+		boolToInt(enabled), connectionID, id,
+	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &sub.Alias, &enabledInt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Subscription{}, errors.New("订阅已不存在")
+	}
+	if err != nil {
+		return Subscription{}, fmt.Errorf("update subscription enabled state: %w", err)
+	}
+	sub.Enabled = enabledInt != 0
+
+	if s.rt != nil {
+		if sub.Enabled {
+			if err := s.rt.SyncSubscription(ctx, connectionID, "", sub.TopicFilter, sub.QoS); err != nil {
+				return Subscription{}, err
+			}
+		} else {
+			if err := s.rt.RemoveSubscription(ctx, connectionID, sub.TopicFilter); err != nil {
+				return Subscription{}, err
+			}
+		}
+	}
+	return sub, nil
 }
 
 func validateTopicFilter(filter string) error {

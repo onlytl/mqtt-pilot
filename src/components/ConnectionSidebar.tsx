@@ -13,7 +13,8 @@ import {
   Trash2,
   Unplug,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import type { ConnectionStatus } from "../lib/types";
 import type { Connection, ConnectionCatalog, ConnectionFolder } from "../mygo";
 import {
@@ -44,7 +45,7 @@ interface ConnectionSidebarProps {
   onCollapse: () => void;
 }
 
-export function ConnectionSidebar({
+export const ConnectionSidebar = memo(function ConnectionSidebar({
   catalog,
   selection,
   status,
@@ -61,6 +62,7 @@ export function ConnectionSidebar({
   onRetry,
   onCollapse,
 }: ConnectionSidebarProps) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const ready = status === "ready";
 
@@ -100,26 +102,28 @@ export function ConnectionSidebar({
     <aside className="sidebar-pane sidebar-connections" aria-labelledby="connections-heading">
       <div className="sidebar-header">
         <div className="sidebar-title-group">
-          <h2 id="connections-heading">连接</h2>
+          <h2 id="connections-heading">{t("connections.title")}</h2>
           {ready && catalog.connections.length > 0 ? (
             <span className="sidebar-count">{catalog.connections.length}</span>
           ) : null}
         </div>
         <div className="pane-actions">
-          <ExplorerAction label="新建目录" icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
-          <ExplorerAction label="新建连接" icon={Plus} disabled={!ready} onClick={() => onCreateConnection()} />
-          <ExplorerAction label="折叠连接栏" icon={PanelLeftClose} onClick={onCollapse} />
+          <ExplorerAction label={t("connections.newFolder")} icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
+          <ExplorerAction label={t("connections.newConnection")} icon={Plus} disabled={!ready} onClick={() => onCreateConnection()} />
+          <ExplorerAction label={t("connections.collapse")} icon={PanelLeftClose} onClick={onCollapse} />
         </div>
       </div>
 
-      <ExplorerSearch label="搜索连接或目录" value={search} onChange={setSearch} disabled={!ready} />
+      <ExplorerSearch label={t("connections.search")} value={search} onChange={setSearch} disabled={!ready} />
 
       <div className="sidebar-scroll">
-        {status === "loading" ? <p className="pane-note" role="status">正在读取连接…</p> : null}
+        {status === "loading" ? (
+          <p className="pane-note" role="status">{t("connections.loading")}</p>
+        ) : null}
         {status === "error" ? (
           <div className="sidebar-empty" role="alert">
-            <p>无法读取本地连接</p>
-            <Button label="重试" size="sm" onClick={onRetry} />
+            <p>{t("connections.error")}</p>
+            <Button label={t("connections.retry")} size="sm" onClick={onRetry} />
           </div>
         ) : null}
         {ready ? (
@@ -161,16 +165,16 @@ export function ConnectionSidebar({
             }}
             search={search}
             selection={selection}
-            emptyLabel="右键或点击 + 新建连接"
+            emptyLabel={t("connections.empty")}
             onSelect={onSelect}
             emptyActions={() => [
               {
-                label: "新建连接",
+                label: t("connections.newConnection"),
                 icon: <Plus size={14} aria-hidden="true" />,
                 onClick: () => onCreateConnection(0),
               },
               {
-                label: "新建目录",
+                label: t("connections.newFolder"),
                 icon: <FolderPlus size={14} aria-hidden="true" />,
                 onClick: () => onCreateFolder(0),
               },
@@ -243,7 +247,7 @@ export function ConnectionSidebar({
         <div className="sidebar-footer-inner">
           <Button
             className="sidebar-settings-btn"
-            label="设置"
+            label={t("settings.open")}
             icon={<Settings size={14} strokeWidth={1.6} aria-hidden="true" />}
             endContent={<span className="settings-mode-hint">{appearanceLabel}</span>}
             variant="ghost"
@@ -255,4 +259,4 @@ export function ConnectionSidebar({
       </div>
     </aside>
   );
-}
+});

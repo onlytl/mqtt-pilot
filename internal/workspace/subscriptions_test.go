@@ -43,10 +43,18 @@ func TestSubscriptionFoldersStayWithinTheirConnection(t *testing.T) {
 		t.Fatal("accepted a folder move that creates a cycle")
 	}
 
-	wanted := Subscription{ConnectionID: broker, FolderID: child.ID, TopicFilter: "$share/ui/devices/+/status/#", QoS: 1}
+	wanted := Subscription{ConnectionID: broker, FolderID: child.ID, TopicFilter: "$share/ui/devices/+/status/#", QoS: 1, Alias: "设备状态流", Enabled: true}
 	saved, err := subscriptions.SaveSubscription(ctx, wanted)
 	if err != nil {
 		t.Fatal(err)
+	}
+	disabled, err := subscriptions.SetSubscriptionEnabled(ctx, broker, saved.ID, false)
+	if err != nil || disabled.Enabled {
+		t.Fatalf("expected subscription to be disabled, got sub=%+v err=%v", disabled, err)
+	}
+	reEnabled, err := subscriptions.SetSubscriptionEnabled(ctx, broker, saved.ID, true)
+	if err != nil || !reEnabled.Enabled {
+		t.Fatalf("expected subscription to be re-enabled, got sub=%+v err=%v", reEnabled, err)
 	}
 	if _, err := subscriptions.SaveSubscription(ctx, Subscription{ConnectionID: broker, TopicFilter: "devices/#/status"}); err == nil {
 		t.Fatal("accepted an invalid MQTT wildcard position")

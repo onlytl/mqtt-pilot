@@ -113,6 +113,8 @@ interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
   entryLabel: (entry: E) => string;
   entrySearch?: (entry: E) => string;
   entryIcon?: LucideIcon;
+  entryTooltip?: (entry: E) => string | undefined;
+  entryClassName?: (entry: E) => string | undefined;
   entryStartContent?: (entry: E) => ReactNode;
   entryEndContent?: (entry: E) => ReactNode;
   folderEndContent?: (folder: F) => ReactNode;
@@ -133,6 +135,8 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   entryLabel,
   entrySearch = entryLabel,
   entryIcon: EntryIcon,
+  entryTooltip,
+  entryClassName,
   entryStartContent,
   entryEndContent,
   folderEndContent,
@@ -168,16 +172,26 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
     const endContent =
       kind === "folder" ? folderEndContent?.(item) : entryEndContent?.(item);
 
+    const tooltipText = kind === "entry" ? entryTooltip?.(item)?.trim() : undefined;
+    const textNode = (
+      <Text maxLines={1} className={kind === "entry" && entryMonospace ? "explorer-mono-label" : undefined}>
+        {name}
+      </Text>
+    );
+
+    const extraClass = kind === "entry" ? entryClassName?.(item) : undefined;
     return {
       id,
-      label: (
-        <Text maxLines={1} className={kind === "entry" && entryMonospace ? "explorer-mono-label" : undefined}>
-          {name}
-        </Text>
+      label: tooltipText ? (
+        <Tooltip content={tooltipText} placement="end">
+          <span className="explorer-tooltip-label">{textNode}</span>
+        </Tooltip>
+      ) : (
+        textNode
       ),
       startContent,
       endContent,
-      className: "explorer-row",
+      className: extraClass ? `explorer-row ${extraClass}` : "explorer-row",
       isSelected: selection?.kind === kind && selection.id === item.id,
       onClick: () => onSelect(node),
     };

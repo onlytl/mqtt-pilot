@@ -1,6 +1,5 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { ResizeHandle, type ResizableRegion } from "@astryxdesign/core/Resizable";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -11,14 +10,9 @@ import { useToast } from "@astryxdesign/core/Toast";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Check,
-  ChevronDown,
-  ChevronRight,
+  ArrowUp,
   ChevronsDownUp,
   ChevronsUpDown,
-  Copy,
   Folder,
   Hash,
   Layers,
@@ -31,18 +25,14 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   collectFolderSubscriptions,
-  encodePayloadBase64,
-  encodePayloadHex,
   formatBrokerEndpoint,
-  formatByteSize,
-  formatJsonPayload,
-  formatTimestamp,
   getFolderPath,
   matchesTopicFilter,
 } from "../lib/mqttTopic";
+import type { DefaultMessageDisplay } from "../lib/settings";
 import type {
   ConnectionStatus,
   MessageDirectionFilter,
@@ -52,7 +42,9 @@ import type {
 } from "../lib/types";
 import type { Connection, SubscriptionCatalog } from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
+import { MessageCard } from "./MessageCard";
 import { PublishPanel } from "./PublishPanel";
+import { VirtualMessageList } from "./VirtualMessageList";
 
 interface MessagePaneProps {
   connection?: Connection;
@@ -66,6 +58,7 @@ interface MessagePaneProps {
   onClearMessages: () => void;
   isReceivePaused: boolean;
   onToggleReceivePaused: (paused: boolean) => void;
+  defaultMessageDisplay: DefaultMessageDisplay;
   publishOpen: boolean;
   onTogglePublish: (open: boolean) => void;
   publishPanel: ResizableRegion;
@@ -95,6 +88,7 @@ export function MessagePane({
   onClearMessages,
   isReceivePaused,
   onToggleReceivePaused,
+  defaultMessageDisplay,
   publishOpen,
   onTogglePublish,
   publishPanel,
@@ -106,11 +100,32 @@ export function MessagePane({
 }: MessagePaneProps) {
   const showToast = useToast();
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [directionFilter, setDirectionFilter] = useState<MessageDirectionFilter>("all");
   const [payloadFormat, setPayloadFormat] = useState<PayloadFormat>("json");
-  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+
+  // Sticky global collapse default + per-message manual overrides.
+  const [defaultCollapsed, setDefaultCollapsed] = useState(
+    () => defaultMessageDisplay === "collapsed",
+  );
+  const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({});
   const [expandedLongIds, setExpandedLongIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isScrolledAway, setIsScrolledAway] = useState(false);
+  const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
+
+  // Sync when the user changes the default message display setting.
+  useEffect(() => {
+    setDefaultCollapsed(defaultMessageDisplay === "collapsed");
+    setCollapseOverrides({});
+  }, [defaultMessageDisplay]);
+
+  // Clear per-message UI overrides when switching connections.
+  useEffect(() => {
+    setCollapseOverrides({});
+    setExpandedLongIds({});
+    setIsScrolledAway(false);
+  }, [connection?.id]);
 
   const activeSubscription = useMemo(() => {
     if (topicSelection?.kind !== "entry") return undefined;
@@ -156,7 +171,7 @@ export function MessagePane({
   }, [scopedMessages]);
 
   const filteredMessages = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     return scopedMessages.filter((msg) => {
       if (directionFilter !== "all" && msg.direction !== directionFilter) {
         return false;
@@ -168,56 +183,57 @@ export function MessagePane({
       }
       return true;
     });
-  }, [scopedMessages, directionFilter, search]);
+  }, [scopedMessages, directionFilter, deferredSearch]);
 
   const allCollapsed =
-    filteredMessages.length > 0 && filteredMessages.every((msg) => Boolean(collapsedIds[msg.id]));
+    filteredMessages.length > 0
+      ? filteredMessages.every((msg) => collapseOverrides[msg.id] ?? defaultCollapsed)
+      : defaultCollapsed;
 
-  function formatDisplayPayload(raw: string): {
-    text: string;
-    isJsonValid: boolean;
-    isBinaryFormat: boolean;
-  } {
-    if (payloadFormat === "json") {
-      const res = formatJsonPayload(raw);
-      return { text: res.formatted, isJsonValid: res.valid, isBinaryFormat: false };
-    }
-    if (payloadFormat === "base64") {
-      return { text: encodePayloadBase64(raw), isJsonValid: false, isBinaryFormat: true };
-    }
-    if (payloadFormat === "hex") {
-      return { text: encodePayloadHex(raw), isJsonValid: false, isBinaryFormat: true };
-    }
-    return { text: raw, isJsonValid: false, isBinaryFormat: false };
-  }
+  const handleCopyPayload = useCallback(
+    (id: string, content: string) => {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        void navigator.clipboard.writeText(content).then(
+          () => {
+            setCopiedId(id);
+            window.setTimeout(() => {
+              setCopiedId((current) => (current === id ? null : current));
+            }, 1500);
+          },
+          () => {
+            showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "clipboard-fail" });
+          },
+        );
+      }
+    },
+    [showToast],
+  );
 
-  function handleCopyPayload(msg: MqttMessage) {
-    const content = formatDisplayPayload(msg.payload).text;
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(content).then(
-        () => {
-          setCopiedId(msg.id);
-          window.setTimeout(() => {
-            setCopiedId((current) => (current === msg.id ? null : current));
-          }, 1500);
-        },
-        () => {
-          showToast({ body: "无法写入剪贴板", type: "error", uniqueID: "clipboard-fail" });
-        },
-      );
-    }
-  }
+  const handleToggleCollapseOne = useCallback(
+    (id: string) => {
+      setCollapseOverrides((prev) => {
+        const current = prev[id] ?? defaultCollapsed;
+        const nextValue = !current;
+        if (nextValue === defaultCollapsed) {
+          if (!(id in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[id];
+          return copy;
+        }
+        return { ...prev, [id]: nextValue };
+      });
+    },
+    [defaultCollapsed],
+  );
+
+  const handleToggleLongExpand = useCallback((id: string) => {
+    setExpandedLongIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
 
   function handleToggleCollapseAll() {
-    if (filteredMessages.length === 0) return;
-    const nextValue = !allCollapsed;
-    setCollapsedIds((prev) => {
-      const next = { ...prev };
-      for (const msg of filteredMessages) {
-        next[msg.id] = nextValue;
-      }
-      return next;
-    });
+    const nextDefault = !allCollapsed;
+    setDefaultCollapsed(nextDefault);
+    setCollapseOverrides({});
   }
 
   function resetFilters() {
@@ -225,6 +241,56 @@ export function MessagePane({
     setDirectionFilter("all");
     onClearTopicSelection();
   }
+
+  const getMessageLayoutKey = useCallback(
+    (msg: MqttMessage) => {
+      const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
+      const mode = isCollapsed ? "c" : expandedLongIds[msg.id] ? "f" : "e";
+      return `${msg.id}|${mode}|${payloadFormat}`;
+    },
+    [collapseOverrides, defaultCollapsed, expandedLongIds, payloadFormat],
+  );
+
+  const estimateMessageHeight = useCallback(
+    (msg: MqttMessage) => {
+      const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
+      if (isCollapsed) return 36;
+      const estLines = Math.min(14, Math.max(2, Math.ceil(msg.payload.length / 44)));
+      return 36 + 16 + Math.min(220, estLines * 18);
+    },
+    [collapseOverrides, defaultCollapsed],
+  );
+
+  const renderMessageItem = useCallback(
+    (msg: MqttMessage) => {
+      const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
+      const isLongExpanded = Boolean(expandedLongIds[msg.id]);
+      return (
+        <MessageCard
+          msg={msg}
+          payloadFormat={payloadFormat}
+          isCollapsed={isCollapsed}
+          isLongExpanded={isLongExpanded}
+          isCopied={copiedId === msg.id}
+          onToggleCollapse={handleToggleCollapseOne}
+          onToggleLongExpand={handleToggleLongExpand}
+          onCopy={handleCopyPayload}
+          onFillPublish={onFillPublish}
+        />
+      );
+    },
+    [
+      collapseOverrides,
+      defaultCollapsed,
+      expandedLongIds,
+      payloadFormat,
+      copiedId,
+      handleToggleCollapseOne,
+      handleToggleLongExpand,
+      handleCopyPayload,
+      onFillPublish,
+    ],
+  );
 
   if (!connection) {
     return (
@@ -257,6 +323,10 @@ export function MessagePane({
               <span className="scope-title scope-title-mono" title={activeSubscription.topicFilter}>
                 {activeSubscription.topicFilter}
               </span>
+              {activeSubscription.alias ? (
+                <Badge variant="info" label={activeSubscription.alias} />
+              ) : null}
+              {!activeSubscription.enabled ? <Badge variant="neutral" label="已停用" /> : null}
               <Badge variant="neutral" label={`QoS ${activeSubscription.qos}`} />
             </>
           ) : activeFolder ? (
@@ -423,9 +493,9 @@ export function MessagePane({
         </div>
       </div>
 
-      {/* Middle Message Stream */}
-      <div className="message-stream" role="region" aria-label="消息列表">
-        {filteredMessages.length === 0 ? (
+      {/* Middle Virtualized Message Stream */}
+      {filteredMessages.length === 0 ? (
+        <div className="message-stream" role="region" aria-label="消息列表">
           <div className="message-stream-empty">
             {messages.length === 0 ? (
               <EmptyState
@@ -468,145 +538,33 @@ export function MessagePane({
               />
             )}
           </div>
-        ) : (
-          <div className="message-list">
-            {filteredMessages.map((msg) => {
-              const isReceived = msg.direction === "received";
-              const isCollapsed = Boolean(collapsedIds[msg.id]);
-              const display = formatDisplayPayload(msg.payload);
-              const lineCount = display.text.split("\n").length;
-              const isLong = lineCount > 10 || display.text.length > 420;
-              const isLongExpanded = Boolean(expandedLongIds[msg.id]);
-
-              return (
-                <article
-                  key={msg.id}
-                  className={`message-card ${isReceived ? "is-received" : "is-published"}${isCollapsed ? " is-collapsed" : ""}`}
-                >
-                  <div className="message-card-header">
-                    <div className="message-card-meta">
-                      <span className={`message-dir-pill ${isReceived ? "is-received" : "is-published"}`}>
-                        {isReceived ? (
-                          <ArrowDownLeft size={11} strokeWidth={2.2} aria-hidden="true" />
-                        ) : (
-                          <ArrowUpRight size={11} strokeWidth={2.2} aria-hidden="true" />
-                        )}
-                        {isReceived ? "接收" : "发布"}
-                      </span>
-
-                      <span className="message-topic" title={msg.topic}>
-                        {msg.topic}
-                      </span>
-
-                      <span className="message-meta-chip">QoS {msg.qos}</span>
-                      {msg.retained ? <span className="message-meta-chip is-retain">Retain</span> : null}
-                      {payloadFormat === "json" && !display.isJsonValid ? (
-                        <span className="message-meta-chip">文本</span>
-                      ) : null}
-                    </div>
-
-                    <div className="message-card-right">
-                      <div className="message-card-actions">
-                        <Tooltip content={copiedId === msg.id ? "已复制" : "复制内容"} placement="above">
-                          <Button
-                            label="复制消息内容"
-                            icon={
-                              copiedId === msg.id ? (
-                                <Check size={12} strokeWidth={2} aria-hidden="true" />
-                              ) : (
-                                <Copy size={12} strokeWidth={1.7} aria-hidden="true" />
-                              )
-                            }
-                            variant="ghost"
-                            size="sm"
-                            isIconOnly
-                            onClick={() => handleCopyPayload(msg)}
-                          />
-                        </Tooltip>
-
-                        <Tooltip content="填入发布区重发" placement="above">
-                          <Button
-                            label="填入发布区"
-                            icon={<Send size={12} strokeWidth={1.7} aria-hidden="true" />}
-                            variant="ghost"
-                            size="sm"
-                            isIconOnly
-                            onClick={() => onFillPublish(msg.topic, msg.payload, msg.qos)}
-                          />
-                        </Tooltip>
-                      </div>
-
-                      <span className="message-size">{formatByteSize(msg.payload)}</span>
-                      <time className="message-time">{formatTimestamp(msg.timestampMs)}</time>
-
-                      <Tooltip content={isCollapsed ? "展开消息" : "收起消息"} placement="above">
-                        <Button
-                          label={isCollapsed ? "展开消息" : "收起消息"}
-                          icon={
-                            isCollapsed ? (
-                              <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                            ) : (
-                              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
-                            )
-                          }
-                          variant="ghost"
-                          size="sm"
-                          isIconOnly
-                          onClick={() =>
-                            setCollapsedIds((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
-                          }
-                        />
-                      </Tooltip>
-                    </div>
-                  </div>
-
-                  {!isCollapsed ? (
-                    <>
-                      <div className={`message-card-body${isLong && !isLongExpanded ? " is-clamped" : ""}`}>
-                        {payloadFormat === "json" && display.isJsonValid ? (
-                          <CodeBlock
-                            code={display.text}
-                            language="json"
-                            container="section"
-                            hasLanguageLabel={false}
-                            hasCopyButton={false}
-                            size="sm"
-                            isWrapped
-                            width="100%"
-                          />
-                        ) : (
-                          <pre
-                            className={`message-plaintext${display.isBinaryFormat ? " is-binary-encoded" : ""}`}
-                          >
-                            {display.text}
-                          </pre>
-                        )}
-                      </div>
-
-                      {isLong ? (
-                        <div className="message-expand-bar">
-                          <button
-                            type="button"
-                            className="message-expand-btn"
-                            onClick={() =>
-                              setExpandedLongIds((prev) => ({
-                                ...prev,
-                                [msg.id]: !prev[msg.id],
-                              }))
-                            }
-                          >
-                            {isLongExpanded ? "收起内容" : `展开完整内容 (${lineCount} 行)`}
-                          </button>
-                        </div>
-                      ) : null}
-                    </>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="message-stream-wrap">
+          <VirtualMessageList
+            items={filteredMessages}
+            getLayoutKey={getMessageLayoutKey}
+            estimateHeight={estimateMessageHeight}
+            renderItem={renderMessageItem}
+            gap={6}
+            overscan={4}
+            className="message-stream"
+            ariaLabel="消息列表"
+            onScrolledAwayChange={setIsScrolledAway}
+            scrollToTopSignal={scrollToTopSignal}
+          />
+          {isScrolledAway ? (
+            <button
+              type="button"
+              className="message-jump-top-btn"
+              onClick={() => setScrollToTopSignal((n) => n + 1)}
+            >
+              <ArrowUp size={13} strokeWidth={2} aria-hidden="true" />
+              <span>回到最新消息</span>
+            </button>
+          ) : null}
+        </div>
+      )}
 
       {/* Bottom Collapsible & Resizable Publish Drawer */}
       {publishOpen ? (
