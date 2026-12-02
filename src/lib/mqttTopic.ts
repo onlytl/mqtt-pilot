@@ -1,0 +1,277 @@
+import type { Connection, Subscription, TopicFolder } from "../mygo";
+
+/** Removes a valid `$share/<group>/` shared subscription prefix before topic matching. */
+export function stripSharedSubscriptionPrefix(filter: string): string {
+  if (!filter.startsWith("$share/")) {
+    return filter;
+  }
+  const rest = filter.slice("$share/".length);
+  const slashIndex = rest.indexOf("/");
+  if (slashIndex <= 0 || slashIndex === rest.length - 1) {
+    return filter;
+  }
+  const group = rest.slice(0, slashIndex);
+  if (group.includes("+") || group.includes("#")) {
+    return filter;
+  }
+  return rest.slice(slashIndex + 1);
+}
+
+/** Evaluates whether an MQTT topic matches a subscription filter according to MQTT wildcard rules. */
+export function matchesTopicFilter(topic: string, rawFilter: string): boolean {
+  if (!topic || !rawFilter) {
+    return false;
+  }
+  const filter = stripSharedSubscriptionPrefix(rawFilter);
+  if (!filter) {
+    return false;
+  }
+
+  // MQTT spec: filters starting with '+' or '#' must not match topics starting with '$'.
+  if (topic.startsWith("$") && (filter.startsWith("+") || filter.startsWith("#"))) {
+    return false;
+  }
+
+  const topicLevels = topic.split("/");
+  const filterLevels = filter.split("/");
+
+  for (let i = 0; i < filterLevels.length; i += 1) {
+    const f = filterLevels[i];
+    if (f === "#") {
+      return i === filterLevels.length - 1;
+    }
+    if (i >= topicLevels.length) {
+      return false;
+    }
+    if (f !== "+" && f !== topicLevels[i]) {
+      return false;
+    }
+  }
+
+  return topicLevels.length === filterLevels.length;
+}
+
+/**
+ * Recursively collects all subscriptions inside the given folder and its nested subfolders.
+ * Uses a visited set to guard against malformed cyclic parent links.
+ */
+export function collectFolderSubscriptions(
+  folderId: number,
+  folders: TopicFolder[],
+  subscriptions: Subscription[],
+): Subscription[] {
+  const childrenByParent = new Map<number, number[]>();
+  for (const folder of folders) {
+    const list = childrenByParent.get(folder.parentId);
+    if (list) list.push(folder.id);
+    else childrenByParent.set(folder.parentId, [folder.id]);
+  }
+
+  const folderIds = new Set<number>();
+  const queue = [folderId];
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    if (folderIds.has(current)) continue;
+    folderIds.add(current);
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!folderIds.has(childId)) {
+        queue.push(childId);
+      }
+    }
+  }
+
+  return subscriptions.filter((sub) => folderIds.has(sub.folderId));
+}
+
+/** Returns the ordered folder names from root down to `folderId` (cycle-guarded). */
+export function getFolderPath(folderId: number, folders: TopicFolder[]): string[] {
+  const byId = new Map<number, TopicFolder>();
+  for (const folder of folders) {
+    byId.set(folder.id, folder);
+  }
+
+  const path: string[] = [];
+  const visited = new Set<number>();
+  let currentId = folderId;
+
+  while (currentId !== 0 && !visited.has(currentId)) {
+    visited.add(currentId);
+    const folder = byId.get(currentId);
+    if (!folder) break;
+    path.unshift(folder.name);
+    currentId = folder.parentId;
+  }
+
+  return path;
+}
+
+/** Parses JSON payloads into 2-space formatted text, preserving invalid inputs unchanged. */
+export function formatJsonPayload(raw: string): { valid: boolean; formatted: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, formatted: raw };
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return { valid: true, formatted: JSON.stringify(parsed, null, 2) };
+  } catch {
+    return { valid: false, formatted: raw };
+  }
+}
+
+const utf8Encoder = new TextEncoder();
+
+/** Encodes a payload string as UTF-8 Base64. */
+export function encodePayloadBase64(text: string): string {
+  const bytes = utf8Encoder.encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/** Encodes a payload string as space-separated uppercase UTF-8 Hex bytes. */
+export function encodePayloadHex(text: string): string {
+  const bytes = utf8Encoder.encode(text);
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += 1) {
+    parts.push(bytes[i]!.toString(16).toUpperCase().padStart(2, "0"));
+  }
+  return parts.join(" ");
+}
+
+/** Formats epoch milliseconds as local `YYYY-MM-DD HH:mm:ss`. */
+export function formatTimestamp(ms: number): string {
+  const date = new Date(ms);
+  const yyyy = date.getFullYear();
+  const mo = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const ss = String(date.getSeconds()).padStart(2, "0");
+  return `${yyyy}-${mo}-${dd} ${hh}:${mm}:${ss}`;
+}
+
+/** Formats UTF-8 byte size into a compact human-readable string. */
+export function formatByteSize(text: string): string {
+  const bytes = utf8Encoder.encode(text).length;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Returns true if a subscription topic filter contains no wildcards and can be published directly. */
+export function isConcretePublishTopic(filter: string): boolean {
+  const stripped = stripSharedSubscriptionPrefix(filter).trim();
+  return stripped.length > 0 && !stripped.includes("+") && !stripped.includes("#");
+}
+
+/** Generates a default MQTT Client ID in the `mqtt-pilot-<8-char>` format. */
+export function generateDefaultClientId(): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let suffix = "";
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i += 1) {
+      suffix += chars[bytes[i]! % chars.length];
+    }
+  } else {
+    for (let i = 0; i < 8; i += 1) {
+      suffix += chars[Math.floor(Math.random() * chars.length)];
+    }
+  }
+  return `mqtt-pilot-${suffix}`;
+}
+
+/** Supported MQTT transport protocols for Broker connections. */
+export type BrokerProtocol = "mqtt" | "mqtts" | "ws" | "wss";
+
+export const DEFAULT_PROTOCOL_PORTS: Record<BrokerProtocol, number> = {
+  mqtt: 1883,
+  mqtts: 8883,
+  ws: 8083,
+  wss: 8084,
+};
+
+/**
+ * Splits a stored or legacy Broker URL (e.g. `mqtt://host:11883` or `192.168.1.10`)
+ * into transport protocol, host(+path), and port.
+ */
+export function parseBrokerAddress(
+  brokerUrl: string,
+  port: number,
+  tlsEnabled: boolean,
+): { protocol: BrokerProtocol; host: string; port: number } {
+  const raw = brokerUrl.trim();
+  const fallbackProtocol: BrokerProtocol = tlsEnabled ? "mqtts" : "mqtt";
+
+  if (!raw) {
+    return {
+      protocol: fallbackProtocol,
+      host: "",
+      port: port > 0 ? port : DEFAULT_PROTOCOL_PORTS[fallbackProtocol],
+    };
+  }
+
+  const withScheme = raw.includes("://") ? raw : `${fallbackProtocol}://${raw}`;
+  try {
+    const parsed = new URL(withScheme);
+    let protocol: BrokerProtocol = fallbackProtocol;
+    switch (parsed.protocol.replace(/:$/, "").toLowerCase()) {
+      case "mqtt":
+      case "tcp":
+        protocol = "mqtt";
+        break;
+      case "mqtts":
+      case "tls":
+      case "ssl":
+        protocol = "mqtts";
+        break;
+      case "ws":
+        protocol = "ws";
+        break;
+      case "wss":
+        protocol = "wss";
+        break;
+    }
+
+    const embeddedPort = parsed.port ? Number(parsed.port) : 0;
+    let resolvedPort = port;
+    if (embeddedPort >= 1 && embeddedPort <= 65535 && (!resolvedPort || resolvedPort === DEFAULT_PROTOCOL_PORTS[protocol] || resolvedPort === 1883)) {
+      resolvedPort = embeddedPort;
+    }
+    if (!resolvedPort || resolvedPort < 1 || resolvedPort > 65535) {
+      resolvedPort = DEFAULT_PROTOCOL_PORTS[protocol];
+    }
+
+    const pathname = parsed.pathname === "/" ? "" : parsed.pathname;
+    const host = `${parsed.hostname}${pathname}${parsed.search}`;
+    return { protocol, host, port: resolvedPort };
+  } catch {
+    const stripped = raw.replace(/^(mqtts?|wss?|tcp|tls|ssl):\/\//i, "");
+    return {
+      protocol: fallbackProtocol,
+      host: stripped,
+      port: port > 0 ? port : DEFAULT_PROTOCOL_PORTS[fallbackProtocol],
+    };
+  }
+}
+
+/** Composes a normalized protocol-prefixed Broker URL from a protocol selector and host input. */
+export function composeBrokerUrl(protocol: BrokerProtocol, hostInput: string): string {
+  const cleaned = hostInput.trim().replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "");
+  return cleaned ? `${protocol}://${cleaned}` : "";
+}
+
+/** Formats a connection's broker address with port for compact display. */
+export function formatBrokerEndpoint(connection: Pick<Connection, "brokerUrl" | "port" | "tlsEnabled">): string {
+  const { protocol, host, port } = parseBrokerAddress(connection.brokerUrl, connection.port, connection.tlsEnabled);
+  if (!host) return "";
+  const slashIdx = host.indexOf("/");
+  if (slashIdx >= 0) {
+    return `${protocol}://${host.slice(0, slashIdx)}:${port}${host.slice(slashIdx)}`;
+  }
+  return `${protocol}://${host}:${port}`;
+}

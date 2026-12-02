@@ -1,8 +1,12 @@
 package workspace
 
 import (
+	"context"
+	"net"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"mqtt-pilot/internal/storage"
 )
@@ -26,13 +30,28 @@ func TestConnectionTreePersistsAndPreservesFolderContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	connection, err := service.SaveConnection(ctx, Connection{
-		Name: "本地 Broker", BrokerURL: "mqtt://localhost", ProtocolVersion: "5.0", FolderID: child.ID,
+		Name:            "本地 Broker",
+		BrokerURL:       "127.0.0.1",
+		Port:            1883,
+		ProtocolVersion: "5.0",
+		FolderID:        child.ID,
+		AuthType:        "basic",
+		Username:        "pilot",
+		Password:        "secret123",
+		KeepAlive:       45,
+		ConnectTimeout:  15,
+		AutoReconnect:   true,
+		ReconnectPeriod: 6,
+		Notes:           "本地开发连接",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if connection.ClientID == "" {
-		t.Fatal("missing generated client ID")
+	if !strings.HasPrefix(connection.ClientID, "mqtt-pilot-") {
+		t.Fatalf("unexpected generated client ID %q", connection.ClientID)
+	}
+	if connection.BrokerURL != "mqtt://127.0.0.1" {
+		t.Fatalf("unexpected normalized brokerUrl %q", connection.BrokerURL)
 	}
 	if _, err := service.SaveFolder(ctx, ConnectionFolder{ID: parent.ID, Name: parent.Name, ParentID: child.ID}); err == nil {
 		t.Fatal("moving a folder under its child created a cycle")
@@ -65,9 +84,22 @@ func TestConnectionTreePersistsAndPreservesFolderContents(t *testing.T) {
 	connection.Name = "已更新的 Broker"
 	connection.FolderID = 0
 	connection.ProtocolVersion = "3.1.1"
-	if _, err := service.SaveConnection(ctx, connection); err != nil {
+	connection.BrokerURL = "wss://broker.example.com/mqtt"
+	connection.Port = 8084
+	connection.AuthType = "cert"
+	connection.CACertPath = "/etc/certs/ca.crt"
+	connection.ClientCertPath = "/etc/certs/client.crt"
+	connection.ClientKeyPath = "/etc/certs/client.key"
+	connection.AutoReconnect = false
+	connection.ReconnectPeriod = 12
+	saved, err := service.SaveConnection(ctx, connection)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if !saved.TLSEnabled {
+		t.Fatal("expected wss protocol to enable TLS")
+	}
+	connection.TLSEnabled = true
 	catalog, err = service.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -84,5 +116,41 @@ func TestConnectionTreePersistsAndPreservesFolderContents(t *testing.T) {
 	}
 	if len(catalog.Connections) != 0 {
 		t.Fatalf("connection was not deleted: %+v", catalog.Connections)
+	}
+}
+
+func TestConnectionTestReturnsErrorForUnreachableBroker(t *testing.T) {
+	// Reserve an ephemeral unused port by listening and closing immediately.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	service := NewConnections(nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	err = service.TestConnection(ctx, Connection{
+		BrokerURL:       "mqtt://127.0.0.1",
+		Port:            port,
+		ProtocolVersion: "5.0",
+		ConnectTimeout:  2,
+	})
+	if err == nil {
+		t.Fatal("expected TestConnection to fail for closed port")
+	}
+
+	err = service.TestConnection(ctx, Connection{
+		BrokerURL:       "mqtts://127.0.0.1",
+		Port:            port,
+		ProtocolVersion: "3.1.1",
+		AuthType:        "cert",
+		CACertPath:      filepath.Join(t.TempDir(), "missing-ca.pem"),
+		ConnectTimeout:  2,
+	})
+	if err == nil || !strings.Contains(err.Error(), "CA") {
+		t.Fatalf("expected missing CA cert error, got: %v", err)
 	}
 }

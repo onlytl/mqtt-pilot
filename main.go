@@ -16,6 +16,11 @@ import (
 
 const appName = "mqtt-pilot"
 
+var (
+	mqttMessageEvent = mygo.NewEvent[workspace.Message]("mqtt:message")
+	mqttStateEvent   = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
+)
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -30,6 +35,7 @@ func run() error {
 	if os.Getenv("MYGO_GENERATE") != "" {
 		mygo.Bind(workspace.NewConnections(nil))
 		mygo.Bind(workspace.NewSubscriptions(nil))
+		mygo.Bind(workspace.NewMQTT(nil, nil, nil))
 		return mygo.App.Run()
 	}
 
@@ -50,8 +56,27 @@ func run() error {
 			log.Printf("close SQLite database: %v", err)
 		}
 	}()
-	mygo.Bind(workspace.NewConnections(db))
-	mygo.Bind(workspace.NewSubscriptions(db))
+
+	mqttSvc := workspace.NewMQTT(
+		db,
+		func(msg workspace.Message) {
+			_ = mqttMessageEvent.Broadcast(msg)
+		},
+		func(ev workspace.ConnectionStateEvent) {
+			_ = mqttStateEvent.Broadcast(ev)
+		},
+	)
+	defer mqttSvc.CloseAll()
+
+	connSvc := workspace.NewConnections(db)
+	connSvc.SetRuntime(mqttSvc)
+
+	subSvc := workspace.NewSubscriptions(db)
+	subSvc.SetRuntime(mqttSvc)
+
+	mygo.Bind(connSvc)
+	mygo.Bind(subSvc)
+	mygo.Bind(mqttSvc)
 	return mygo.App.Run()
 }
 
@@ -64,8 +89,8 @@ func openWindow() {
 		MinHeight:         420,
 		TitleBarStyle:     mygo.TitleBarHidden,
 		HideWindowButtons: true,
-		// Match the workspace background before the page loads.
-		BackgroundColor: "light-dark(#f3f6f7, #1b1b1b)",
+		// Match the Astryx neutral body background before the page loads.
+		BackgroundColor: "light-dark(#f1f1f1, #1b1b1b)",
 		StateKey:        "main",
 		URL:             "/",
 	})

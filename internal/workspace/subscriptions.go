@@ -35,11 +35,17 @@ type SubscriptionCatalog struct {
 // Subscriptions is the MyGo service for local subscription settings.
 type Subscriptions struct {
 	db *sql.DB
+	rt *MQTT
 }
 
 // NewSubscriptions creates a subscription service for an open database.
 func NewSubscriptions(db *sql.DB) *Subscriptions {
 	return &Subscriptions{db: db}
+}
+
+// SetRuntime attaches a live MQTT runtime so subscription edits sync with active sessions.
+func (s *Subscriptions) SetRuntime(rt *MQTT) {
+	s.rt = rt
 }
 
 // List returns the folders and subscriptions owned by the selected connection.
@@ -145,6 +151,13 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 		return Subscription{}, errors.New("请选择 QoS 0、1 或 2")
 	}
 
+	var oldFilter string
+	if subscription.ID != 0 {
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT topic_filter FROM subscriptions WHERE connection_id = ? AND id = ?`,
+			subscription.ConnectionID, subscription.ID).Scan(&oldFilter)
+	}
+
 	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, connection_id)
 		VALUES (NULLIF(?, 0), ?, ?, ?) RETURNING id`
 	args := []any{subscription.FolderID, subscription.TopicFilter, subscription.QoS, subscription.ConnectionID}
@@ -158,6 +171,12 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 			return Subscription{}, errors.New("订阅已不存在")
 		}
 		return Subscription{}, fmt.Errorf("save subscription: %w", err)
+	}
+
+	if s.rt != nil {
+		if err := s.rt.SyncSubscription(ctx, subscription.ConnectionID, oldFilter, subscription.TopicFilter, subscription.QoS); err != nil {
+			return Subscription{}, err
+		}
 	}
 	return subscription, nil
 }
@@ -184,8 +203,18 @@ func validateTopicFilter(filter string) error {
 
 // DeleteSubscription removes a local subscription configuration.
 func (s *Subscriptions) DeleteSubscription(ctx context.Context, connectionID, id int64) error {
+	var oldFilter string
+	_ = s.db.QueryRowContext(ctx, `
+		SELECT topic_filter FROM subscriptions WHERE connection_id = ? AND id = ?`,
+		connectionID, id).Scan(&oldFilter)
+
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM subscriptions WHERE connection_id = ? AND id = ?`, connectionID, id); err != nil {
 		return fmt.Errorf("delete subscription: %w", err)
+	}
+	if s.rt != nil && oldFilter != "" {
+		if err := s.rt.RemoveSubscription(ctx, connectionID, oldFilter); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -1,120 +1,221 @@
 import { Button } from "@astryxdesign/core/Button";
-import { FolderPlus, Hash, Pencil, Plus, Trash2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
-import { Subscriptions, type SubscriptionCatalog } from "../mygo";
-import { ExplorerAction, ExplorerSearch, ExplorerTree, type ExplorerSelection } from "./ExplorerTree";
-import type { SubscriptionDialogRequest, TopicNode } from "./SubscriptionDialog";
+import { Copy, FolderPlus, Hash, Layers, PanelLeftClose, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { collectFolderSubscriptions, isConcretePublishTopic, matchesTopicFilter } from "../lib/mqttTopic";
+import type { MqttMessage } from "../lib/types";
+import type { Connection, SubscriptionCatalog } from "../mygo";
+import {
+  ExplorerAction,
+  ExplorerSearch,
+  ExplorerTree,
+  type ExplorerSelection,
+} from "./ExplorerTree";
+import type { TopicNode } from "./SubscriptionDialog";
 
-const SubscriptionDialog = lazy(() => import("./SubscriptionDialog"));
-const emptyCatalog: SubscriptionCatalog = { folders: [], subscriptions: [] };
+interface SubscriptionSidebarProps {
+  connection?: Connection;
+  catalog: SubscriptionCatalog;
+  status: "idle" | "loading" | "ready" | "error";
+  selection: ExplorerSelection | null;
+  messages: MqttMessage[];
+  onSelectScope: (selection: ExplorerSelection | null) => void;
+  onCreateFolder: (parentId?: number) => void;
+  onCreateSubscription: (folderId?: number) => void;
+  onEdit: (node: TopicNode) => void;
+  onDelete: (node: TopicNode) => void;
+  onFillPublishTopic: (topic: string) => void;
+  onCopyTopic: (topic: string) => void;
+  onRetry: () => void;
+  onCollapse: () => void;
+}
 
-export function SubscriptionSidebar({ connectionId }: { connectionId?: number }) {
-  const [catalog, setCatalog] = useState(emptyCatalog);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+export function SubscriptionSidebar({
+  connection,
+  catalog,
+  status,
+  selection,
+  messages,
+  onSelectScope,
+  onCreateFolder,
+  onCreateSubscription,
+  onEdit,
+  onDelete,
+  onFillPublishTopic,
+  onCopyTopic,
+  onRetry,
+  onCollapse,
+}: SubscriptionSidebarProps) {
   const [search, setSearch] = useState("");
-  const [selection, setSelection] = useState<ExplorerSelection | null>(null);
-  const [dialog, setDialog] = useState<SubscriptionDialogRequest | null>(null);
-  const [revision, setRevision] = useState(0);
+  const ready = connection !== undefined && status === "ready";
 
-  useEffect(() => {
-    if (connectionId === undefined) return;
-
-    const request = new AbortController();
-    void Subscriptions.list.with({ signal: request.signal })(connectionId).then(
-      (value) => {
-        if (request.signal.aborted) return;
-        setCatalog(value);
-        setStatus("ready");
-      },
-      () => { if (!request.signal.aborted) setStatus("error"); },
-    );
-    return () => request.abort();
-  }, [connectionId, revision]);
-
-  const selectedSubscription = selection?.kind === "entry"
-    ? catalog.subscriptions.find((item) => item.id === selection.id)
-    : undefined;
-  const currentFolder = selection?.kind === "folder" ? selection.id : selectedSubscription?.folderId ?? 0;
-  const ready = connectionId !== undefined && status === "ready";
-
-  function createFolder(parentId = currentFolder) {
-    if (!ready) return;
-    setDialog({ mode: "edit", node: { kind: "folder", item: { id: 0, connectionId, parentId, name: "" } } });
-  }
-
-  function createSubscription(folderId = currentFolder) {
-    if (!ready) return;
-    setDialog({ mode: "edit", node: { kind: "entry", item: { id: 0, connectionId, folderId, topicFilter: "", qos: 0 } } });
-  }
-
-  function refresh() {
-    setStatus("loading");
-    setRevision((value) => value + 1);
-  }
-
-  function select(node: TopicNode) {
-    setSelection({ kind: node.kind, id: node.item.id });
-  }
-
-  async function commit({ mode, node }: SubscriptionDialogRequest) {
-    if (mode === "edit") {
-      const saved = node.kind === "folder" ? await Subscriptions.saveFolder(node.item) : await Subscriptions.saveSubscription(node.item);
-      setSelection({ kind: node.kind, id: saved.id });
-    } else {
-      if (node.kind === "folder") await Subscriptions.deleteFolder(node.item.connectionId, node.item.id);
-      else await Subscriptions.deleteSubscription(node.item.connectionId, node.item.id);
-
-      setSelection((current) => {
-        if (current?.kind !== node.kind || current.id !== node.item.id) return current;
-        return node.kind === "folder" && node.item.parentId !== 0
-          ? { kind: "folder", id: node.item.parentId }
-          : null;
-      });
+  const { subMatchCounts, folderMatchCounts } = useMemo(() => {
+    const subCounts = new Map<number, number>();
+    for (const sub of catalog.subscriptions) {
+      let count = 0;
+      for (const msg of messages) {
+        if (matchesTopicFilter(msg.topic, sub.topicFilter)) {
+          count += 1;
+        }
+      }
+      subCounts.set(sub.id, count);
     }
-    setDialog(null);
-    refresh();
-  }
+
+    const folderCounts = new Map<number, number>();
+    for (const folder of catalog.folders) {
+      const subs = collectFolderSubscriptions(folder.id, catalog.folders, catalog.subscriptions);
+      if (subs.length === 0) {
+        folderCounts.set(folder.id, 0);
+        continue;
+      }
+      let count = 0;
+      for (const msg of messages) {
+        if (subs.some((sub) => matchesTopicFilter(msg.topic, sub.topicFilter))) {
+          count += 1;
+        }
+      }
+      folderCounts.set(folder.id, count);
+    }
+
+    return { subMatchCounts: subCounts, folderMatchCounts: folderCounts };
+  }, [catalog, messages]);
 
   return (
-    <aside className="workspace-pane topic-pane explorer-pane" aria-labelledby="topics-heading">
-      <div className="pane-heading">
-        <h2 id="topics-heading">订阅主题</h2>
+    <aside className="sidebar-pane sidebar-topics" aria-labelledby="topics-heading">
+      <div className="sidebar-header">
+        <div className="sidebar-title-group">
+          <h2 id="topics-heading">主题</h2>
+          {ready && catalog.subscriptions.length > 0 ? (
+            <span className="sidebar-count">{catalog.subscriptions.length}</span>
+          ) : null}
+        </div>
         <div className="pane-actions">
-          <ExplorerAction label="新建主题目录" icon={FolderPlus} disabled={!ready} onClick={() => createFolder()} />
-          <ExplorerAction label="新建订阅" icon={Plus} disabled={!ready} onClick={() => createSubscription()} />
+          <ExplorerAction label="新建主题目录" icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
+          <ExplorerAction label="新建订阅" icon={Plus} disabled={!ready} onClick={() => onCreateSubscription()} />
+          <ExplorerAction label="折叠主题栏" icon={PanelLeftClose} onClick={onCollapse} />
         </div>
       </div>
+
       <ExplorerSearch label="搜索主题或目录" value={search} onChange={setSearch} disabled={!ready} />
-      <div className="explorer-scroll">
-        {connectionId === undefined ? <p className="pane-note">请先选择连接。</p> : null}
-        {connectionId !== undefined && status === "loading" ? <p className="pane-note" role="status">正在读取订阅…</p> : null}
-        {status === "error" ? (
+
+      {ready ? (
+        <div className="topic-all-wrapper">
+          <button
+            type="button"
+            className={`topic-all-row${selection === null ? " is-selected" : ""}`}
+            onClick={() => onSelectScope(null)}
+          >
+            <Layers size={14} strokeWidth={1.6} className="explorer-row-icon" aria-hidden="true" />
+            <span className="topic-all-label">全部主题</span>
+            <span className="tree-count-pill">{messages.length}</span>
+          </button>
+        </div>
+      ) : null}
+
+      <div className="sidebar-scroll">
+        {!connection ? <p className="pane-note">请先从左侧选择一个连接。</p> : null}
+        {connection && status === "loading" ? <p className="pane-note" role="status">正在读取订阅…</p> : null}
+        {connection && status === "error" ? (
           <div className="sidebar-empty" role="alert">
             <p>无法读取订阅</p>
-            <Button label="重试" size="sm" onClick={refresh} />
+            <Button label="重试" size="sm" onClick={onRetry} />
           </div>
         ) : null}
         {ready ? (
-          <ExplorerTree label="订阅主题目录" folders={catalog.folders} entries={catalog.subscriptions}
-            entryLabel={(subscription) => subscription.topicFilter} entryIcon={Hash} search={search}
-            selection={selection} emptyLabel="暂无订阅" onSelect={select}
-            actions={(node) => [
-              ...(node.kind === "folder" ? [
-                { label: "新建子目录", icon: <FolderPlus size={14} aria-hidden="true" />, onClick: () => createFolder(node.item.id) },
-                { label: "新建订阅", icon: <Plus size={14} aria-hidden="true" />, onClick: () => createSubscription(node.item.id) },
-                { type: "divider" as const },
-              ] : []),
-              { label: "编辑", icon: <Pencil size={14} aria-hidden="true" />, onClick: () => setDialog({ mode: "edit", node }) },
-              { label: "删除", icon: <Trash2 size={14} aria-hidden="true" />, variant: "destructive", onClick: () => setDialog({ mode: "delete", node }) },
+          <ExplorerTree
+            label="订阅主题目录"
+            folders={catalog.folders}
+            entries={catalog.subscriptions}
+            entryLabel={(subscription) => subscription.topicFilter}
+            entryIcon={Hash}
+            entryMonospace
+            entryEndContent={(subscription) => {
+              const count = subMatchCounts.get(subscription.id) ?? 0;
+              return (
+                <span className="topic-row-badges">
+                  <span className="tree-meta-tag">Q{subscription.qos}</span>
+                  {count > 0 ? <span className="tree-count-pill">{count}</span> : null}
+                </span>
+              );
+            }}
+            folderEndContent={(folder) => {
+              const count = folderMatchCounts.get(folder.id) ?? 0;
+              return count > 0 ? <span className="tree-count-pill">{count}</span> : null;
+            }}
+            search={search}
+            selection={selection}
+            emptyLabel="右键或点击 + 添加订阅"
+            onSelect={(node) => onSelectScope({ kind: node.kind, id: node.item.id })}
+            emptyActions={() => [
+              {
+                label: "新建订阅",
+                icon: <Plus size={14} aria-hidden="true" />,
+                onClick: () => onCreateSubscription(0),
+              },
+              {
+                label: "新建目录",
+                icon: <FolderPlus size={14} aria-hidden="true" />,
+                onClick: () => onCreateFolder(0),
+              },
             ]}
+            actions={(node) => {
+              if (node.kind === "folder") {
+                return [
+                  {
+                    label: "新建订阅",
+                    icon: <Plus size={14} aria-hidden="true" />,
+                    onClick: () => onCreateSubscription(node.item.id),
+                  },
+                  {
+                    label: "新建子目录",
+                    icon: <FolderPlus size={14} aria-hidden="true" />,
+                    onClick: () => onCreateFolder(node.item.id),
+                  },
+                  { type: "divider" as const },
+                  {
+                    label: "编辑目录",
+                    icon: <Pencil size={14} aria-hidden="true" />,
+                    onClick: () => onEdit(node),
+                  },
+                  {
+                    label: "删除目录",
+                    icon: <Trash2 size={14} aria-hidden="true" />,
+                    variant: "destructive",
+                    onClick: () => onDelete(node),
+                  },
+                ];
+              }
+              const filter = node.item.topicFilter;
+              const publishTopic = isConcretePublishTopic(filter)
+                ? filter
+                : filter.replace(/\/#$/, "/test").replace(/\+/g, "item");
+              return [
+                {
+                  label: "填入发布主题",
+                  icon: <Send size={14} aria-hidden="true" />,
+                  onClick: () => onFillPublishTopic(publishTopic),
+                },
+                {
+                  label: "复制主题过滤器",
+                  icon: <Copy size={14} aria-hidden="true" />,
+                  onClick: () => onCopyTopic(filter),
+                },
+                { type: "divider" as const },
+                {
+                  label: "编辑订阅",
+                  icon: <Pencil size={14} aria-hidden="true" />,
+                  onClick: () => onEdit(node),
+                },
+                {
+                  label: "删除订阅",
+                  icon: <Trash2 size={14} aria-hidden="true" />,
+                  variant: "destructive",
+                  onClick: () => onDelete(node),
+                },
+              ];
+            }}
           />
         ) : null}
       </div>
-      {dialog ? (
-        <Suspense fallback={null}>
-          <SubscriptionDialog request={dialog} folders={catalog.folders} onSubmit={commit} onClose={() => setDialog(null)} />
-        </Suspense>
-      ) : null}
     </aside>
   );
 }

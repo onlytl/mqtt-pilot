@@ -1,6 +1,7 @@
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import zhCN from "@astryxdesign/core/locales/zh-CN.generated.js";
 import { Theme } from "@astryxdesign/core/theme";
+import { ToastViewport } from "@astryxdesign/core/Toast";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -41,7 +42,9 @@ function ThemedWorkspace() {
 
   return (
     <Theme theme={themes[defaultThemeSlug]} mode={appearance}>
-      <App appearance={appearance} onAppearanceChange={changeAppearance} />
+      <ToastViewport position="bottomEnd" maxVisible={3}>
+        <App appearance={appearance} onAppearanceChange={changeAppearance} />
+      </ToastViewport>
     </Theme>
   );
 }

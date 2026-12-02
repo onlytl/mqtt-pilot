@@ -1,0 +1,565 @@
+package workspace
+
+import (
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"mqtt-pilot/internal/mqttclient"
+)
+
+// Message represents a persisted or live MQTT message displayed in the UI.
+type Message struct {
+	ID           int64  `json:"id"`
+	ConnectionID int64  `json:"connectionId"`
+	Topic        string `json:"topic"`
+	Payload      string `json:"payload"`
+	Direction    string `json:"direction"`
+	QoS          int    `json:"qos"`
+	Retained     bool   `json:"retained"`
+	TimestampMs  int64  `json:"timestampMs"`
+}
+
+// ConnectionStateEvent reports connection lifecycle transitions to the UI.
+type ConnectionStateEvent struct {
+	ConnectionID int64  `json:"connectionId"`
+	Status       string `json:"status"`
+	Error        string `json:"error"`
+}
+
+// PublishRequest describes a single MQTT publish invocation from the UI.
+type PublishRequest struct {
+	ConnectionID int64  `json:"connectionId"`
+	Topic        string `json:"topic"`
+	Payload      string `json:"payload"`
+	QoS          int    `json:"qos"`
+	Retained     bool   `json:"retained"`
+}
+
+type managedSession struct {
+	gen     uint64
+	status  string
+	session *mqttclient.Session
+}
+
+// MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages.
+type MQTT struct {
+	db        *sql.DB
+	onMessage func(Message)
+	onState   func(ConnectionStateEvent)
+
+	mu       sync.Mutex
+	nextGen  uint64
+	sessions map[int64]*managedSession
+	paused   map[int64]bool
+}
+
+// NewMQTT creates a live MQTT session manager backed by SQLite message storage.
+func NewMQTT(db *sql.DB, onMessage func(Message), onState func(ConnectionStateEvent)) *MQTT {
+	return &MQTT{
+		db:        db,
+		onMessage: onMessage,
+		onState:   onState,
+		sessions:  make(map[int64]*managedSession),
+		paused:    make(map[int64]bool),
+	}
+}
+
+func (m *MQTT) emitState(ev ConnectionStateEvent) {
+	if m.onState != nil {
+		m.onState(ev)
+	}
+}
+
+func (m *MQTT) emitMessage(msg Message) {
+	if m.onMessage != nil {
+		m.onMessage(msg)
+	}
+}
+
+// ConnectionStatuses returns the live status of all active or connecting broker sessions.
+func (m *MQTT) ConnectionStatuses(_ context.Context) []ConnectionStateEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]ConnectionStateEvent, 0, len(m.sessions))
+	for connID, entry := range m.sessions {
+		out = append(out, ConnectionStateEvent{
+			ConnectionID: connID,
+			Status:       entry.status,
+		})
+	}
+	return out
+}
+
+// Connect establishes a live MQTT connection and subscribes all saved topic filters for connectionID.
+func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
+	if m.db == nil {
+		return errors.New("数据库未初始化")
+	}
+
+	conn, subs, err := m.loadConnectionAndSubs(ctx, connectionID)
+	if err != nil {
+		return err
+	}
+
+	prepared, fullURL, err := prepareConnection(conn, true)
+	if err != nil {
+		return err
+	}
+
+	var tlsCfg *tls.Config
+	if prepared.TLSEnabled || prepared.AuthType == "cert" {
+		tlsCfg, err = mqttclient.BuildTLSConfig(
+			prepared.CACertPath,
+			prepared.ClientCertPath,
+			prepared.ClientKeyPath,
+		)
+		if err != nil {
+			return err
+		}
+	}
+
+	username, password := prepared.Username, prepared.Password
+	if prepared.AuthType != "basic" {
+		username, password = "", ""
+	}
+
+	opts := mqttclient.Options{
+		BrokerURL:       fullURL,
+		ClientID:        prepared.ClientID,
+		Username:        username,
+		Password:        password,
+		TLSConfig:       tlsCfg,
+		KeepAlive:       time.Duration(prepared.KeepAlive) * time.Second,
+		ConnectTimeout:  time.Duration(prepared.ConnectTimeout) * time.Second,
+		AutoReconnect:   prepared.AutoReconnect,
+		ReconnectPeriod: time.Duration(prepared.ReconnectPeriod) * time.Second,
+	}
+
+	initialSubs := make([]mqttclient.SubscriptionSpec, 0, len(subs))
+	for _, sub := range subs {
+		initialSubs = append(initialSubs, mqttclient.SubscriptionSpec{
+			TopicFilter: sub.TopicFilter,
+			QoS:         byte(sub.QoS),
+		})
+	}
+
+	m.mu.Lock()
+	prev := m.sessions[connectionID]
+	m.nextGen++
+	gen := m.nextGen
+	m.sessions[connectionID] = &managedSession{gen: gen, status: "connecting"}
+	m.mu.Unlock()
+
+	if prev != nil && prev.session != nil {
+		_ = prev.session.Close(context.Background())
+	}
+
+	m.emitState(ConnectionStateEvent{ConnectionID: connectionID, Status: "connecting"})
+
+	session, err := mqttclient.NewSession(
+		ctx,
+		prepared.ProtocolVersion,
+		opts,
+		initialSubs,
+		mqttclient.SessionCallbacks{
+			OnConnected: func() {
+				m.mu.Lock()
+				cur := m.sessions[connectionID]
+				valid := cur != nil && cur.gen == gen
+				if valid {
+					cur.status = "connected"
+				}
+				m.mu.Unlock()
+				if valid {
+					m.emitState(ConnectionStateEvent{ConnectionID: connectionID, Status: "connected"})
+				}
+			},
+			OnDisconnected: func(discErr error) {
+				m.mu.Lock()
+				cur := m.sessions[connectionID]
+				valid := cur != nil && cur.gen == gen
+				if valid {
+					if prepared.AutoReconnect {
+						cur.status = "connecting"
+					} else {
+						delete(m.sessions, connectionID)
+					}
+				}
+				m.mu.Unlock()
+				if !valid {
+					return
+				}
+				errText := ""
+				if discErr != nil {
+					errText = discErr.Error()
+				}
+				if prepared.AutoReconnect {
+					m.emitState(ConnectionStateEvent{
+						ConnectionID: connectionID,
+						Status:       "connecting",
+						Error:        errText,
+					})
+				} else {
+					m.emitState(ConnectionStateEvent{
+						ConnectionID: connectionID,
+						Status:       "disconnected",
+						Error:        errText,
+					})
+				}
+			},
+			OnMessage: func(incoming mqttclient.IncomingMessage) {
+				m.handleIncomingMessage(connectionID, gen, incoming)
+			},
+		},
+	)
+	if err != nil {
+		m.mu.Lock()
+		cur := m.sessions[connectionID]
+		stillCurrent := cur != nil && cur.gen == gen
+		if stillCurrent {
+			delete(m.sessions, connectionID)
+		}
+		m.mu.Unlock()
+		if stillCurrent {
+			m.emitState(ConnectionStateEvent{
+				ConnectionID: connectionID,
+				Status:       "disconnected",
+				Error:        err.Error(),
+			})
+		}
+		return err
+	}
+
+	m.mu.Lock()
+	cur := m.sessions[connectionID]
+	stillCurrent := cur != nil && cur.gen == gen
+	if stillCurrent {
+		cur.session = session
+		cur.status = "connected"
+	}
+	m.mu.Unlock()
+
+	if !stillCurrent {
+		_ = session.Close(context.Background())
+		return nil
+	}
+
+	m.emitState(ConnectionStateEvent{ConnectionID: connectionID, Status: "connected"})
+	return nil
+}
+
+// Disconnect closes any active MQTT session for connectionID.
+func (m *MQTT) Disconnect(ctx context.Context, connectionID int64) error {
+	m.mu.Lock()
+	cur := m.sessions[connectionID]
+	delete(m.sessions, connectionID)
+	m.mu.Unlock()
+
+	if cur != nil && cur.session != nil {
+		_ = cur.session.Close(ctx)
+	}
+	m.emitState(ConnectionStateEvent{ConnectionID: connectionID, Status: "disconnected"})
+	return nil
+}
+
+// CloseAll disconnects every active MQTT session during application shutdown.
+func (m *MQTT) CloseAll() {
+	m.mu.Lock()
+	sessions := make([]*mqttclient.Session, 0, len(m.sessions))
+	for _, entry := range m.sessions {
+		if entry.session != nil {
+			sessions = append(sessions, entry.session)
+		}
+	}
+	clear(m.sessions)
+	m.mu.Unlock()
+
+	for _, s := range sessions {
+		_ = s.Close(context.Background())
+	}
+}
+
+// SetReceivePaused pauses or resumes storing/forwarding incoming broker messages for connectionID.
+func (m *MQTT) SetReceivePaused(_ context.Context, connectionID int64, paused bool) {
+	m.mu.Lock()
+	if paused {
+		m.paused[connectionID] = true
+	} else {
+		delete(m.paused, connectionID)
+	}
+	m.mu.Unlock()
+}
+
+// Publish sends an MQTT message over the live session and persists it to SQLite.
+func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error) {
+	topic := strings.TrimSpace(req.Topic)
+	if topic == "" {
+		return Message{}, errors.New("请输入发布主题")
+	}
+	if req.QoS < 0 || req.QoS > 2 {
+		return Message{}, errors.New("请选择 QoS 0、1 或 2")
+	}
+
+	m.mu.Lock()
+	cur := m.sessions[req.ConnectionID]
+	var session *mqttclient.Session
+	if cur != nil && cur.status == "connected" {
+		session = cur.session
+	}
+	m.mu.Unlock()
+
+	if session == nil {
+		return Message{}, errors.New("当前连接尚未建立，请先连接 Broker")
+	}
+
+	if err := session.Publish(ctx, topic, []byte(req.Payload), byte(req.QoS), req.Retained); err != nil {
+		return Message{}, fmt.Errorf("发布消息失败: %w", err)
+	}
+
+	msg := Message{
+		ConnectionID: req.ConnectionID,
+		Topic:        topic,
+		Payload:      req.Payload,
+		Direction:    "published",
+		QoS:          req.QoS,
+		Retained:     req.Retained,
+		TimestampMs:  time.Now().UnixMilli(),
+	}
+	if m.db != nil {
+		saved, err := m.insertMessage(ctx, msg)
+		if err != nil {
+			return Message{}, err
+		}
+		return saved, nil
+	}
+	return msg, nil
+}
+
+// ListMessages returns recent persisted messages for connectionID ordered newest-first.
+func (m *MQTT) ListMessages(ctx context.Context, connectionID int64, limit int) ([]Message, error) {
+	if m.db == nil {
+		return []Message{}, nil
+	}
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+
+	rows, err := m.db.QueryContext(ctx, `
+		SELECT id, connection_id, topic, payload, direction, qos, retained, timestamp_ms
+		FROM messages
+		WHERE connection_id = ?
+		ORDER BY timestamp_ms DESC, id DESC
+		LIMIT ?`, connectionID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read messages: %w", err)
+	}
+	defer rows.Close()
+
+	items := []Message{}
+	for rows.Next() {
+		var msg Message
+		var payloadBytes []byte
+		var retainedInt int
+		if err := rows.Scan(
+			&msg.ID,
+			&msg.ConnectionID,
+			&msg.Topic,
+			&payloadBytes,
+			&msg.Direction,
+			&msg.QoS,
+			&retainedInt,
+			&msg.TimestampMs,
+		); err != nil {
+			return nil, fmt.Errorf("scan message: %w", err)
+		}
+		msg.Payload = string(payloadBytes)
+		msg.Retained = retainedInt != 0
+		items = append(items, msg)
+	}
+	return items, rows.Err()
+}
+
+// ClearMessages deletes all persisted messages for connectionID.
+func (m *MQTT) ClearMessages(ctx context.Context, connectionID int64) error {
+	if m.db == nil {
+		return nil
+	}
+	if _, err := m.db.ExecContext(ctx, `DELETE FROM messages WHERE connection_id = ?`, connectionID); err != nil {
+		return fmt.Errorf("clear messages: %w", err)
+	}
+	return nil
+}
+
+// SyncSubscription updates live MQTT subscriptions if connectionID currently has an active session.
+func (m *MQTT) SyncSubscription(ctx context.Context, connectionID int64, oldFilter, newFilter string, qos int) error {
+	session := m.activeSession(connectionID)
+	if session == nil {
+		return nil
+	}
+	if oldFilter != "" && oldFilter != newFilter {
+		if !m.hasSubscriptionFilter(ctx, connectionID, oldFilter) {
+			if err := session.Unsubscribe(ctx, oldFilter); err != nil {
+				return fmt.Errorf("取消旧主题订阅失败: %w", err)
+			}
+		}
+	}
+	if err := session.Subscribe(ctx, newFilter, byte(qos)); err != nil {
+		return fmt.Errorf("向 Broker 订阅主题失败: %w", err)
+	}
+	return nil
+}
+
+// RemoveSubscription unsubscribes a deleted topic filter from the live session if unused.
+func (m *MQTT) RemoveSubscription(ctx context.Context, connectionID int64, topicFilter string) error {
+	if topicFilter == "" {
+		return nil
+	}
+	session := m.activeSession(connectionID)
+	if session == nil {
+		return nil
+	}
+	if m.hasSubscriptionFilter(ctx, connectionID, topicFilter) {
+		return nil
+	}
+	if err := session.Unsubscribe(ctx, topicFilter); err != nil {
+		return fmt.Errorf("向 Broker 取消订阅失败: %w", err)
+	}
+	return nil
+}
+
+func (m *MQTT) activeSession(connectionID int64) *mqttclient.Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.sessions[connectionID]
+	if cur == nil || cur.status != "connected" {
+		return nil
+	}
+	return cur.session
+}
+
+func (m *MQTT) hasSubscriptionFilter(ctx context.Context, connectionID int64, filter string) bool {
+	if m.db == nil {
+		return false
+	}
+	var count int
+	err := m.db.QueryRowContext(ctx, `
+		SELECT COUNT(1) FROM subscriptions WHERE connection_id = ? AND topic_filter = ?`,
+		connectionID, filter).Scan(&count)
+	return err == nil && count > 0
+}
+
+func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mqttclient.IncomingMessage) {
+	m.mu.Lock()
+	cur := m.sessions[connectionID]
+	valid := cur != nil && cur.gen == gen
+	paused := m.paused[connectionID]
+	m.mu.Unlock()
+
+	if !valid || paused {
+		return
+	}
+
+	msg := Message{
+		ConnectionID: connectionID,
+		Topic:        incoming.Topic,
+		Payload:      string(incoming.Payload),
+		Direction:    "received",
+		QoS:          int(incoming.QoS),
+		Retained:     incoming.Retained,
+		TimestampMs:  incoming.TimestampMs,
+	}
+	if m.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		saved, err := m.insertMessage(ctx, msg)
+		cancel()
+		if err == nil {
+			msg = saved
+		}
+	}
+	m.emitMessage(msg)
+}
+
+func (m *MQTT) insertMessage(ctx context.Context, msg Message) (Message, error) {
+	retainedInt := boolToInt(msg.Retained)
+	err := m.db.QueryRowContext(ctx, `
+		INSERT INTO messages (connection_id, topic, payload, direction, qos, retained, timestamp_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		RETURNING id`,
+		msg.ConnectionID,
+		msg.Topic,
+		[]byte(msg.Payload),
+		msg.Direction,
+		msg.QoS,
+		retainedInt,
+		msg.TimestampMs,
+	).Scan(&msg.ID)
+	if err != nil {
+		return Message{}, fmt.Errorf("save message: %w", err)
+	}
+	return msg, nil
+}
+
+func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (Connection, []Subscription, error) {
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Connection{}, nil, fmt.Errorf("read connection: %w", err)
+	}
+	defer tx.Rollback()
+
+	var item Connection
+	var tlsInt, autoReconnectInt int
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, COALESCE(folder_id, 0), name, broker_url, port, client_id, protocol_version,
+		       auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
+		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes
+		FROM connections
+		WHERE id = ?`, connectionID).Scan(
+		&item.ID,
+		&item.FolderID,
+		&item.Name,
+		&item.BrokerURL,
+		&item.Port,
+		&item.ClientID,
+		&item.ProtocolVersion,
+		&item.AuthType,
+		&item.Username,
+		&item.Password,
+		&item.CACertPath,
+		&item.ClientCertPath,
+		&item.ClientKeyPath,
+		&tlsInt,
+		&item.KeepAlive,
+		&item.ConnectTimeout,
+		&autoReconnectInt,
+		&item.ReconnectPeriod,
+		&item.Notes,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Connection{}, nil, errors.New("连接已不存在")
+	}
+	if err != nil {
+		return Connection{}, nil, fmt.Errorf("read connection: %w", err)
+	}
+	item.TLSEnabled = tlsInt != 0
+	item.AutoReconnect = autoReconnectInt != 0
+
+	subs, err := listSubscriptions(ctx, tx, connectionID)
+	if err != nil {
+		return Connection{}, nil, fmt.Errorf("read subscriptions: %w", err)
+	}
+	return item, subs, nil
+}
+
+// Unused import guards for net/strconv when refactoring helpers across package files.
+var (
+	_ = net.JoinHostPort
+	_ = strconv.Itoa
+)

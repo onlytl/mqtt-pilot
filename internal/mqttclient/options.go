@@ -15,19 +15,48 @@ import (
 )
 
 const (
-	keepAlive              = 30 * time.Second
-	connectTimeout         = 10 * time.Second
+	defaultKeepAlive       = 30 * time.Second
+	defaultConnectTimeout  = 10 * time.Second
+	defaultReconnectPeriod = 4 * time.Second
 	mqtt311ProtocolVersion = 4 // MQTT 3.1.1 protocol level in the CONNECT packet.
 )
 
 // Options contains the connection settings shared by both MQTT clients.
 // Pass the username and password separately from BrokerURL.
 type Options struct {
-	BrokerURL string
-	ClientID  string
-	Username  string
-	Password  string
-	TLSConfig *tls.Config
+	BrokerURL       string
+	ClientID        string
+	Username        string
+	Password        string
+	TLSConfig       *tls.Config
+	KeepAlive       time.Duration
+	ConnectTimeout  time.Duration
+	AutoReconnect   bool
+	ReconnectPeriod time.Duration
+}
+
+func (o Options) effectiveKeepAlive() time.Duration {
+	if o.KeepAlive > 0 {
+		return o.KeepAlive
+	}
+	if o.KeepAlive == 0 && o.ConnectTimeout == 0 {
+		return defaultKeepAlive
+	}
+	return o.KeepAlive
+}
+
+func (o Options) effectiveConnectTimeout() time.Duration {
+	if o.ConnectTimeout > 0 {
+		return o.ConnectTimeout
+	}
+	return defaultConnectTimeout
+}
+
+func (o Options) effectiveReconnectPeriod() time.Duration {
+	if o.ReconnectPeriod > 0 {
+		return o.ReconnectPeriod
+	}
+	return defaultReconnectPeriod
 }
 
 // MQTT5 prepares AutoPaho settings for an MQTT 5.0 connection.
@@ -36,11 +65,16 @@ func (o Options) MQTT5() (autopaho.ClientConfig, error) {
 	if err != nil {
 		return autopaho.ClientConfig{}, err
 	}
+	keepAliveSec := uint16(o.effectiveKeepAlive() / time.Second)
+	timeout := o.effectiveConnectTimeout()
+	reconnectDelay := o.effectiveReconnectPeriod()
+
 	return autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{broker},
 		TlsCfg:                        o.TLSConfig.Clone(),
-		KeepAlive:                     uint16(keepAlive / time.Second),
-		ConnectTimeout:                connectTimeout,
+		KeepAlive:                     keepAliveSec,
+		ConnectTimeout:                timeout,
+		ConnectRetryDelay:             reconnectDelay,
 		CleanStartOnInitialConnection: true,
 		ConnectUsername:               o.Username,
 		ConnectPassword:               []byte(o.Password),
@@ -54,17 +88,20 @@ func (o Options) MQTT311() (*mqtt311.ClientOptions, error) {
 	if err != nil {
 		return nil, err
 	}
-	return mqtt311.NewClientOptions().
+	opts := mqtt311.NewClientOptions().
 		AddBroker(broker.String()).
 		SetProtocolVersion(mqtt311ProtocolVersion).
 		SetClientID(o.ClientID).
 		SetUsername(o.Username).
 		SetPassword(o.Password).
 		SetTLSConfig(o.TLSConfig.Clone()).
-		SetKeepAlive(keepAlive).
-		SetConnectTimeout(connectTimeout).
+		SetKeepAlive(o.effectiveKeepAlive()).
+		SetConnectTimeout(o.effectiveConnectTimeout()).
 		SetCleanSession(true).
-		SetAutoReconnect(true), nil
+		SetAutoReconnect(o.AutoReconnect).
+		SetConnectRetry(o.AutoReconnect).
+		SetConnectRetryInterval(o.effectiveReconnectPeriod())
+	return opts, nil
 }
 
 func parseBroker(address string) (*url.URL, error) {

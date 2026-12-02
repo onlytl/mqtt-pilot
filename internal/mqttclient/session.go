@@ -1,0 +1,411 @@
+package mqttclient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/eclipse/paho.golang/autopaho"
+	"github.com/eclipse/paho.golang/paho"
+	mqtt311 "github.com/eclipse/paho.mqtt.golang"
+)
+
+// IncomingMessage represents a single MQTT PUBLISH packet received from a broker.
+type IncomingMessage struct {
+	Topic       string
+	Payload     []byte
+	QoS         byte
+	Retained    bool
+	TimestampMs int64
+}
+
+// SubscriptionSpec pairs a topic filter with its requested QoS.
+type SubscriptionSpec struct {
+	TopicFilter string
+	QoS         byte
+}
+
+// SessionCallbacks delivers asynchronous transport lifecycle and message events.
+type SessionCallbacks struct {
+	OnConnected    func()
+	OnDisconnected func(err error)
+	OnMessage      func(msg IncomingMessage)
+}
+
+// Session manages one live MQTT 5.0 or 3.1.1 client connection.
+type Session struct {
+	protocolVersion string
+	ctx             context.Context
+	cancel          context.CancelFunc
+
+	mu   sync.Mutex
+	subs map[string]byte
+
+	closing            atomic.Bool
+	initialConnectDone atomic.Bool
+
+	cm     *autopaho.ConnectionManager
+	client mqtt311.Client
+	cb     SessionCallbacks
+}
+
+// NewSession dials the broker, performs the MQTT CONNECT handshake, and subscribes initialSubs.
+func NewSession(
+	ctx context.Context,
+	protocolVersion string,
+	opts Options,
+	initialSubs []SubscriptionSpec,
+	cb SessionCallbacks,
+) (*Session, error) {
+	sessionCtx, cancel := context.WithCancel(context.Background())
+	s := &Session{
+		protocolVersion: protocolVersion,
+		ctx:             sessionCtx,
+		cancel:          cancel,
+		subs:            make(map[string]byte, len(initialSubs)),
+		cb:              cb,
+	}
+	for _, sub := range initialSubs {
+		if sub.TopicFilter != "" {
+			s.subs[sub.TopicFilter] = sub.QoS
+		}
+	}
+
+	var err error
+	switch protocolVersion {
+	case "5.0":
+		err = s.startMQTT5(ctx, opts)
+	case "3.1.1":
+		err = s.startMQTT311(ctx, opts)
+	default:
+		err = errors.New("请选择 MQTT 5.0 或 3.1.1")
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Session) subsSnapshot() []paho.SubscribeOptions {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]paho.SubscribeOptions, 0, len(s.subs))
+	for filter, qos := range s.subs {
+		out = append(out, paho.SubscribeOptions{Topic: filter, QoS: qos})
+	}
+	return out
+}
+
+func (s *Session) subsMapSnapshot() map[string]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]byte, len(s.subs))
+	for filter, qos := range s.subs {
+		out[filter] = qos
+	}
+	return out
+}
+
+func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
+	cfg, err := opts.MQTT5()
+	if err != nil {
+		return err
+	}
+
+	errCh := make(chan error, 1)
+	cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){
+		func(pr paho.PublishReceived) (bool, error) {
+			if pr.Packet == nil || s.closing.Load() {
+				return true, nil
+			}
+			if s.cb.OnMessage != nil {
+				payload := make([]byte, len(pr.Packet.Payload))
+				copy(payload, pr.Packet.Payload)
+				s.cb.OnMessage(IncomingMessage{
+					Topic:       pr.Packet.Topic,
+					Payload:     payload,
+					QoS:         pr.Packet.QoS,
+					Retained:    pr.Packet.Retain,
+					TimestampMs: time.Now().UnixMilli(),
+				})
+			}
+			return true, nil
+		},
+	}
+
+	cfg.OnConnectionUp = func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
+		if !s.initialConnectDone.Load() || s.closing.Load() {
+			return
+		}
+		go func() {
+			subs := s.subsSnapshot()
+			if len(subs) > 0 {
+				subCtx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+				_, _ = cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
+				cancel()
+			}
+			if s.cb.OnConnected != nil && !s.closing.Load() {
+				s.cb.OnConnected()
+			}
+		}()
+	}
+
+	cfg.OnConnectionDown = func() bool {
+		if s.closing.Load() {
+			return false
+		}
+		if s.initialConnectDone.Load() && s.cb.OnDisconnected != nil {
+			s.cb.OnDisconnected(nil)
+		}
+		return opts.AutoReconnect
+	}
+
+	cfg.OnConnectError = func(connectErr error) {
+		select {
+		case errCh <- connectErr:
+		default:
+		}
+		if s.initialConnectDone.Load() && !opts.AutoReconnect && !s.closing.Load() && s.cb.OnDisconnected != nil {
+			s.cb.OnDisconnected(connectErr)
+		}
+	}
+
+	cm, err := autopaho.NewConnection(s.ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("连接 Broker 失败: %w", err)
+	}
+	s.cm = cm
+
+	timeout := opts.effectiveConnectTimeout()
+	waitCtx, waitCancel := context.WithTimeout(connectCtx, timeout)
+	defer waitCancel()
+
+	awaitDone := make(chan error, 1)
+	go func() {
+		awaitDone <- cm.AwaitConnection(waitCtx)
+	}()
+
+	select {
+	case connErr := <-errCh:
+		_ = s.Close(context.Background())
+		return fmt.Errorf("连接 Broker 失败: %w", connErr)
+	case awaitErr := <-awaitDone:
+		if awaitErr != nil {
+			_ = s.Close(context.Background())
+			return fmt.Errorf("连接 Broker 失败: %w", awaitErr)
+		}
+	case <-waitCtx.Done():
+		_ = s.Close(context.Background())
+		return fmt.Errorf("连接超时: %w", waitCtx.Err())
+	}
+
+	// Subscribe initial filters synchronously so subscriptions are active as soon as Connect returns.
+	if subs := s.subsSnapshot(); len(subs) > 0 {
+		subCtx, subCancel := context.WithTimeout(waitCtx, 10*time.Second)
+		_, subErr := cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
+		subCancel()
+		if subErr != nil {
+			_ = s.Close(context.Background())
+			return fmt.Errorf("订阅初始主题失败: %w", subErr)
+		}
+	}
+
+	s.initialConnectDone.Store(true)
+	return nil
+}
+
+func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
+	clientOpts, err := opts.MQTT311()
+	if err != nil {
+		return err
+	}
+
+	clientOpts.SetDefaultPublishHandler(func(_ mqtt311.Client, m mqtt311.Message) {
+		if s.closing.Load() || m == nil {
+			return
+		}
+		if s.cb.OnMessage != nil {
+			raw := m.Payload()
+			payload := make([]byte, len(raw))
+			copy(payload, raw)
+			s.cb.OnMessage(IncomingMessage{
+				Topic:       m.Topic(),
+				Payload:     payload,
+				QoS:         m.Qos(),
+				Retained:    m.Retained(),
+				TimestampMs: time.Now().UnixMilli(),
+			})
+		}
+	})
+
+	clientOpts.SetOnConnectHandler(func(c mqtt311.Client) {
+		if !s.initialConnectDone.Load() || s.closing.Load() {
+			return
+		}
+		go func() {
+			subs := s.subsMapSnapshot()
+			if len(subs) > 0 {
+				token := c.SubscribeMultiple(subs, nil)
+				token.WaitTimeout(10 * time.Second)
+			}
+			if s.cb.OnConnected != nil && !s.closing.Load() {
+				s.cb.OnConnected()
+			}
+		}()
+	})
+
+	clientOpts.SetConnectionLostHandler(func(_ mqtt311.Client, lostErr error) {
+		if s.closing.Load() {
+			return
+		}
+		if s.initialConnectDone.Load() && s.cb.OnDisconnected != nil {
+			s.cb.OnDisconnected(lostErr)
+		}
+	})
+
+	client := mqtt311.NewClient(clientOpts)
+	s.client = client
+
+	timeout := opts.effectiveConnectTimeout()
+	waitCtx, waitCancel := context.WithTimeout(connectCtx, timeout)
+	defer waitCancel()
+
+	token := client.Connect()
+	select {
+	case <-token.Done():
+		if err := token.Error(); err != nil {
+			_ = s.Close(context.Background())
+			return fmt.Errorf("连接 Broker 失败: %w", err)
+		}
+	case <-waitCtx.Done():
+		_ = s.Close(context.Background())
+		return fmt.Errorf("连接超时: %w", waitCtx.Err())
+	}
+
+	if subs := s.subsMapSnapshot(); len(subs) > 0 {
+		subToken := client.SubscribeMultiple(subs, nil)
+		select {
+		case <-subToken.Done():
+			if err := subToken.Error(); err != nil {
+				_ = s.Close(context.Background())
+				return fmt.Errorf("订阅初始主题失败: %w", err)
+			}
+		case <-waitCtx.Done():
+			_ = s.Close(context.Background())
+			return fmt.Errorf("订阅初始主题超时: %w", waitCtx.Err())
+		}
+	}
+
+	s.initialConnectDone.Store(true)
+	return nil
+}
+
+// Subscribe registers and sends a live MQTT SUBSCRIBE request.
+func (s *Session) Subscribe(ctx context.Context, topicFilter string, qos byte) error {
+	if s.closing.Load() {
+		return errors.New("连接已关闭")
+	}
+	s.mu.Lock()
+	s.subs[topicFilter] = qos
+	s.mu.Unlock()
+
+	opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if s.protocolVersion == "5.0" && s.cm != nil {
+		_, err := s.cm.Subscribe(opCtx, &paho.Subscribe{
+			Subscriptions: []paho.SubscribeOptions{{Topic: topicFilter, QoS: qos}},
+		})
+		return err
+	}
+	if s.client != nil {
+		token := s.client.Subscribe(topicFilter, qos, nil)
+		select {
+		case <-token.Done():
+			return token.Error()
+		case <-opCtx.Done():
+			return opCtx.Err()
+		}
+	}
+	return errors.New("MQTT 客户端尚未就绪")
+}
+
+// Unsubscribe removes a topic filter and sends an MQTT UNSUBSCRIBE request.
+func (s *Session) Unsubscribe(ctx context.Context, topicFilter string) error {
+	if s.closing.Load() {
+		return nil
+	}
+	s.mu.Lock()
+	delete(s.subs, topicFilter)
+	s.mu.Unlock()
+
+	opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if s.protocolVersion == "5.0" && s.cm != nil {
+		_, err := s.cm.Unsubscribe(opCtx, &paho.Unsubscribe{Topics: []string{topicFilter}})
+		return err
+	}
+	if s.client != nil {
+		token := s.client.Unsubscribe(topicFilter)
+		select {
+		case <-token.Done():
+			return token.Error()
+		case <-opCtx.Done():
+			return opCtx.Err()
+		}
+	}
+	return nil
+}
+
+// Publish sends an MQTT PUBLISH packet to the connected broker.
+func (s *Session) Publish(ctx context.Context, topic string, payload []byte, qos byte, retained bool) error {
+	if s.closing.Load() {
+		return errors.New("连接已关闭")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	if s.protocolVersion == "5.0" && s.cm != nil {
+		_, err := s.cm.Publish(opCtx, &paho.Publish{
+			Topic:   topic,
+			Payload: payload,
+			QoS:     qos,
+			Retain:  retained,
+		})
+		return err
+	}
+	if s.client != nil {
+		token := s.client.Publish(topic, qos, retained, payload)
+		select {
+		case <-token.Done():
+			return token.Error()
+		case <-opCtx.Done():
+			return opCtx.Err()
+		}
+	}
+	return errors.New("MQTT 客户端尚未就绪")
+}
+
+// Close disconnects the live MQTT client and releases resources.
+func (s *Session) Close(ctx context.Context) error {
+	if !s.closing.CompareAndSwap(false, true) {
+		return nil
+	}
+	s.cancel()
+
+	if s.cm != nil {
+		discCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := s.cm.Disconnect(discCtx)
+		cancel()
+		return err
+	}
+	if s.client != nil {
+		s.client.Disconnect(150)
+	}
+	return nil
+}
