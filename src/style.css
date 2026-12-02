@@ -825,11 +825,17 @@ body,
   padding: 8px 10px 8px 13px;
   overflow-x: auto;
   font-family: var(--app-message-font);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
+.message-card-body *,
 .message-card-body pre,
 .message-card-body code {
   font-family: var(--app-message-font);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .message-card-body.is-expanded-scroll {
@@ -846,6 +852,9 @@ body,
   color: var(--color-text-primary);
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .tok-key {
