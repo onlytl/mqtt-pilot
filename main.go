@@ -1,12 +1,20 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"mqtt-pilot/internal/storage"
 )
+
+const appName = "mqtt-pilot"
 
 // Greeter is callable from the frontend: `mygo generate` turns its methods
 // into typed TypeScript functions in src/mygo.ts.
@@ -36,31 +44,60 @@ func (Greeter) Info() SystemInfo {
 var Tick = mygo.NewEvent[time.Time]("tick")
 
 func main() {
-	mygo.Bind(Greeter{})
-
-	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "mqtt-pilot",
-			Width:           960,
-			Height:          640,
-			MinWidth:        480,
-			MinHeight:       360,
-			BackgroundColor: "light-dark(#f6f7f9, #0f1115)", // the page's --bg in src/style.css
-			// Opens where the user left it last time.
-			StateKey: "main",
-			// The frontend: devUrl during `mygo dev`, frontendDist
-			// embedded by `mygo build` otherwise (see mygo.json).
-			URL: "/",
-		})
-		go func() {
-			for t := range time.Tick(time.Second) {
-				if Tick.Emit(win, t) != nil {
-					return // the window was closed
-				}
-			}
-		}()
-	})
-	if err := mygo.App.Run(); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func run() error {
+	mygo.App.SetName(appName)
+	mygo.Bind(Greeter{})
+	mygo.App.WhenReady(openWindow)
+
+	// MyGo runs this entry point to generate bindings without starting the app.
+	if os.Getenv("MYGO_GENERATE") != "" {
+		return mygo.App.Run()
+	}
+
+	dataDir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return fmt.Errorf("resolve application data directory: %w", err)
+	}
+
+	// Open SQLite before the native event loop starts so startup I/O cannot block it.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	db, err := storage.Open(ctx, filepath.Join(dataDir, "mqtt-pilot.sqlite3"))
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			log.Printf("close SQLite database: %v", err)
+		}
+	}()
+	return mygo.App.Run()
+}
+
+func openWindow() {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:     appName,
+		Width:     960,
+		Height:    640,
+		MinWidth:  480,
+		MinHeight: 360,
+		// Match the Neutral theme's body colors before the page loads.
+		BackgroundColor: "light-dark(#f1f1f1, #1b1b1b)",
+		StateKey:        "main",
+		URL:             "/",
+	})
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for t := range ticker.C {
+			if Tick.Emit(win, t) != nil {
+				return // the window was closed
+			}
+		}
+	}()
 }

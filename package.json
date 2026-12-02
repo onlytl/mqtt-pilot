@@ -8,14 +8,28 @@
     "dev:android": "mygo dev -platform android",
     "build": "mygo build",
     "generate": "mygo generate",
+    "astryx": "astryx",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "mygo-runtime": "^0.11.0"
+    "@astryxdesign/core": "0.7.17",
+    "@astryxdesign/theme-neutral": "0.7.17",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lint": "^6.9.8",
+    "@stylexjs/stylex": "^0.19.0",
+    "@uiw/react-codemirror": "^4.25.14",
+    "lucide-react": "^1.85.0",
+    "mygo-runtime": "^0.11.0",
+    "react": "^19",
+    "react-dom": "^19"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "0.7.17",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6",
     "mygo-cli": "^0.11.0",
     "typescript": "^7",
     "vite": "^8"

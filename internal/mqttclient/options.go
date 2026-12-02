@@ -1,0 +1,95 @@
+package mqttclient
+
+import (
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/eclipse/paho.golang/autopaho"
+	"github.com/eclipse/paho.golang/paho"
+	mqtt311 "github.com/eclipse/paho.mqtt.golang"
+)
+
+const (
+	keepAlive              = 30 * time.Second
+	connectTimeout         = 10 * time.Second
+	mqtt311ProtocolVersion = 4 // MQTT 3.1.1 protocol level in the CONNECT packet.
+)
+
+// Options contains the connection settings shared by both MQTT clients.
+// Pass the username and password separately from BrokerURL.
+type Options struct {
+	BrokerURL string
+	ClientID  string
+	Username  string
+	Password  string
+	TLSConfig *tls.Config
+}
+
+// MQTT5 prepares AutoPaho settings for an MQTT 5.0 connection.
+func (o Options) MQTT5() (autopaho.ClientConfig, error) {
+	broker, err := parseBroker(o.BrokerURL)
+	if err != nil {
+		return autopaho.ClientConfig{}, err
+	}
+	return autopaho.ClientConfig{
+		ServerUrls:                    []*url.URL{broker},
+		TlsCfg:                        o.TLSConfig.Clone(),
+		KeepAlive:                     uint16(keepAlive / time.Second),
+		ConnectTimeout:                connectTimeout,
+		CleanStartOnInitialConnection: true,
+		ConnectUsername:               o.Username,
+		ConnectPassword:               []byte(o.Password),
+		ClientConfig:                  paho.ClientConfig{ClientID: o.ClientID},
+	}, nil
+}
+
+// MQTT311 prepares Paho settings for an MQTT 3.1.1 connection.
+func (o Options) MQTT311() (*mqtt311.ClientOptions, error) {
+	broker, err := parseBroker(o.BrokerURL)
+	if err != nil {
+		return nil, err
+	}
+	return mqtt311.NewClientOptions().
+		AddBroker(broker.String()).
+		SetProtocolVersion(mqtt311ProtocolVersion).
+		SetClientID(o.ClientID).
+		SetUsername(o.Username).
+		SetPassword(o.Password).
+		SetTLSConfig(o.TLSConfig.Clone()).
+		SetKeepAlive(keepAlive).
+		SetConnectTimeout(connectTimeout).
+		SetCleanSession(true).
+		SetAutoReconnect(true), nil
+}
+
+func parseBroker(address string) (*url.URL, error) {
+	broker, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || broker.Hostname() == "" || broker.Fragment != "" {
+		return nil, errors.New("invalid MQTT broker URL")
+	}
+	if broker.User != nil {
+		return nil, errors.New("MQTT broker credentials must be supplied separately from the URL")
+	}
+
+	// Use the same transport names and default ports for both Paho libraries.
+	var defaultPort string
+	switch broker.Scheme {
+	case "mqtt", "tcp":
+		broker.Scheme, defaultPort = "tcp", "1883"
+	case "mqtts", "tls", "ssl":
+		broker.Scheme, defaultPort = "tls", "8883"
+	case "ws", "wss":
+		return broker, nil // Standard WebSocket ports are resolved by the dialer.
+	default:
+		return nil, fmt.Errorf("unsupported MQTT transport %q", broker.Scheme)
+	}
+	if broker.Port() == "" {
+		broker.Host = net.JoinHostPort(broker.Hostname(), defaultPort)
+	}
+	return broker, nil
+}
