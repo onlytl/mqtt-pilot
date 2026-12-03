@@ -4,6 +4,7 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import {
   Copy,
   FolderPlus,
+  LocateFixed,
   PanelLeftClose,
   Pencil,
   Plug,
@@ -13,7 +14,7 @@ import {
   Trash2,
   Unplug,
 } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import type { TreeReorderPlan } from "../lib/treeOrder";
 import type { ConnectionStatus } from "../lib/types";
@@ -34,9 +35,9 @@ interface ConnectionSidebarProps {
   collapsedFolderIds: readonly number[];
   status: "loading" | "ready" | "error";
   connectionStates: Record<number, ConnectionStatus>;
-  appearanceLabel: string;
   onSelect: (node: CatalogNode) => void;
   onToggleFolderExpanded: (folderId: number, expanded: boolean) => void;
+  onExpandFolders: (folderIds: number[]) => void;
   onReorder: (plan: TreeReorderPlan) => void;
   onToggleConnect: (connection: Connection) => void;
   onEdit: (node: CatalogNode) => void;
@@ -55,9 +56,9 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
   collapsedFolderIds,
   status,
   connectionStates,
-  appearanceLabel,
   onSelect,
   onToggleFolderExpanded,
+  onExpandFolders,
   onReorder,
   onToggleConnect,
   onEdit,
@@ -71,7 +72,43 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
 }: ConnectionSidebarProps) {
   const { t } = useI18n();
   const [search, setSearch] = useState("");
+  const [treeResetNonce, setTreeResetNonce] = useState(0);
+  const [revealTarget, setRevealTarget] = useState<{ treeId: string; nonce: number } | null>(null);
+  const revealSeqRef = useRef(0);
   const ready = status === "ready";
+  const hasActiveConnection =
+    ready &&
+    selection?.kind === "entry" &&
+    catalog.connections.some((conn) => conn.id === selection.id);
+
+  function handleLocateActive() {
+    if (!ready || selection?.kind !== "entry") return;
+    const activeConn = catalog.connections.find((conn) => conn.id === selection.id);
+    if (!activeConn) return;
+
+    const folderMap = new Map(catalog.folders.map((folder) => [folder.id, folder]));
+    const ancestors: number[] = [];
+    const visited = new Set<number>();
+    let cursor = activeConn.folderId;
+    while (cursor > 0 && !visited.has(cursor)) {
+      visited.add(cursor);
+      ancestors.push(cursor);
+      cursor = folderMap.get(cursor)?.parentId ?? 0;
+    }
+
+    if (search !== "") {
+      setSearch("");
+    }
+    const collapsedSet = new Set(collapsedFolderIds);
+    const toExpand = ancestors.filter((id) => collapsedSet.has(id));
+    if (toExpand.length > 0) {
+      onExpandFolders(toExpand);
+      setTreeResetNonce((v) => v + 1);
+    }
+
+    revealSeqRef.current += 1;
+    setRevealTarget({ treeId: `entry-${activeConn.id}`, nonce: revealSeqRef.current });
+  }
 
   const folderCounts = useMemo(() => {
     const childrenByParent = new Map<number, number[]>();
@@ -117,11 +154,25 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
         <div className="pane-actions">
           <ExplorerAction label={t("connections.newFolder")} icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
           <ExplorerAction label={t("connections.newConnection")} icon={Plus} disabled={!ready} onClick={() => onCreateConnection()} />
+          <span className="pane-actions-divider" aria-hidden="true" />
           <ExplorerAction label={t("connections.collapse")} icon={PanelLeftClose} onClick={onCollapse} />
         </div>
       </div>
 
-      <ExplorerSearch label={t("connections.search")} value={search} onChange={setSearch} disabled={!ready} />
+      <ExplorerSearch
+        label={t("connections.search")}
+        value={search}
+        onChange={setSearch}
+        disabled={!ready}
+        endAction={
+          <ExplorerAction
+            label={t("connections.locate")}
+            icon={LocateFixed}
+            disabled={!hasActiveConnection}
+            onClick={handleLocateActive}
+          />
+        }
+      />
 
       <div className="sidebar-scroll">
         {status === "loading" ? (
@@ -136,6 +187,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
         {ready ? (
           <ExplorerTree
             label="连接目录"
+            treeKey={`connections-${treeResetNonce}`}
             folders={catalog.folders}
             entries={catalog.connections}
             entryLabel={(connection) => connection.name}
@@ -172,7 +224,9 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
             }}
             search={search}
             selection={selection}
+            revealTarget={revealTarget}
             collapsedFolderIds={collapsedFolderIds}
+            folderClickMode="toggle"
             onToggleFolderExpanded={onToggleFolderExpanded}
             onReorder={onReorder}
             emptyLabel={t("connections.empty")}
@@ -255,16 +309,10 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
       <div className="sidebar-footer">
         <Divider />
         <div className="sidebar-footer-inner">
-          <Button
-            className="sidebar-settings-btn"
-            label={t("settings.open")}
-            icon={<Settings size={14} strokeWidth={1.6} aria-hidden="true" />}
-            endContent={<span className="settings-mode-hint">{appearanceLabel}</span>}
-            variant="ghost"
-            size="sm"
-            width="100%"
-            onClick={onSettings}
-          />
+          <button type="button" className="sidebar-settings-item" onClick={onSettings}>
+            <Settings size={14} strokeWidth={1.7} className="sidebar-settings-icon" aria-hidden="true" />
+            <span>{t("settings.open")}</span>
+          </button>
         </div>
       </div>
     </aside>

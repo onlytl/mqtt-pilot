@@ -17,6 +17,7 @@ export const SUPPORTED_LOCALES: LocaleDefinition[] = [
 const zhCNMessages = {
   "app.title": "MQTT Pilot",
   "connections.title": "连接",
+  "connections.locate": "定位当前连接",
   "connections.newFolder": "新建目录",
   "connections.newConnection": "新建连接",
   "connections.collapse": "折叠连接栏",
@@ -103,6 +104,7 @@ export type I18nKey = keyof typeof zhCNMessages;
 const enUSMessages: Record<I18nKey, string> = {
   "app.title": "MQTT Pilot",
   "connections.title": "Connections",
+  "connections.locate": "Locate active connection",
   "connections.newFolder": "New Folder",
   "connections.newConnection": "New Connection",
   "connections.collapse": "Collapse connections",

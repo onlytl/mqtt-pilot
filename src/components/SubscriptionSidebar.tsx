@@ -124,6 +124,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
         <div className="pane-actions">
           <ExplorerAction label={t("topics.newFolder")} icon={FolderPlus} disabled={!ready} onClick={() => onCreateFolder()} />
           <ExplorerAction label={t("topics.newSub")} icon={Plus} disabled={!ready} onClick={() => onCreateSubscription()} />
+          <span className="pane-actions-divider" aria-hidden="true" />
           <ExplorerAction label={t("topics.collapse")} icon={PanelLeftClose} onClick={onCollapse} />
         </div>
       </div>
@@ -209,18 +210,12 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
               if (color) classes.push(`has-color-${color}`);
               return classes.length > 0 ? classes.join(" ") : undefined;
             }}
-            entryStartContent={(subscription) => {
-              const color = normalizeTopicColor(subscription.color);
-              return (
-                <span className="topic-start-indicators">
-                  <StatusDot
-                    variant={subscription.enabled ? "success" : "neutral"}
-                    label={subscription.enabled ? "已启用" : "已停用"}
-                  />
-                  {color ? <span className={`topic-color-dot is-${color}`} aria-hidden="true" /> : null}
-                </span>
-              );
-            }}
+            entryStartContent={(subscription) => (
+              <StatusDot
+                variant={subscription.enabled ? "success" : "neutral"}
+                label={subscription.enabled ? "已启用" : "已停用"}
+              />
+            )}
             entryMonospace
             entryEndContent={(subscription) => {
               const count = subMatchCounts.get(subscription.id) ?? 0;

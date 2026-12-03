@@ -108,7 +108,7 @@ export function App({
   const connectionsPanel = useResizable({
     autoSaveId: "mqtt-pilot.panel.connections",
     defaultSize: 244,
-    minSize: 180,
+    minSize: 208,
     maxSize: 380,
     collapsible: true,
     collapsedSize: 56,
@@ -380,6 +380,15 @@ export function App({
     });
   }, []);
 
+  const handleExpandConnFolders = useCallback((folderIds: number[]) => {
+    if (folderIds.length === 0) return;
+    const expandSet = new Set(folderIds);
+    setCollapsedConnFolderIds((prev) => {
+      const next = prev.filter((id) => !expandSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
+
   const handleToggleTopicFolderExpanded = useCallback(
     (folderId: number, expanded: boolean) => {
       updateActiveViewState((prev) => {
@@ -639,7 +648,6 @@ export function App({
                 ? [...prev.folders, saved]
                 : prev.folders.map((f) => (f.id === saved.id ? saved : f)),
           }));
-          setSelection({ kind: "folder", id: saved.id });
         } else {
           const name = node.item.name.trim();
           const brokerUrl = node.item.brokerUrl.trim();
@@ -701,7 +709,9 @@ export function App({
         node.kind === "folder"
           ? await Connections.saveFolder(node.item)
           : await Connections.saveConnection(node.item);
-      setSelection({ kind: node.kind, id: saved.id });
+      if (node.kind === "entry") {
+        setSelection({ kind: "entry", id: saved.id });
+      }
     } else {
       if (node.kind === "folder") await Connections.deleteFolder(node.item.id);
       else await Connections.deleteConnection(node.item.id);
@@ -1331,13 +1341,6 @@ export function App({
     };
   }
 
-  const appearanceLabel =
-    settings.appearance === "light"
-      ? t("settings.appearance.theme.light")
-      : settings.appearance === "dark"
-        ? t("settings.appearance.theme.dark")
-        : t("settings.appearance.theme.system");
-
   return (
     <div className="workbench-shell">
       <header className="workbench-titlebar">
@@ -1374,13 +1377,14 @@ export function App({
                     selection={selection}
                     collapsedFolderIds={collapsedConnFolderIds}
                     onToggleFolderExpanded={handleToggleConnFolderExpanded}
+                    onExpandFolders={handleExpandConnFolders}
                     onReorder={(plan) => void handleReorderConnections(plan)}
                     status={connStatus}
                     connectionStates={connectionStates}
-                    appearanceLabel={appearanceLabel}
                     onSelect={(node) => {
-                      setSelection({ kind: node.kind, id: node.item.id });
-                      if (node.kind === "entry" && topicsPanel.isCollapsed) {
+                      if (node.kind !== "entry") return;
+                      setSelection({ kind: "entry", id: node.item.id });
+                      if (topicsPanel.isCollapsed) {
                         topicsPanel.expand();
                       }
                     }}

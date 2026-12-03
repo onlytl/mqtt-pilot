@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { ContextMenu, type ContextMenuOption } from "@astryxdesign/core/ContextMenu";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -85,15 +84,15 @@ export function ExplorerAction({
 }) {
   return (
     <Tooltip content={label} placement="below">
-      <Button
-        label={label}
-        icon={<Icon size={14} strokeWidth={1.75} aria-hidden="true" />}
-        variant="ghost"
-        size="sm"
-        isIconOnly
-        isDisabled={disabled}
+      <button
+        type="button"
+        className="explorer-action-btn"
+        aria-label={label}
+        disabled={disabled}
         onClick={onClick}
-      />
+      >
+        <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
+      </button>
     </Tooltip>
   );
 }
@@ -103,26 +102,31 @@ export function ExplorerSearch({
   value,
   disabled = false,
   onChange,
+  endAction,
 }: {
   label: string;
   value: string;
   disabled?: boolean;
   onChange: (value: string) => void;
+  endAction?: ReactNode;
 }) {
   return (
-    <div className="explorer-search">
-      <TextInput
-        label={label}
-        isLabelHidden
-        placeholder={label}
-        size="sm"
-        hasClear
-        autoComplete="off"
-        startIcon={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
-        value={value}
-        onChange={onChange}
-        isDisabled={disabled}
-      />
+    <div className={endAction ? "explorer-search explorer-search-with-action" : "explorer-search"}>
+      <div className="explorer-search-input">
+        <TextInput
+          label={label}
+          isLabelHidden
+          placeholder={label}
+          size="sm"
+          hasClear
+          autoComplete="off"
+          startIcon={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
+          value={value}
+          onChange={onChange}
+          isDisabled={disabled}
+        />
+      </div>
+      {endAction}
     </div>
   );
 }
@@ -140,9 +144,11 @@ interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
   entryStartContent?: (entry: E) => ReactNode;
   entryEndContent?: (entry: E) => ReactNode;
   folderEndContent?: (folder: F) => ReactNode;
+  folderClickMode?: "select" | "toggle";
   entryMonospace?: boolean;
   search: string;
   selection: ExplorerSelection | null;
+  revealTarget?: { treeId: string; nonce: number } | null;
   collapsedFolderIds?: readonly number[];
   onToggleFolderExpanded?: (folderId: number, expanded: boolean) => void;
   onReorder?: (plan: TreeReorderPlan) => void;
@@ -166,9 +172,11 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   entryStartContent,
   entryEndContent,
   folderEndContent,
+  folderClickMode = "select",
   entryMonospace = false,
   search,
   selection,
+  revealTarget,
   collapsedFolderIds = [],
   onToggleFolderExpanded,
   onReorder,
@@ -210,6 +218,35 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
     };
   }, [dragState]);
 
+  useEffect(() => {
+    if (!revealTarget) return;
+    let flashTimer: number | undefined;
+    let flashedRow: HTMLElement | null = null;
+    const rafId = window.requestAnimationFrame(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const itemEl = Array.from(canvas.querySelectorAll<HTMLElement>("[data-tree-id]")).find(
+        (el) => el.dataset.treeId === revealTarget.treeId,
+      );
+      if (!itemEl) return;
+      const rowEl = itemEl.querySelector<HTMLElement>(".explorer-row") ?? itemEl;
+      rowEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      itemEl.focus({ preventScroll: true });
+      rowEl.classList.remove("is-locate-flash");
+      void rowEl.offsetWidth;
+      rowEl.classList.add("is-locate-flash");
+      flashedRow = rowEl;
+      flashTimer = window.setTimeout(() => {
+        rowEl.classList.remove("is-locate-flash");
+      }, 950);
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (flashTimer !== undefined) window.clearTimeout(flashTimer);
+      flashedRow?.classList.remove("is-locate-flash");
+    };
+  }, [revealTarget?.nonce, revealTarget?.treeId]);
+
   function row(node: ExplorerNode<F, E>, name: string): TreeListItemData {
     const { kind, item } = node;
     const id = `${kind}-${item.id}`;
@@ -246,6 +283,8 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
       classes.push(`is-drop-${dragState.dropPosition}`);
     }
 
+    const isToggleFolder = kind === "folder" && folderClickMode === "toggle";
+
     return {
       id,
       label: tooltipText ? (
@@ -258,11 +297,13 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
       startContent,
       endContent,
       className: classes.join(" "),
-      isSelected: selection?.kind === kind && selection.id === item.id,
-      onClick: () => {
-        if (suppressNextClickRef.current) return;
-        onSelect(node);
-      },
+      isSelected: isToggleFolder ? false : selection?.kind === kind && selection.id === item.id,
+      onClick: isToggleFolder
+        ? undefined
+        : () => {
+            if (suppressNextClickRef.current) return;
+            onSelect(node);
+          },
     };
   }
 
@@ -438,6 +479,20 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
           const folderId = Number(treeId.slice("folder-".length));
           if (Number.isFinite(folderId) && folderId > 0) {
             const wasExpanded = toggleBtn.getAttribute("aria-expanded") === "true";
+            onToggleFolderExpanded(folderId, !wasExpanded);
+          }
+        }
+        return;
+      }
+
+      if (folderClickMode === "toggle" && targetEl && !targetEl.closest("button, a, input, select, textarea")) {
+        const rowWrapper = targetEl.closest<HTMLElement>(".explorer-row");
+        const treeItem = rowWrapper?.closest<HTMLElement>("[data-tree-id]");
+        const treeId = treeItem?.dataset.treeId ?? "";
+        if (treeItem && treeId.startsWith("folder-") && treeItem.hasAttribute("aria-expanded")) {
+          const folderId = Number(treeId.slice("folder-".length));
+          if (Number.isFinite(folderId) && folderId > 0) {
+            const wasExpanded = treeItem.getAttribute("aria-expanded") === "true";
             onToggleFolderExpanded(folderId, !wasExpanded);
           }
         }

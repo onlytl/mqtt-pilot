@@ -246,7 +246,7 @@ body,
   justify-content: space-between;
   flex: 0 0 40px;
   height: 40px;
-  padding-inline: 12px 6px;
+  padding-inline: 12px 8px;
   gap: 6px;
 }
 
@@ -254,11 +254,17 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .sidebar-header h2 {
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -266,6 +272,7 @@ body,
 }
 
 .sidebar-count {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -280,13 +287,73 @@ body,
 }
 
 .pane-actions {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: 4px;
+}
+
+.explorer-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.explorer-action-btn:hover:not(:disabled) {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.explorer-action-btn:active:not(:disabled) {
+  background: var(--color-neutral);
+}
+
+.explorer-action-btn:focus-visible {
+  outline: 2px solid var(--color-background-accent, #2f80ed);
+  outline-offset: -2px;
+}
+
+.explorer-action-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.pane-actions-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: 5px;
+  background: var(--color-border);
+  flex: none;
 }
 
 .explorer-search {
   padding: 0 10px 8px;
+}
+
+.explorer-search-with-action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.explorer-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.explorer-search-with-action .explorer-action-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
 }
 
 .topic-all-wrapper {
@@ -356,6 +423,22 @@ body,
 
 .explorer-row.is-drag-source {
   opacity: 0.42;
+}
+
+@keyframes locateFlashPulse {
+  0% {
+    background: color-mix(in srgb, var(--color-background-accent, #2f80ed) 22%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-background-accent, #2f80ed) 55%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+.explorer-row.is-locate-flash {
+  animation: locateFlashPulse 0.9s ease-out;
+  border-radius: 6px;
 }
 
 .explorer-row.is-drop-before::before,
@@ -496,17 +579,45 @@ body.is-tree-dragging * {
 }
 
 .sidebar-footer-inner {
-  padding: 5px 8px;
+  padding: 6px 8px;
 }
 
-.sidebar-settings-btn {
-  justify-content: space-between;
-}
-
-.settings-mode-hint {
-  font-size: 11px;
+.sidebar-settings-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--color-text-secondary);
-  font-weight: 400;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.sidebar-settings-icon {
+  flex: none;
+  opacity: 0.85;
+}
+
+.sidebar-settings-item:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.sidebar-settings-item:active {
+  background: var(--color-neutral);
+}
+
+.sidebar-settings-item:focus-visible {
+  outline: 2px solid var(--color-background-accent, #2f80ed);
+  outline-offset: -2px;
 }
 
 /* Right Column: Messages & Publish Drawer */
@@ -1602,12 +1713,10 @@ input[type="password"]::-ms-clear {
   background: transparent;
 }
 
-/* Subscription Topic Color Tags & Dialog Swatch Picker */
-.topic-start-indicators {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
+/* Subscription Tree Row Breathing Room & Topic Color Tags */
+.sidebar-topics [role="treeitem"] + [role="treeitem"],
+.sidebar-topics [role="group"] {
+  margin-top: 3px;
 }
 
 .topic-color-dot,
