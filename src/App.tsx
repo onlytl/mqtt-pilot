@@ -30,6 +30,7 @@ import {
   type ConnectionViewState,
 } from "./lib/connectionViewState";
 import { useI18n } from "./lib/i18n";
+import { normalizeMqtt5Properties, renderMqtt5PropertiesVariables } from "./lib/mqtt5Props";
 import {
   collectFolderSubscriptions,
   formatJsonPayload,
@@ -63,6 +64,7 @@ import {
 import type {
   ConnectionStatus,
   MqttMessage,
+  MqttMessageProperties,
   PublishDraft,
   PublishTemplateSaveInput,
   ScheduledPublishConfig,
@@ -77,6 +79,7 @@ import {
   type Connection,
   type ConnectionCatalog,
   type Message as GoMessage,
+  type MessageProperties as GoMessageProperties,
   type PublishTemplate,
   type Subscription,
   type SubscriptionCatalog,
@@ -112,6 +115,17 @@ const IDLE_SCHEDULE_STATUS: ScheduledPublishStatus = {
   topic: "",
 };
 
+function toFrontendProperties(props?: GoMessageProperties): MqttMessageProperties | undefined {
+  if (!props) return undefined;
+  return normalizeMqtt5Properties({
+    messageExpiryInterval: props.messageExpiryInterval,
+    responseTopic: props.responseTopic,
+    correlationData: props.correlationData,
+    topicAlias: props.topicAlias,
+    userProperties: props.userProperties,
+  });
+}
+
 function toFrontendMessage(msg: GoMessage): MqttMessage {
   return {
     id: String(msg.id),
@@ -122,6 +136,7 @@ function toFrontendMessage(msg: GoMessage): MqttMessage {
     qos: msg.qos === 1 || msg.qos === 2 ? msg.qos : 0,
     retained: msg.retained,
     timestampMs: msg.timestampMs,
+    properties: toFrontendProperties(msg.properties),
   };
 }
 
@@ -902,6 +917,14 @@ export function App({
           connectTimeout: 10,
           autoReconnect: true,
           reconnectPeriod: 4,
+          cleanStart: true,
+          sessionExpiryInterval: 0,
+          willEnabled: false,
+          willTopic: "",
+          willPayload: "",
+          willQos: 0,
+          willRetained: false,
+          willDelayInterval: 0,
           notes: "",
           position: 0,
         },
@@ -969,6 +992,9 @@ export function App({
           if (!brokerUrl) throw new Error(t("app.errBrokerUrl"));
           const port = node.item.port || (node.item.tlsEnabled ? 8883 : 1883);
           if (port < 1 || port > 65535) throw new Error(t("app.errInvalidPort"));
+          if (node.item.willEnabled && !node.item.willTopic.trim()) {
+            throw new Error(t("connDialog.lwtTopicPlaceholder"));
+          }
           const saved: Connection = {
             ...node.item,
             name,
@@ -979,6 +1005,14 @@ export function App({
             connectTimeout: Math.max(1, node.item.connectTimeout || 10),
             autoReconnect: node.item.autoReconnect ?? true,
             reconnectPeriod: Math.max(1, node.item.reconnectPeriod || 4),
+            cleanStart: node.item.cleanStart ?? true,
+            sessionExpiryInterval: Math.max(0, node.item.sessionExpiryInterval ?? 0),
+            willEnabled: Boolean(node.item.willEnabled),
+            willTopic: node.item.willTopic.trim(),
+            willPayload: node.item.willPayload ?? "",
+            willQos: node.item.willQos === 1 || node.item.willQos === 2 ? node.item.willQos : 0,
+            willRetained: Boolean(node.item.willRetained),
+            willDelayInterval: Math.max(0, node.item.willDelayInterval ?? 0),
             id: node.item.id || nextId(),
           };
           setCatalog((prev) => ({
@@ -1533,14 +1567,24 @@ export function App({
   );
 
   const handleFillPublishForConn = useCallback(
-    (connId: number, pane: PaneSlot, topic: string, payload: string, qos: 0 | 1 | 2) => {
+    (
+      connId: number,
+      pane: PaneSlot,
+      topic: string,
+      payload: string,
+      qos: 0 | 1 | 2,
+      properties?: MqttMessageProperties,
+    ) => {
       const jsonCheck = formatJsonPayload(payload);
-      updatePublishDraftForConn(connId, {
+      const nextProps = normalizeMqtt5Properties(properties);
+      updatePublishDraftForConn(connId, (prev) => ({
+        ...prev,
         topic,
         payload: jsonCheck.valid ? jsonCheck.formatted : payload,
         qos,
-        format: jsonCheck.valid ? "json" : "plaintext",
-      });
+        format: payload.trim() === "" ? prev.format : jsonCheck.valid ? "json" : "plaintext",
+        properties: nextProps,
+      }));
       if (pane === "secondary" && tabsState.splitOpen) {
         secondaryPublishPanel.expand();
       } else {
@@ -1575,6 +1619,7 @@ export function App({
       updatePublishDraftForConn(connId, {
         topic: "",
         payload: "",
+        properties: undefined,
       });
     },
     [updatePublishDraftForConn],
@@ -1587,6 +1632,12 @@ export function App({
       const renderedPayload = renderPublishTemplateText(draft.payload, { seq, nowMs });
       if (!renderedTopic) return false;
 
+      const targetConn = catalogRef.current.connections.find((c) => c.id === connId);
+      const isMqtt5 = !targetConn || targetConn.protocolVersion === "5.0";
+      const renderedProps = isMqtt5
+        ? renderMqtt5PropertiesVariables(draft.properties, { seq, nowMs })
+        : undefined;
+
       if (!hasRuntime) {
         const newMsg: MqttMessage = {
           id: `pub-${nowMs}-${seq}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1597,6 +1648,7 @@ export function App({
           qos: draft.qos,
           retained: draft.retained,
           timestampMs: nowMs,
+          properties: renderedProps,
         };
         setMessagesByConn((prev) => ({
           ...prev,
@@ -1618,6 +1670,7 @@ export function App({
           payload: renderedPayload,
           qos: draft.qos,
           retained: draft.retained,
+          properties: renderedProps,
         });
         const converted = toFrontendMessage(saved);
         setMessagesByConn((prev) => {
@@ -2312,9 +2365,9 @@ export function App({
               void handlePublishForConn(resolvedConnId);
             }
           }}
-          onFillPublish={(topic, payload, qos) => {
+          onFillPublish={(topic, payload, qos, props) => {
             if (resolvedConnId !== undefined) {
-              handleFillPublishForConn(resolvedConnId, slot, topic, payload, qos);
+              handleFillPublishForConn(resolvedConnId, slot, topic, payload, qos, props);
             }
           }}
           publishTemplates={paneTemplates}

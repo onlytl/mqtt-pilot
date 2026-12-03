@@ -241,3 +241,53 @@ func TestConnectionsReorderFoldersAndEntries(t *testing.T) {
 		t.Fatalf("unexpected moved connections: %+v", catalog.Connections)
 	}
 }
+
+func TestConnectionsSessionAndWillPersistenceAndValidation(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "lwt.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := NewConnections(db)
+
+	if _, err := svc.SaveConnection(ctx, Connection{
+		Name:        "Missing Will Topic",
+		BrokerURL:   "mqtt://127.0.0.1",
+		WillEnabled: true,
+		WillTopic:   "   ",
+	}); err == nil {
+		t.Fatal("expected WillEnabled with empty WillTopic to fail validation")
+	}
+
+	saved, err := svc.SaveConnection(ctx, Connection{
+		Name:                  "LWT Node",
+		BrokerURL:             "mqtt://127.0.0.1",
+		ProtocolVersion:       "5.0",
+		CleanStart:            false,
+		SessionExpiryInterval: 7200,
+		WillEnabled:           true,
+		WillTopic:             "  devices/node1/lwt  ",
+		WillPayload:           `{"status":"offline"}`,
+		WillQoS:               1,
+		WillRetained:          true,
+		WillDelayInterval:     20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.CleanStart || saved.SessionExpiryInterval != 7200 || !saved.WillEnabled ||
+		saved.WillTopic != "devices/node1/lwt" || saved.WillPayload != `{"status":"offline"}` ||
+		saved.WillQoS != 1 || !saved.WillRetained || saved.WillDelayInterval != 20 {
+		t.Fatalf("unexpected saved session/LWT fields: %+v", saved)
+	}
+
+	catalog, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Connections) != 1 || catalog.Connections[0] != saved {
+		t.Fatalf("listed connection did not match saved LWT profile: %+v", catalog.Connections)
+	}
+}

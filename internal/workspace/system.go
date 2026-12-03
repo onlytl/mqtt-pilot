@@ -288,10 +288,15 @@ type importedSubscription struct {
 	Enabled *bool `json:"enabled"`
 }
 
+type importedConnection struct {
+	Connection
+	CleanStart *bool `json:"cleanStart"`
+}
+
 type workspaceImportBundle struct {
 	SchemaVersion     int                    `json:"schemaVersion"`
 	ConnectionFolders []ConnectionFolder     `json:"connectionFolders"`
-	Connections       []Connection           `json:"connections"`
+	Connections       []importedConnection   `json:"connections"`
 	TopicFolders      []TopicFolder          `json:"topicFolders"`
 	Subscriptions     []importedSubscription `json:"subscriptions"`
 	PublishTemplates  []PublishTemplate      `json:"publishTemplates"`
@@ -376,7 +381,13 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 
 	// 2. Import connections.
 	connMap := make(map[int64]int64, len(bundle.Connections))
-	for _, conn := range bundle.Connections {
+	for _, rawConn := range bundle.Connections {
+		conn := rawConn.Connection
+		if rawConn.CleanStart != nil {
+			conn.CleanStart = *rawConn.CleanStart
+		} else {
+			conn.CleanStart = true
+		}
 		oldID := conn.ID
 		conn.ID = 0
 		if conn.FolderID != 0 {
@@ -391,8 +402,10 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			INSERT INTO connections (
 				folder_id, name, broker_url, port, client_id, protocol_version,
 				auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-				tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes, position
-			) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+				tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
+				clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
+				will_qos, will_retained, will_delay_interval, notes, position
+			) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			prepared.FolderID,
 			prepared.Name,
 			prepared.BrokerURL,
@@ -410,6 +423,14 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			prepared.ConnectTimeout,
 			boolToInt(prepared.AutoReconnect),
 			prepared.ReconnectPeriod,
+			boolToInt(prepared.CleanStart),
+			prepared.SessionExpiryInterval,
+			boolToInt(prepared.WillEnabled),
+			prepared.WillTopic,
+			prepared.WillPayload,
+			prepared.WillQoS,
+			boolToInt(prepared.WillRetained),
+			prepared.WillDelayInterval,
 			prepared.Notes,
 			prepared.Position,
 		).Scan(&newID); err != nil {

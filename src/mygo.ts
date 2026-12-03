@@ -24,6 +24,14 @@ export interface Connection {
   connectTimeout: number;
   autoReconnect: boolean;
   reconnectPeriod: number;
+  cleanStart: boolean;
+  sessionExpiryInterval: number;
+  willEnabled: boolean;
+  willTopic: string;
+  willPayload: string;
+  willQos: number;
+  willRetained: boolean;
+  willDelayInterval: number;
   notes: string;
   position: number;
 }
@@ -70,6 +78,16 @@ export interface Message {
   qos: number;
   retained: boolean;
   timestampMs: number;
+  properties?: MessageProperties;
+}
+
+/** MessageProperties holds MQTT 5.0 PUBLISH extended properties serialized with a message. */
+export interface MessageProperties {
+  messageExpiryInterval?: number;
+  responseTopic?: string;
+  correlationData?: string;
+  topicAlias?: number;
+  userProperties?: UserProperty[];
 }
 
 /** PublishRequest describes a single MQTT publish invocation from the UI. */
@@ -79,6 +97,7 @@ export interface PublishRequest {
   payload: string;
   qos: number;
   retained: boolean;
+  properties?: MessageProperties;
 }
 
 /** PublishTemplate stores a reusable MQTT publish preset scoped to one saved connection. */
@@ -149,6 +168,12 @@ export interface TopicFolder {
   parentId: number;
   name: string;
   position: number;
+}
+
+/** UserProperty represents an MQTT 5.0 UTF-8 key-value user property. */
+export interface UserProperty {
+  key: string;
+  value: string;
 }
 
 // ---- Services ----

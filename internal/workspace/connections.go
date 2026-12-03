@@ -42,10 +42,18 @@ type Connection struct {
 	TLSEnabled      bool   `json:"tlsEnabled"`
 	KeepAlive       int    `json:"keepAlive"`
 	ConnectTimeout  int    `json:"connectTimeout"`
-	AutoReconnect   bool   `json:"autoReconnect"`
-	ReconnectPeriod int    `json:"reconnectPeriod"`
-	Notes           string `json:"notes"`
-	Position        int    `json:"position"`
+	AutoReconnect         bool   `json:"autoReconnect"`
+	ReconnectPeriod       int    `json:"reconnectPeriod"`
+	CleanStart            bool   `json:"cleanStart"`
+	SessionExpiryInterval int    `json:"sessionExpiryInterval"`
+	WillEnabled           bool   `json:"willEnabled"`
+	WillTopic             string `json:"willTopic"`
+	WillPayload           string `json:"willPayload"`
+	WillQoS               int    `json:"willQos"`
+	WillRetained          bool   `json:"willRetained"`
+	WillDelayInterval     int    `json:"willDelayInterval"`
+	Notes                 string `json:"notes"`
+	Position              int    `json:"position"`
 }
 
 // ReorderNodeRequest describes moving a folder or entry to a parent directory and ordering siblings.
@@ -121,7 +129,9 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, COALESCE(folder_id, 0), name, broker_url, port, client_id, protocol_version,
 		       auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes, position
+		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
+		       clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
+		       will_qos, will_retained, will_delay_interval, notes, position
 		FROM connections
 		ORDER BY position, name COLLATE NOCASE, id`)
 	if err != nil {
@@ -131,7 +141,7 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 	items := []Connection{}
 	for rows.Next() {
 		var item Connection
-		var tlsInt, autoReconnectInt int
+		var tlsInt, autoReconnectInt, cleanStartInt, willEnabledInt, willRetainedInt int
 		if err := rows.Scan(
 			&item.ID,
 			&item.FolderID,
@@ -151,6 +161,14 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 			&item.ConnectTimeout,
 			&autoReconnectInt,
 			&item.ReconnectPeriod,
+			&cleanStartInt,
+			&item.SessionExpiryInterval,
+			&willEnabledInt,
+			&item.WillTopic,
+			&item.WillPayload,
+			&item.WillQoS,
+			&willRetainedInt,
+			&item.WillDelayInterval,
 			&item.Notes,
 			&item.Position,
 		); err != nil {
@@ -158,6 +176,9 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 		}
 		item.TLSEnabled = tlsInt != 0
 		item.AutoReconnect = autoReconnectInt != 0
+		item.CleanStart = cleanStartInt != 0
+		item.WillEnabled = willEnabledInt != 0
+		item.WillRetained = willRetainedInt != 0
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -214,13 +235,18 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 
 	tlsInt := boolToInt(prepared.TLSEnabled)
 	autoReconnectInt := boolToInt(prepared.AutoReconnect)
+	cleanStartInt := boolToInt(prepared.CleanStart)
+	willEnabledInt := boolToInt(prepared.WillEnabled)
+	willRetainedInt := boolToInt(prepared.WillRetained)
 
 	statement := `INSERT INTO connections (
 		folder_id, name, broker_url, port, client_id, protocol_version,
 		auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-		tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes, position
+		tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
+		clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
+		will_qos, will_retained, will_delay_interval, notes, position
 	) VALUES (
-		NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		COALESCE((SELECT MAX(position) + 1 FROM connections WHERE COALESCE(folder_id, 0) = ?), 0)
 	) RETURNING id, position`
 	args := []any{
@@ -241,6 +267,14 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 		prepared.ConnectTimeout,
 		autoReconnectInt,
 		prepared.ReconnectPeriod,
+		cleanStartInt,
+		prepared.SessionExpiryInterval,
+		willEnabledInt,
+		prepared.WillTopic,
+		prepared.WillPayload,
+		prepared.WillQoS,
+		willRetainedInt,
+		prepared.WillDelayInterval,
 		prepared.Notes,
 		prepared.FolderID,
 	}
@@ -248,7 +282,9 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 		statement = `UPDATE connections SET
 			folder_id = NULLIF(?, 0), name = ?, broker_url = ?, port = ?, client_id = ?, protocol_version = ?,
 			auth_type = ?, username = ?, password = ?, ca_cert_path = ?, client_cert_path = ?, client_key_path = ?,
-			tls_enabled = ?, keep_alive = ?, connect_timeout = ?, auto_reconnect = ?, reconnect_period = ?, notes = ?
+			tls_enabled = ?, keep_alive = ?, connect_timeout = ?, auto_reconnect = ?, reconnect_period = ?,
+			clean_start = ?, session_expiry_interval = ?, will_enabled = ?, will_topic = ?, will_payload = ?,
+			will_qos = ?, will_retained = ?, will_delay_interval = ?, notes = ?
 			WHERE id = ? RETURNING id, position`
 		args = []any{
 			prepared.FolderID,
@@ -268,6 +304,14 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 			prepared.ConnectTimeout,
 			autoReconnectInt,
 			prepared.ReconnectPeriod,
+			cleanStartInt,
+			prepared.SessionExpiryInterval,
+			willEnabledInt,
+			prepared.WillTopic,
+			prepared.WillPayload,
+			prepared.WillQoS,
+			willRetainedInt,
+			prepared.WillDelayInterval,
 			prepared.Notes,
 			prepared.ID,
 		}
@@ -548,6 +592,19 @@ func prepareConnection(connection Connection, requireName bool) (Connection, str
 	if connection.ReconnectPeriod <= 0 {
 		connection.ReconnectPeriod = 4
 	}
+	if connection.SessionExpiryInterval < 0 {
+		return Connection{}, "", errors.New("Session Expiry Interval 不能为负数")
+	}
+	connection.WillTopic = strings.TrimSpace(connection.WillTopic)
+	if connection.WillDelayInterval < 0 {
+		return Connection{}, "", errors.New("Will Delay Interval 不能为负数")
+	}
+	if connection.WillQoS < 0 || connection.WillQoS > 2 {
+		return Connection{}, "", errors.New("请选择遗嘱消息 QoS 0、1 或 2")
+	}
+	if connection.WillEnabled && connection.WillTopic == "" {
+		return Connection{}, "", errors.New("启用遗嘱消息时请输入遗嘱主题")
+	}
 
 	if err := validateBrokerOptions(connection, fullURL); err != nil {
 		return Connection{}, "", err
@@ -619,15 +676,24 @@ func defaultPortForScheme(scheme string) int {
 }
 
 func validateBrokerOptions(connection Connection, fullURL string) error {
+	cleanStart := connection.CleanStart
 	options := mqttclient.Options{
-		BrokerURL:       fullURL,
-		ClientID:        connection.ClientID,
-		Username:        connection.Username,
-		Password:        connection.Password,
-		KeepAlive:       time.Duration(connection.KeepAlive) * time.Second,
-		ConnectTimeout:  time.Duration(connection.ConnectTimeout) * time.Second,
-		AutoReconnect:   connection.AutoReconnect,
-		ReconnectPeriod: time.Duration(connection.ReconnectPeriod) * time.Second,
+		BrokerURL:             fullURL,
+		ClientID:              connection.ClientID,
+		Username:              connection.Username,
+		Password:              connection.Password,
+		KeepAlive:             time.Duration(connection.KeepAlive) * time.Second,
+		ConnectTimeout:        time.Duration(connection.ConnectTimeout) * time.Second,
+		AutoReconnect:         connection.AutoReconnect,
+		ReconnectPeriod:       time.Duration(connection.ReconnectPeriod) * time.Second,
+		CleanStart:            &cleanStart,
+		SessionExpiryInterval: uint32(connection.SessionExpiryInterval),
+		WillEnabled:           connection.WillEnabled,
+		WillTopic:             connection.WillTopic,
+		WillPayload:           connection.WillPayload,
+		WillQoS:               byte(connection.WillQoS),
+		WillRetained:          connection.WillRetained,
+		WillDelayInterval:     uint32(connection.WillDelayInterval),
 	}
 	var err error
 	switch connection.ProtocolVersion {

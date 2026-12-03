@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Copy,
   GitCompareArrows,
+  Reply,
   Send,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
@@ -15,6 +16,7 @@ import {
   formatDiffValue,
   formatNumericDelta,
 } from "../lib/messageDiff";
+import { countActiveMqtt5Properties } from "../lib/mqtt5Props";
 import {
   encodePayloadBase64,
   encodePayloadHex,
@@ -23,7 +25,7 @@ import {
   formatTimestamp,
 } from "../lib/mqttTopic";
 import type { TopicColor } from "../lib/topicColors";
-import type { MqttMessage, PayloadFormat } from "../lib/types";
+import type { MqttMessage, MqttMessageProperties, PayloadFormat } from "../lib/types";
 
 const PREVIEW_RAW_CHAR_LIMIT = 12 * 1024;
 const HUGE_PREVIEW_SLICE_CHARS = 4 * 1024;
@@ -187,7 +189,13 @@ interface MessageCardProps {
   onToggleCollapse: (id: string) => void;
   onToggleLongExpand: (id: string) => void;
   onCopy: (id: string, formattedText: string) => void;
-  onFillPublish: (topic: string, payload: string, qos: 0 | 1 | 2) => void;
+  onFillPublish: (
+    topic: string,
+    payload: string,
+    qos: 0 | 1 | 2,
+    properties?: MqttMessageProperties,
+  ) => void;
+  onReplyToMessage?: (responseTopic: string, correlationData?: string) => void;
 }
 
 export const MessageCard = memo(function MessageCard({
@@ -207,10 +215,13 @@ export const MessageCard = memo(function MessageCard({
   onToggleLongExpand,
   onCopy,
   onFillPublish,
+  onReplyToMessage,
 }: MessageCardProps) {
   const { t } = useI18n();
   const isReceived = msg.direction === "received";
   const [showRawWithDiff, setShowRawWithDiff] = useState(false);
+
+  const propsCount = useMemo(() => countActiveMqtt5Properties(msg.properties), [msg.properties]);
 
   const sizeLabel = useMemo(() => formatByteSize(msg.payload), [msg.payload]);
   const timeLabel = useMemo(() => formatTimestamp(msg.timestampMs), [msg.timestampMs]);
@@ -249,7 +260,7 @@ export const MessageCard = memo(function MessageCard({
 
   function handleFillClick(e: React.MouseEvent) {
     e.stopPropagation();
-    onFillPublish(msg.topic, msg.payload, msg.qos);
+    onFillPublish(msg.topic, msg.payload, msg.qos, msg.properties);
   }
 
   function handleToggleBtnClick(e: React.MouseEvent) {
@@ -284,6 +295,11 @@ export const MessageCard = memo(function MessageCard({
 
           <span className="message-meta-chip">QoS {msg.qos}</span>
           {msg.retained ? <span className="message-meta-chip is-retain">Retain</span> : null}
+          {propsCount > 0 ? (
+            <span className="message-meta-chip is-mqtt5">
+              {t("props.cardBadgeCount", { count: propsCount })}
+            </span>
+          ) : null}
           {isDiffPinnedBaseline ? (
             <span className="message-meta-chip is-diff-baseline">{t("diff.badgeBaseline")}</span>
           ) : null}
@@ -373,6 +389,68 @@ export const MessageCard = memo(function MessageCard({
           </button>
         </div>
       </div>
+
+      {!isCollapsed && propsCount > 0 && msg.properties ? (
+        <div className="message-props-box">
+          <div className="message-props-chips">
+            {msg.properties.responseTopic ? (
+              <span className="message-props-chip">
+                <span className="message-props-k">{t("props.responseTopic")}:</span>
+                <code className="message-props-v">{msg.properties.responseTopic}</code>
+                {onReplyToMessage ? (
+                  <button
+                    type="button"
+                    className="message-props-reply-btn"
+                    title={t("props.replyTooltip")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onReplyToMessage(
+                        msg.properties!.responseTopic!,
+                        msg.properties?.correlationData,
+                      );
+                    }}
+                  >
+                    <Reply size={11} strokeWidth={2} aria-hidden="true" />
+                    <span>{t("props.replyAction")}</span>
+                  </button>
+                ) : null}
+              </span>
+            ) : null}
+
+            {msg.properties.correlationData ? (
+              <span className="message-props-chip">
+                <span className="message-props-k">{t("props.correlationData")}:</span>
+                <code className="message-props-v">{msg.properties.correlationData}</code>
+              </span>
+            ) : null}
+
+            {msg.properties.messageExpiryInterval !== undefined ? (
+              <span className="message-props-chip">
+                <span className="message-props-k">{t("props.messageExpiry")}:</span>
+                <code className="message-props-v">
+                  {t("props.expiryValue", { seconds: msg.properties.messageExpiryInterval })}
+                </code>
+              </span>
+            ) : null}
+
+            {msg.properties.topicAlias !== undefined ? (
+              <span className="message-props-chip">
+                <span className="message-props-k">{t("props.topicAlias")}:</span>
+                <code className="message-props-v">
+                  {t("props.aliasValue", { alias: msg.properties.topicAlias })}
+                </code>
+              </span>
+            ) : null}
+
+            {msg.properties.userProperties?.map((up, idx) => (
+              <span key={`${up.key}:${idx}`} className="message-props-chip is-user">
+                <span className="message-props-k">{up.key}=</span>
+                <code className="message-props-v">{up.value}</code>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {diffVisible && diffResult ? (
         <div className="message-diff-panel">

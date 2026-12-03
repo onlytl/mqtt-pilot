@@ -130,12 +130,12 @@ bun run build:web
 
 ## Roadmap
 
-- [ ] **MQTT 5.0 Extended Properties**: Support Message Expiry Interval, Response Topic, Correlation Data, User Properties, and Topic Alias
-- [ ] **Session & Will Configuration**: Add Last Will and Testament (LWT), Clean Start / Clean Session, and Session Expiry Interval options
+- [x] **MQTT 5.0 Extended Properties**: Support Message Expiry Interval, Response Topic, Correlation Data, User Properties, and Topic Alias
+- [x] **Session & Will Configuration**: Add Last Will and Testament (LWT), Clean Start / Clean Session, and Session Expiry Interval options
 - [ ] **Custom Payload Codecs**: Support Protobuf / Avro schema decoding and user-defined transform scripts
-- [ ] **Payload Time-Series Visualization**: Plot numeric payload fields over time per topic
-- [ ] **Multi-Connection Tabs & Split View**: Keep multiple connection panes open side by side or in tabs
-- [ ] **Broker `$SYS` Monitor**: Dedicated view for parsing and displaying `$SYS/#` broker metrics
+- [x] **Payload Time-Series Visualization**: Plot numeric payload fields over time per topic
+- [x] **Multi-Connection Tabs & Split View**: Keep multiple connection panes open side by side or in tabs
+- [x] **Broker `$SYS` Monitor**: Dedicated view for parsing and displaying `$SYS/#` broker metrics
 - [ ] **Cross-Connection Template Management**: Copy, group, and import/export publish templates across connections
 - [ ] **Cross-Platform Packaging & Auto-Update**: Installer and bundle workflows for Windows, macOS (`.dmg`), and Linux (`AppImage` / `.deb`)
 

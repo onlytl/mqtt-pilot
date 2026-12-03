@@ -130,12 +130,12 @@ bun run build:web
 
 ## 规划路线图
 
-- [ ] **MQTT 5.0 扩展属性支持**：支持消息过期间隔（Message Expiry Interval）、响应主题（Response Topic）、关联数据（Correlation Data）、用户属性（User Properties）与主题别名（Topic Alias）
-- [ ] **会话与遗嘱配置扩展**：支持连接配置中的遗嘱消息（LWT）、Clean Session / Clean Start 与 Session Expiry Interval
+- [x] **MQTT 5.0 扩展属性支持**：支持消息过期间隔（Message Expiry Interval）、响应主题（Response Topic）、关联数据（Correlation Data）、用户属性（User Properties）与主题别名（Topic Alias）
+- [x] **会话与遗嘱配置扩展**：支持连接配置中的遗嘱消息（LWT）、Clean Session / Clean Start 与 Session Expiry Interval
 - [ ] **自定义编解码器**：支持基于 Protobuf / Avro Schema 解析载荷及自定义脚本预处理转换
-- [ ] **消息字段数值时序可视化**：针对同一主题下的结构化数值字段提供实时变化曲线视图
-- [ ] **多连接并行标签与分屏工作区**：支持同时打开多个连接会话标签并列查看消息流与发布面板
-- [ ] **Broker 系统主题面板**：对 `$SYS/#` 系统运行指标提供结构化解析与状态展示
+- [x] **消息字段数值时序可视化**：针对同一主题下的结构化数值字段提供实时变化曲线视图
+- [x] **多连接并行标签与分屏工作区**：支持同时打开多个连接会话标签并列查看消息流与发布面板
+- [x] **Broker 系统主题面板**：对 `$SYS/#` 系统运行指标提供结构化解析与状态展示
 - [ ] **模板与配置批量管理**：支持发布模板跨连接复制、导入/导出及分组目录整理
 - [ ] **跨平台发布产物与自动更新**：完善 Windows 安装包、macOS `.dmg` 与 Linux AppImage / `.deb` 打包流水线
 

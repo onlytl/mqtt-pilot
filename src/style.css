@@ -2143,15 +2143,6 @@ body.is-tree-dragging * {
   min-width: 0;
 }
 
-.connection-auth-section {
-  display: grid;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-inner);
-  background: color-mix(in srgb, var(--color-background-muted) 25%, var(--color-background-surface));
-}
-
 .connection-auth-header {
   display: flex;
   align-items: center;
@@ -2159,7 +2150,14 @@ body.is-tree-dragging * {
   gap: 8px;
 }
 
+.connection-auth-mode-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
 .connection-section-label {
+  flex-shrink: 0;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--color-text-primary);
@@ -2170,23 +2168,25 @@ body.is-tree-dragging * {
   gap: 8px;
 }
 
-.connection-advanced-section {
+.connection-collapsible-section {
   padding: 6px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-inner);
   background: color-mix(in srgb, var(--color-background-muted) 20%, var(--color-background-surface));
 }
 
-.connection-advanced-trigger {
+.connection-collapsible-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   padding-inline-end: 6px;
 }
 
-.connection-advanced-summary {
+.connection-collapsible-summary {
+  min-width: 0;
   font-size: 11px;
   color: var(--color-text-secondary);
   font-weight: 400;
@@ -2195,7 +2195,7 @@ body.is-tree-dragging * {
   text-overflow: ellipsis;
 }
 
-.connection-advanced-body {
+.connection-collapsible-body {
   display: grid;
   gap: 10px;
   padding-top: 10px;
@@ -3931,4 +3931,188 @@ input[type="password"]::-ms-clear {
 
 .split-divider:hover {
   background: var(--color-action-primary-background, #2563eb);
+}
+
+/* Connection Session / LWT Fields */
+.connection-lwt-row {
+  display: grid;
+  grid-template-columns: 110px auto;
+  justify-content: space-between;
+  align-items: end;
+  gap: 8px;
+}
+
+.connection-lwt-row.is-mqtt5 {
+  grid-template-columns: 110px 1fr auto;
+  justify-content: stretch;
+}
+
+.connection-lwt-retain {
+  padding-bottom: 5px;
+}
+
+/* MQTT 5.0 Publish Properties Drawer */
+.publish-props-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+  background: color-mix(in srgb, var(--color-background-muted) 28%, var(--color-background-surface));
+  flex: none;
+  max-height: 155px;
+  overflow-y: auto;
+}
+
+.publish-props-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.publish-props-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.publish-props-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.publish-props-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-action-primary-background, #2563eb);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.publish-props-link-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.publish-props-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.publish-user-props {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.publish-user-props-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.publish-user-props-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.publish-user-prop-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.publish-user-prop-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.publish-user-prop-remove:hover {
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+}
+
+/* Message Card MQTT 5.0 Properties Box */
+.message-meta-chip.is-mqtt5 {
+  background: color-mix(in srgb, var(--color-action-primary-background, #2563eb) 12%, transparent);
+  color: var(--color-action-primary-background, #2563eb);
+  border-color: color-mix(in srgb, var(--color-action-primary-background, #2563eb) 28%, transparent);
+}
+
+.message-props-box {
+  padding: 5px 10px 6px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+  background: color-mix(in srgb, var(--color-background-muted) 22%, var(--color-background-surface));
+}
+
+.message-props-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.message-props-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  border-radius: 5px;
+  background: var(--color-background-surface);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.message-props-chip.is-user {
+  border-style: dashed;
+}
+
+.message-props-k {
+  color: var(--color-text-secondary);
+}
+
+.message-props-v {
+  font-family: var(--app-message-font);
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.message-props-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: 3px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--color-action-primary-background, #2563eb) 35%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-action-primary-background, #2563eb) 10%, transparent);
+  color: var(--color-action-primary-background, #2563eb);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.message-props-reply-btn:hover {
+  background: color-mix(in srgb, var(--color-action-primary-background, #2563eb) 18%, transparent);
 }

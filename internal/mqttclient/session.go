@@ -14,6 +14,33 @@ import (
 	mqtt311 "github.com/eclipse/paho.mqtt.golang"
 )
 
+// UserProperty represents an MQTT 5.0 UTF-8 key-value user property.
+type UserProperty struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// MessageProperties holds MQTT 5.0 PUBLISH extended properties.
+type MessageProperties struct {
+	MessageExpiryInterval *uint32        `json:"messageExpiryInterval,omitempty"`
+	ResponseTopic         string         `json:"responseTopic,omitempty"`
+	CorrelationData       string         `json:"correlationData,omitempty"`
+	TopicAlias            *uint16        `json:"topicAlias,omitempty"`
+	UserProperties        []UserProperty `json:"userProperties,omitempty"`
+}
+
+// IsEmpty reports whether any MQTT 5.0 extended property is populated.
+func (p *MessageProperties) IsEmpty() bool {
+	if p == nil {
+		return true
+	}
+	return p.MessageExpiryInterval == nil &&
+		strings.TrimSpace(p.ResponseTopic) == "" &&
+		p.CorrelationData == "" &&
+		p.TopicAlias == nil &&
+		len(p.UserProperties) == 0
+}
+
 // IncomingMessage represents a single MQTT PUBLISH packet received from a broker.
 type IncomingMessage struct {
 	Topic       string
@@ -21,6 +48,7 @@ type IncomingMessage struct {
 	QoS         byte
 	Retained    bool
 	TimestampMs int64
+	Properties  *MessageProperties
 }
 
 // SubscriptionSpec pairs a topic filter with its requested QoS.
@@ -132,6 +160,7 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 					QoS:         pr.Packet.QoS,
 					Retained:    pr.Packet.Retain,
 					TimestampMs: time.Now().UnixMilli(),
+					Properties:  extractPahoPublishProperties(pr.Packet.Properties),
 				})
 			}
 			return true, nil
@@ -442,6 +471,18 @@ func (s *Session) Unsubscribe(ctx context.Context, topicFilter string) error {
 
 // Publish sends an MQTT PUBLISH packet to the connected broker.
 func (s *Session) Publish(ctx context.Context, topic string, payload []byte, qos byte, retained bool) error {
+	return s.PublishWithProperties(ctx, topic, payload, qos, retained, nil)
+}
+
+// PublishWithProperties sends an MQTT PUBLISH packet with optional MQTT 5.0 properties.
+func (s *Session) PublishWithProperties(
+	ctx context.Context,
+	topic string,
+	payload []byte,
+	qos byte,
+	retained bool,
+	props *MessageProperties,
+) error {
 	if s.closing.Load() {
 		return errors.New("连接已关闭")
 	}
@@ -450,10 +491,11 @@ func (s *Session) Publish(ctx context.Context, topic string, payload []byte, qos
 
 	if s.protocolVersion == "5.0" && s.cm != nil {
 		_, err := s.cm.Publish(opCtx, &paho.Publish{
-			Topic:   topic,
-			Payload: payload,
-			QoS:     qos,
-			Retain:  retained,
+			Topic:      topic,
+			Payload:    payload,
+			QoS:        qos,
+			Retain:     retained,
+			Properties: toPahoPublishProperties(props),
 		})
 		return err
 	}
@@ -467,6 +509,82 @@ func (s *Session) Publish(ctx context.Context, topic string, payload []byte, qos
 		}
 	}
 	return errors.New("MQTT 客户端尚未就绪")
+}
+
+func extractPahoPublishProperties(pp *paho.PublishProperties) *MessageProperties {
+	if pp == nil {
+		return nil
+	}
+	out := &MessageProperties{
+		ResponseTopic:   strings.TrimSpace(pp.ResponseTopic),
+		CorrelationData: string(pp.CorrelationData),
+	}
+	if pp.MessageExpiry != nil {
+		v := *pp.MessageExpiry
+		out.MessageExpiryInterval = &v
+	}
+	if pp.TopicAlias != nil && *pp.TopicAlias > 0 {
+		v := *pp.TopicAlias
+		out.TopicAlias = &v
+	}
+	if len(pp.User) > 0 {
+		userProps := make([]UserProperty, 0, len(pp.User))
+		for _, item := range pp.User {
+			key := strings.TrimSpace(item.Key)
+			if key == "" {
+				continue
+			}
+			userProps = append(userProps, UserProperty{Key: key, Value: item.Value})
+		}
+		if len(userProps) > 0 {
+			out.UserProperties = userProps
+		}
+	}
+	if out.IsEmpty() {
+		return nil
+	}
+	return out
+}
+
+func toPahoPublishProperties(mp *MessageProperties) *paho.PublishProperties {
+	if mp == nil || mp.IsEmpty() {
+		return nil
+	}
+	out := &paho.PublishProperties{}
+	hasAny := false
+
+	if mp.MessageExpiryInterval != nil {
+		v := *mp.MessageExpiryInterval
+		out.MessageExpiry = &v
+		hasAny = true
+	}
+	if rt := strings.TrimSpace(mp.ResponseTopic); rt != "" {
+		out.ResponseTopic = rt
+		hasAny = true
+	}
+	if mp.CorrelationData != "" {
+		out.CorrelationData = []byte(mp.CorrelationData)
+		hasAny = true
+	}
+	if mp.TopicAlias != nil && *mp.TopicAlias > 0 {
+		v := *mp.TopicAlias
+		out.TopicAlias = &v
+		hasAny = true
+	}
+	if len(mp.UserProperties) > 0 {
+		for _, item := range mp.UserProperties {
+			key := strings.TrimSpace(item.Key)
+			if key == "" {
+				continue
+			}
+			out.User.Add(key, item.Value)
+			hasAny = true
+		}
+	}
+	if !hasAny {
+		return nil
+	}
+	return out
 }
 
 // Close disconnects the live MQTT client and releases resources.

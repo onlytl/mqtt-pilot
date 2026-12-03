@@ -12,16 +12,21 @@ import {
   Braces,
   Eraser,
   Play,
+  Plus,
   Send,
+  SlidersHorizontal,
   Square,
   Timer,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import { countActiveMqtt5Properties } from "../lib/mqtt5Props";
 import { formatJsonPayload } from "../lib/mqttTopic";
 import { formatPublishVariableTooltip } from "../lib/publishVariables";
 import { useAppToast } from "../lib/toast";
 import type {
+  MqttMessageProperties,
   PublishPayloadFormat,
   PublishTemplateSaveInput,
   ScheduledPublishConfig,
@@ -33,11 +38,13 @@ import { JsonPayloadEditor } from "./JsonPayloadEditor";
 import { PublishTemplateDialog } from "./PublishTemplateDialog";
 
 interface PublishPanelProps {
+  protocolVersion: string;
   topic: string;
   payload: string;
   qos: 0 | 1 | 2;
   retained: boolean;
   format: PublishPayloadFormat;
+  properties?: MqttMessageProperties;
   disabled?: boolean;
   isConnected: boolean;
   templates: PublishTemplate[];
@@ -53,6 +60,7 @@ interface PublishPanelProps {
   onQosChange: (qos: 0 | 1 | 2) => void;
   onRetainedChange: (retained: boolean) => void;
   onFormatChange: (format: PublishPayloadFormat) => void;
+  onPropertiesChange: (properties: MqttMessageProperties | undefined) => void;
   onClear: () => void;
   onPublish: () => void;
 }
@@ -71,11 +79,13 @@ const intervalPresets = [
 ];
 
 export function PublishPanel({
+  protocolVersion,
   topic,
   payload,
   qos,
   retained,
   format,
+  properties,
   disabled = false,
   isConnected,
   templates,
@@ -91,12 +101,14 @@ export function PublishPanel({
   onQosChange,
   onRetainedChange,
   onFormatChange,
+  onPropertiesChange,
   onClear,
   onPublish,
 }: PublishPanelProps) {
   const { t, locale } = useI18n();
   const showToast = useAppToast();
   const [scheduleExpanded, setScheduleExpanded] = useState(false);
+  const [propsExpanded, setPropsExpanded] = useState(false);
   const [activeTemplateId, setActiveTemplateId] = useState<number | null>(null);
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
@@ -105,9 +117,38 @@ export function PublishPanel({
   const [savePending, setSavePending] = useState(false);
   const [saveError, setSaveError] = useState("");
 
+  const isMqtt5 = protocolVersion === "5.0";
+  const activePropsCount = countActiveMqtt5Properties(properties);
+  const userPropRows = properties?.userProperties ?? [];
+  const showPropsBar = isMqtt5 && propsExpanded;
+
   const canPublish = !disabled && topic.trim().length > 0;
-  const canClear = !disabled && (topic.trim().length > 0 || payload.length > 0);
+  const canClear =
+    !disabled && (topic.trim().length > 0 || payload.length > 0 || activePropsCount > 0);
   const showScheduleBar = scheduleExpanded || scheduleStatus.running;
+
+  function patchProperties(patch: Partial<MqttMessageProperties>) {
+    onPropertiesChange({
+      ...(properties ?? {}),
+      ...patch,
+    });
+  }
+
+  function addUserProperty() {
+    patchProperties({
+      userProperties: [...userPropRows, { key: "", value: "" }],
+    });
+  }
+
+  function updateUserProperty(index: number, patch: { key?: string; value?: string }) {
+    const next = userPropRows.map((item, idx) => (idx === index ? { ...item, ...patch } : item));
+    patchProperties({ userProperties: next });
+  }
+
+  function removeUserProperty(index: number) {
+    const next = userPropRows.filter((_, idx) => idx !== index);
+    patchProperties({ userProperties: next.length > 0 ? next : undefined });
+  }
 
   const activeTemplate = useMemo(
     () => (activeTemplateId ? templates.find((item) => item.id === activeTemplateId) : undefined),
@@ -309,6 +350,22 @@ export function PublishPanel({
               <SegmentedControlItem value="plaintext" label="Plaintext" />
             </SegmentedControl>
 
+            {isMqtt5 ? (
+              <ToggleButton
+                label={
+                  activePropsCount > 0
+                    ? t("props.btnCount", { count: activePropsCount })
+                    : t("props.btnLabel")
+                }
+                icon={<SlidersHorizontal size={12} strokeWidth={1.75} aria-hidden="true" />}
+                size="sm"
+                isDisabled={disabled}
+                isPressed={propsExpanded}
+                onPressedChange={setPropsExpanded}
+                tooltip={t("props.btnTooltip")}
+              />
+            ) : null}
+
             {format === "json" ? (
               <Tooltip content={t("publish.formatJson")} placement="above">
                 <Button
@@ -325,6 +382,129 @@ export function PublishPanel({
           </div>
         </div>
       </div>
+
+      {showPropsBar ? (
+        <div className="publish-props-bar">
+          <div className="publish-props-header">
+            <span className="publish-props-title">{t("props.panelTitle")}</span>
+            <div className="publish-props-header-actions">
+              <button
+                type="button"
+                className="publish-props-link-btn"
+                disabled={disabled || (activePropsCount === 0 && userPropRows.length === 0)}
+                onClick={() => onPropertiesChange(undefined)}
+              >
+                {t("props.clearAll")}
+              </button>
+              <button
+                type="button"
+                className="publish-props-link-btn"
+                onClick={addUserProperty}
+              >
+                <Plus size={11} strokeWidth={2} aria-hidden="true" />
+                <span>{t("props.addUserProp")}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="publish-props-grid">
+            <TextInput
+              label={t("props.responseTopic")}
+              size="sm"
+              placeholder={t("props.responseTopicPlaceholder")}
+              autoComplete="off"
+              isDisabled={disabled}
+              value={properties?.responseTopic ?? ""}
+              onChange={(responseTopic) => patchProperties({ responseTopic })}
+            />
+            <TextInput
+              label={t("props.correlationData")}
+              size="sm"
+              placeholder={t("props.correlationDataPlaceholder")}
+              autoComplete="off"
+              isDisabled={disabled}
+              value={properties?.correlationData ?? ""}
+              onChange={(correlationData) => patchProperties({ correlationData })}
+            />
+            <TextInput
+              label={`${t("props.messageExpiry")} (${t("props.messageExpiryUnit")})`}
+              size="sm"
+              placeholder="0"
+              autoComplete="off"
+              isDisabled={disabled}
+              value={
+                properties?.messageExpiryInterval !== undefined
+                  ? String(properties.messageExpiryInterval)
+                  : ""
+              }
+              onChange={(raw) => {
+                const digits = raw.replace(/\D/g, "");
+                patchProperties({
+                  messageExpiryInterval: digits === "" ? undefined : Number(digits),
+                });
+              }}
+            />
+            <TextInput
+              label={t("props.topicAlias")}
+              size="sm"
+              placeholder={t("props.topicAliasPlaceholder")}
+              autoComplete="off"
+              isDisabled={disabled}
+              value={properties?.topicAlias !== undefined ? String(properties.topicAlias) : ""}
+              onChange={(raw) => {
+                const digits = raw.replace(/\D/g, "");
+                if (digits === "") {
+                  patchProperties({ topicAlias: undefined });
+                  return;
+                }
+                const parsed = Math.min(65535, Math.max(1, Number(digits)));
+                patchProperties({ topicAlias: parsed });
+              }}
+            />
+          </div>
+
+          {userPropRows.length > 0 ? (
+            <div className="publish-user-props">
+              <div className="publish-user-props-label">{t("props.userProperties")}</div>
+              <div className="publish-user-props-list">
+                {userPropRows.map((row, idx) => (
+                  <div key={idx} className="publish-user-prop-row">
+                    <TextInput
+                      label={t("props.keyPlaceholder")}
+                      isLabelHidden
+                      size="sm"
+                      placeholder={t("props.keyPlaceholder")}
+                      autoComplete="off"
+                      isDisabled={disabled}
+                      value={row.key}
+                      onChange={(key) => updateUserProperty(idx, { key })}
+                    />
+                    <TextInput
+                      label={t("props.valuePlaceholder")}
+                      isLabelHidden
+                      size="sm"
+                      placeholder={t("props.valuePlaceholder")}
+                      autoComplete="off"
+                      isDisabled={disabled}
+                      value={row.value}
+                      onChange={(value) => updateUserProperty(idx, { value })}
+                    />
+                    <button
+                      type="button"
+                      className="publish-user-prop-remove"
+                      aria-label={t("props.removeProp")}
+                      title={t("props.removeProp")}
+                      onClick={() => removeUserProperty(idx)}
+                    >
+                      <X size={12} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="publish-editor-area">
         {format === "json" ? (

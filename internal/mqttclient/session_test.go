@@ -41,3 +41,39 @@ func TestFormatSubackError(t *testing.T) {
 		t.Fatalf("unexpected raw fallback error: %v", rawOnly)
 	}
 }
+
+func TestPublishPropertiesRoundTrip(t *testing.T) {
+	if got := toPahoPublishProperties(nil); got != nil {
+		t.Fatalf("expected nil paho properties for nil input, got %+v", got)
+	}
+	if got := toPahoPublishProperties(&MessageProperties{}); got != nil {
+		t.Fatalf("expected nil paho properties for empty input, got %+v", got)
+	}
+
+	expiry := uint32(120)
+	alias := uint16(7)
+	src := &MessageProperties{
+		MessageExpiryInterval: &expiry,
+		ResponseTopic:         "devices/1/reply",
+		CorrelationData:       "req-9876",
+		TopicAlias:            &alias,
+		UserProperties: []UserProperty{
+			{Key: "traceId", Value: "abc-123"},
+			{Key: " ", Value: "ignored"},
+		},
+	}
+
+	pp := toPahoPublishProperties(src)
+	if pp == nil || pp.MessageExpiry == nil || *pp.MessageExpiry != 120 || pp.ResponseTopic != "devices/1/reply" ||
+		string(pp.CorrelationData) != "req-9876" || pp.TopicAlias == nil || *pp.TopicAlias != 7 || len(pp.User) != 1 {
+		t.Fatalf("unexpected encoded paho properties: %+v", pp)
+	}
+
+	decoded := extractPahoPublishProperties(pp)
+	if decoded == nil || decoded.MessageExpiryInterval == nil || *decoded.MessageExpiryInterval != 120 ||
+		decoded.ResponseTopic != "devices/1/reply" || decoded.CorrelationData != "req-9876" ||
+		decoded.TopicAlias == nil || *decoded.TopicAlias != 7 || len(decoded.UserProperties) != 1 ||
+		decoded.UserProperties[0].Key != "traceId" || decoded.UserProperties[0].Value != "abc-123" {
+		t.Fatalf("unexpected decoded properties: %+v", decoded)
+	}
+}

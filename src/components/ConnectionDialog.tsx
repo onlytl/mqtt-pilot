@@ -46,6 +46,12 @@ const brokerProtocols: { value: BrokerProtocol; label: string }[] = [
 
 const standardPorts = new Set<number>(Object.values(DEFAULT_PROTOCOL_PORTS));
 
+const lwtQosOptions = [
+  { value: "0", label: "QoS 0" },
+  { value: "1", label: "QoS 1" },
+  { value: "2", label: "QoS 2" },
+];
+
 type TestResultState =
   | { status: "idle" }
   | { status: "success"; message: string }
@@ -73,6 +79,14 @@ export default function ConnectionDialog({
           connectTimeout: item.connectTimeout || 10,
           autoReconnect: item.autoReconnect ?? true,
           reconnectPeriod: item.reconnectPeriod || 4,
+          cleanStart: item.cleanStart ?? true,
+          sessionExpiryInterval: item.sessionExpiryInterval ?? 0,
+          willEnabled: item.willEnabled ?? false,
+          willTopic: item.willTopic ?? "",
+          willPayload: item.willPayload ?? "",
+          willQos: item.willQos ?? 0,
+          willRetained: item.willRetained ?? false,
+          willDelayInterval: item.willDelayInterval ?? 0,
         },
       };
     }
@@ -316,6 +330,14 @@ function ConnectionFields({
     connection.authType === "basic" || connection.authType === "cert"
       ? connection.authType
       : "none";
+  const authSummary =
+    authType === "basic"
+      ? connection.username.trim()
+        ? t("connDialog.authSummaryBasicUser", { username: connection.username.trim() })
+        : "Basic"
+      : authType === "cert"
+        ? t("connDialog.authCert")
+        : t("connDialog.authNone");
 
   const timeoutSec = connection.connectTimeout || 10;
   const periodSec = connection.reconnectPeriod || 4;
@@ -423,114 +445,126 @@ function ConnectionFields({
         />
       </InputGroup>
 
-      <div className="connection-auth-section">
-        <div className="connection-auth-header">
-          <span className="connection-section-label">{t("connDialog.authMethod")}</span>
-          <SegmentedControl
-            label={t("connDialog.authMethod")}
-            size="sm"
-            value={authType}
-            isDisabled={isDisabled}
-            onChange={(value) => {
-              if (value === "none" || value === "basic" || value === "cert") {
-                onChange({ ...connection, authType: value });
-              }
-            }}
-          >
-            <SegmentedControlItem value="none" label={t("connDialog.authNone")} />
-            <SegmentedControlItem value="basic" label="Basic" />
-            <SegmentedControlItem value="cert" label={t("connDialog.authCert")} />
-          </SegmentedControl>
-        </div>
-
-        {authType === "basic" ? (
-          <div className="connection-fields-row">
-            <TextInput
-              label={t("connDialog.username")}
-              size="sm"
-              placeholder={t("connDialog.usernamePlaceholder")}
-              autoComplete="off"
-              isDisabled={isDisabled}
-              value={connection.username}
-              onChange={(username) => onChange({ ...connection, username })}
-            />
-            <InputGroup label={t("connDialog.password")} size="sm" isDisabled={isDisabled}>
-              <TextInput
-                type={showPassword ? "text" : "password"}
-                label={t("connDialog.password")}
-                isLabelHidden
-                size="sm"
-                width="100%"
-                placeholder={t("connDialog.passwordPlaceholder")}
-                autoComplete="off"
-                isDisabled={isDisabled}
-                value={connection.password}
-                onChange={(password) => onChange({ ...connection, password })}
-              />
-              <Button
-                label={showPassword ? t("connDialog.hidePassword") : t("connDialog.showPassword")}
-                icon={
-                  showPassword ? (
-                    <EyeOff size={13} strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
-                  )
-                }
-                variant="secondary"
-                size="sm"
-                isIconOnly
-                isDisabled={isDisabled}
-                tooltip={showPassword ? t("connDialog.hidePassword") : t("connDialog.showPassword")}
-                onClick={() => setShowPassword((prev) => !prev)}
-              />
-            </InputGroup>
-          </div>
-        ) : null}
-
-        {authType === "cert" ? (
-          <div className="connection-cert-fields">
-            <TextInput
-              label={t("connDialog.caCertPath")}
-              size="sm"
-              placeholder={t("connDialog.caCertPlaceholder")}
-              autoComplete="off"
-              isDisabled={isDisabled}
-              value={connection.caCertPath}
-              onChange={(caCertPath) => onChange({ ...connection, caCertPath })}
-            />
-            <TextInput
-              label={t("connDialog.clientCertPath")}
-              size="sm"
-              placeholder={t("connDialog.clientCertPlaceholder")}
-              autoComplete="off"
-              isDisabled={isDisabled}
-              value={connection.clientCertPath}
-              onChange={(clientCertPath) => onChange({ ...connection, clientCertPath })}
-            />
-            <TextInput
-              label={t("connDialog.clientKeyPath")}
-              size="sm"
-              placeholder={t("connDialog.clientKeyPlaceholder")}
-              autoComplete="off"
-              isDisabled={isDisabled}
-              value={connection.clientKeyPath}
-              onChange={(clientKeyPath) => onChange({ ...connection, clientKeyPath })}
-            />
-          </div>
-        ) : null}
-      </div>
-
-      <div className="connection-advanced-section">
+      <div className="connection-collapsible-section">
         <Collapsible
           defaultIsOpen={false}
           trigger={
-            <div className="connection-advanced-trigger">
-              <span className="connection-section-label">{t("connDialog.advanced")}</span>
-              <span className="connection-advanced-summary">{advancedSummary}</span>
+            <div className="connection-collapsible-trigger">
+              <span className="connection-section-label">{t("connDialog.authMethod")}</span>
+              <span className="connection-collapsible-summary">{authSummary}</span>
             </div>
           }
         >
-          <div className="connection-advanced-body">
+          <div className="connection-collapsible-body">
+            <div className="connection-auth-header">
+              <span className="connection-auth-mode-label">{t("connDialog.authTypeLabel")}</span>
+              <SegmentedControl
+                label={t("connDialog.authMethod")}
+                size="sm"
+                value={authType}
+                isDisabled={isDisabled}
+                onChange={(value) => {
+                  if (value === "none" || value === "basic" || value === "cert") {
+                    onChange({ ...connection, authType: value });
+                  }
+                }}
+              >
+                <SegmentedControlItem value="none" label={t("connDialog.authNone")} />
+                <SegmentedControlItem value="basic" label="Basic" />
+                <SegmentedControlItem value="cert" label={t("connDialog.authCert")} />
+              </SegmentedControl>
+            </div>
+
+            {authType === "basic" ? (
+              <div className="connection-fields-row">
+                <TextInput
+                  label={t("connDialog.username")}
+                  size="sm"
+                  placeholder={t("connDialog.usernamePlaceholder")}
+                  autoComplete="off"
+                  isDisabled={isDisabled}
+                  value={connection.username}
+                  onChange={(username) => onChange({ ...connection, username })}
+                />
+                <InputGroup label={t("connDialog.password")} size="sm" isDisabled={isDisabled}>
+                  <TextInput
+                    type={showPassword ? "text" : "password"}
+                    label={t("connDialog.password")}
+                    isLabelHidden
+                    size="sm"
+                    width="100%"
+                    placeholder={t("connDialog.passwordPlaceholder")}
+                    autoComplete="off"
+                    isDisabled={isDisabled}
+                    value={connection.password}
+                    onChange={(password) => onChange({ ...connection, password })}
+                  />
+                  <Button
+                    label={showPassword ? t("connDialog.hidePassword") : t("connDialog.showPassword")}
+                    icon={
+                      showPassword ? (
+                        <EyeOff size={13} strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
+                      )
+                    }
+                    variant="secondary"
+                    size="sm"
+                    isIconOnly
+                    isDisabled={isDisabled}
+                    tooltip={showPassword ? t("connDialog.hidePassword") : t("connDialog.showPassword")}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  />
+                </InputGroup>
+              </div>
+            ) : null}
+
+            {authType === "cert" ? (
+              <div className="connection-cert-fields">
+                <TextInput
+                  label={t("connDialog.caCertPath")}
+                  size="sm"
+                  placeholder={t("connDialog.caCertPlaceholder")}
+                  autoComplete="off"
+                  isDisabled={isDisabled}
+                  value={connection.caCertPath}
+                  onChange={(caCertPath) => onChange({ ...connection, caCertPath })}
+                />
+                <TextInput
+                  label={t("connDialog.clientCertPath")}
+                  size="sm"
+                  placeholder={t("connDialog.clientCertPlaceholder")}
+                  autoComplete="off"
+                  isDisabled={isDisabled}
+                  value={connection.clientCertPath}
+                  onChange={(clientCertPath) => onChange({ ...connection, clientCertPath })}
+                />
+                <TextInput
+                  label={t("connDialog.clientKeyPath")}
+                  size="sm"
+                  placeholder={t("connDialog.clientKeyPlaceholder")}
+                  autoComplete="off"
+                  isDisabled={isDisabled}
+                  value={connection.clientKeyPath}
+                  onChange={(clientKeyPath) => onChange({ ...connection, clientKeyPath })}
+                />
+              </div>
+            ) : null}
+          </div>
+        </Collapsible>
+      </div>
+
+      <div className="connection-collapsible-section">
+        <Collapsible
+          defaultIsOpen={false}
+          trigger={
+            <div className="connection-collapsible-trigger">
+              <span className="connection-section-label">{t("connDialog.advanced")}</span>
+              <span className="connection-collapsible-summary">{advancedSummary}</span>
+            </div>
+          }
+        >
+          <div className="connection-collapsible-body">
             <Selector
               label={t("connDialog.protocolVersion")}
               size="sm"
@@ -588,6 +622,145 @@ function ConnectionFields({
               value={connection.reconnectPeriod || 4}
               onChange={(reconnectPeriod) => onChange({ ...connection, reconnectPeriod })}
             />
+
+            <div className="connection-reconnect-switch">
+              <Switch
+                label={
+                  connection.protocolVersion === "5.0"
+                    ? t("connDialog.cleanStart")
+                    : t("connDialog.cleanSession")
+                }
+                size="sm"
+                labelSpacing="spread"
+                labelPosition="start"
+                width="100%"
+                value={connection.cleanStart}
+                isDisabled={isDisabled}
+                onChange={(cleanStart) => onChange({ ...connection, cleanStart })}
+              />
+            </div>
+
+            {connection.protocolVersion === "5.0" ? (
+              <NumberInput
+                label={t("connDialog.sessionExpiry")}
+                description={t("connDialog.sessionExpiryHint")}
+                size="sm"
+                min={0}
+                max={4294967295}
+                isIntegerOnly
+                units={t("connDialog.unitSeconds")}
+                isDisabled={isDisabled}
+                value={connection.sessionExpiryInterval}
+                onChange={(sessionExpiryInterval) =>
+                  onChange({ ...connection, sessionExpiryInterval })
+                }
+              />
+            ) : null}
+          </div>
+        </Collapsible>
+      </div>
+
+      <div className="connection-collapsible-section">
+        <Collapsible
+          defaultIsOpen={false}
+          trigger={
+            <div className="connection-collapsible-trigger">
+              <span className="connection-section-label">{t("connDialog.lwtSection")}</span>
+              <span className="connection-collapsible-summary">
+                {connection.willEnabled
+                  ? connection.willTopic.trim()
+                    ? t("connDialog.lwtEnabled", { topic: connection.willTopic.trim() })
+                    : t("connDialog.lwtEnabledUnnamed")
+                  : t("connDialog.lwtDisabled")}
+              </span>
+            </div>
+          }
+        >
+          <div className="connection-collapsible-body">
+            <div className="connection-reconnect-switch">
+              <Switch
+                label={t("connDialog.lwtEnableSwitch")}
+                size="sm"
+                labelSpacing="spread"
+                labelPosition="start"
+                width="100%"
+                value={connection.willEnabled}
+                isDisabled={isDisabled}
+                onChange={(willEnabled) => onChange({ ...connection, willEnabled })}
+              />
+            </div>
+
+            {connection.willEnabled ? (
+              <>
+                <TextInput
+                  label={t("connDialog.lwtTopic")}
+                  size="sm"
+                  isRequired
+                  placeholder={t("connDialog.lwtTopicPlaceholder")}
+                  autoComplete="off"
+                  isDisabled={isDisabled}
+                  value={connection.willTopic}
+                  onChange={(willTopic) => onChange({ ...connection, willTopic })}
+                />
+
+                <div
+                  className={`connection-lwt-row${
+                    connection.protocolVersion === "5.0" ? " is-mqtt5" : ""
+                  }`}
+                >
+                  <Selector
+                    label={t("connDialog.lwtQos")}
+                    size="sm"
+                    options={lwtQosOptions}
+                    value={String(connection.willQos)}
+                    isDisabled={isDisabled}
+                    onChange={(val) => {
+                      const q = Number(val);
+                      if (q === 0 || q === 1 || q === 2) {
+                        onChange({ ...connection, willQos: q });
+                      }
+                    }}
+                  />
+
+                  {connection.protocolVersion === "5.0" ? (
+                    <NumberInput
+                      label={t("connDialog.lwtDelay")}
+                      size="sm"
+                      min={0}
+                      max={4294967295}
+                      isIntegerOnly
+                      units={t("connDialog.unitSeconds")}
+                      isDisabled={isDisabled}
+                      value={connection.willDelayInterval}
+                      onChange={(willDelayInterval) =>
+                        onChange({ ...connection, willDelayInterval })
+                      }
+                    />
+                  ) : null}
+
+                  <div className="connection-lwt-retain">
+                    <Switch
+                      label={t("connDialog.lwtRetain")}
+                      size="sm"
+                      value={connection.willRetained}
+                      isDisabled={isDisabled}
+                      onChange={(willRetained) => onChange({ ...connection, willRetained })}
+                    />
+                  </div>
+                </div>
+
+                <TextArea
+                  label={t("connDialog.lwtPayload")}
+                  size="sm"
+                  rows={2}
+                  placeholder={t("connDialog.lwtPayloadPlaceholder")}
+                  autoComplete="off"
+                  isDisabled={isDisabled}
+                  value={connection.willPayload}
+                  onChange={(willPayload) => onChange({ ...connection, willPayload })}
+                />
+              </>
+            ) : null}
           </div>
         </Collapsible>
       </div>

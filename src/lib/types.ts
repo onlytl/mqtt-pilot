@@ -20,6 +20,19 @@ export type ConnectionStatus = "disconnected" | "connecting" | "connected";
 
 export type ConnectionAuthType = "none" | "basic" | "cert";
 
+export interface MqttUserProperty {
+  key: string;
+  value: string;
+}
+
+export interface MqttMessageProperties {
+  messageExpiryInterval?: number;
+  responseTopic?: string;
+  correlationData?: string;
+  topicAlias?: number;
+  userProperties?: MqttUserProperty[];
+}
+
 export interface MqttMessage {
   id: string;
   connectionId: number;
@@ -29,6 +42,7 @@ export interface MqttMessage {
   qos: 0 | 1 | 2;
   retained: boolean;
   timestampMs: number;
+  properties?: MqttMessageProperties;
 }
 
 export type TopicFilterScope =
@@ -42,6 +56,7 @@ export interface PublishDraft {
   qos: 0 | 1 | 2;
   retained: boolean;
   format: PublishPayloadFormat;
+  properties?: MqttMessageProperties;
 }
 
 export interface PublishTemplateSaveInput {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -15,16 +16,32 @@ import (
 	"mqtt-pilot/internal/mqttclient"
 )
 
+// UserProperty represents an MQTT 5.0 UTF-8 key-value user property.
+type UserProperty struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// MessageProperties holds MQTT 5.0 PUBLISH extended properties serialized with a message.
+type MessageProperties struct {
+	MessageExpiryInterval *int           `json:"messageExpiryInterval,omitempty"`
+	ResponseTopic         string         `json:"responseTopic,omitempty"`
+	CorrelationData       string         `json:"correlationData,omitempty"`
+	TopicAlias            *int           `json:"topicAlias,omitempty"`
+	UserProperties        []UserProperty `json:"userProperties,omitempty"`
+}
+
 // Message represents a persisted or live MQTT message displayed in the UI.
 type Message struct {
-	ID           int64  `json:"id"`
-	ConnectionID int64  `json:"connectionId"`
-	Topic        string `json:"topic"`
-	Payload      string `json:"payload"`
-	Direction    string `json:"direction"`
-	QoS          int    `json:"qos"`
-	Retained     bool   `json:"retained"`
-	TimestampMs  int64  `json:"timestampMs"`
+	ID           int64              `json:"id"`
+	ConnectionID int64              `json:"connectionId"`
+	Topic        string             `json:"topic"`
+	Payload      string             `json:"payload"`
+	Direction    string             `json:"direction"`
+	QoS          int                `json:"qos"`
+	Retained     bool               `json:"retained"`
+	TimestampMs  int64              `json:"timestampMs"`
+	Properties   *MessageProperties `json:"properties,omitempty"`
 }
 
 // ConnectionStateEvent reports connection lifecycle transitions to the UI.
@@ -36,11 +53,12 @@ type ConnectionStateEvent struct {
 
 // PublishRequest describes a single MQTT publish invocation from the UI.
 type PublishRequest struct {
-	ConnectionID int64  `json:"connectionId"`
-	Topic        string `json:"topic"`
-	Payload      string `json:"payload"`
-	QoS          int    `json:"qos"`
-	Retained     bool   `json:"retained"`
+	ConnectionID int64              `json:"connectionId"`
+	Topic        string             `json:"topic"`
+	Payload      string             `json:"payload"`
+	QoS          int                `json:"qos"`
+	Retained     bool               `json:"retained"`
+	Properties   *MessageProperties `json:"properties,omitempty"`
 }
 
 type managedSession struct {
@@ -145,16 +163,25 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 		username, password = "", ""
 	}
 
+	cleanStart := prepared.CleanStart
 	opts := mqttclient.Options{
-		BrokerURL:       fullURL,
-		ClientID:        prepared.ClientID,
-		Username:        username,
-		Password:        password,
-		TLSConfig:       tlsCfg,
-		KeepAlive:       time.Duration(prepared.KeepAlive) * time.Second,
-		ConnectTimeout:  time.Duration(prepared.ConnectTimeout) * time.Second,
-		AutoReconnect:   prepared.AutoReconnect,
-		ReconnectPeriod: time.Duration(prepared.ReconnectPeriod) * time.Second,
+		BrokerURL:             fullURL,
+		ClientID:              prepared.ClientID,
+		Username:              username,
+		Password:              password,
+		TLSConfig:             tlsCfg,
+		KeepAlive:             time.Duration(prepared.KeepAlive) * time.Second,
+		ConnectTimeout:        time.Duration(prepared.ConnectTimeout) * time.Second,
+		AutoReconnect:         prepared.AutoReconnect,
+		ReconnectPeriod:       time.Duration(prepared.ReconnectPeriod) * time.Second,
+		CleanStart:            &cleanStart,
+		SessionExpiryInterval: uint32(prepared.SessionExpiryInterval),
+		WillEnabled:           prepared.WillEnabled,
+		WillTopic:             prepared.WillTopic,
+		WillPayload:           prepared.WillPayload,
+		WillQoS:               byte(prepared.WillQoS),
+		WillRetained:          prepared.WillRetained,
+		WillDelayInterval:     uint32(prepared.WillDelayInterval),
 	}
 
 	initialSubs := make([]mqttclient.SubscriptionSpec, 0, len(subs)+1)
@@ -382,6 +409,11 @@ func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error)
 		return Message{}, errors.New("请选择 QoS 0、1 或 2")
 	}
 
+	props, err := normalizeWorkspaceProperties(req.Properties)
+	if err != nil {
+		return Message{}, err
+	}
+
 	m.mu.Lock()
 	cur := m.sessions[req.ConnectionID]
 	var session *mqttclient.Session
@@ -394,7 +426,14 @@ func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error)
 		return Message{}, errors.New("当前连接尚未建立，请先连接 Broker")
 	}
 
-	if err := session.Publish(ctx, topic, []byte(req.Payload), byte(req.QoS), req.Retained); err != nil {
+	if err := session.PublishWithProperties(
+		ctx,
+		topic,
+		[]byte(req.Payload),
+		byte(req.QoS),
+		req.Retained,
+		toClientMessageProperties(props),
+	); err != nil {
 		return Message{}, fmt.Errorf("发布消息失败: %w", err)
 	}
 
@@ -406,6 +445,7 @@ func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error)
 		QoS:          req.QoS,
 		Retained:     req.Retained,
 		TimestampMs:  time.Now().UnixMilli(),
+		Properties:   props,
 	}
 	if m.db != nil {
 		saved, err := m.insertMessage(ctx, msg)
@@ -427,7 +467,7 @@ func (m *MQTT) ListMessages(ctx context.Context, connectionID int64, limit int) 
 	}
 
 	rows, err := m.db.QueryContext(ctx, `
-		SELECT id, connection_id, topic, payload, direction, qos, retained, timestamp_ms
+		SELECT id, connection_id, topic, payload, direction, qos, retained, timestamp_ms, properties_json
 		FROM messages
 		WHERE connection_id = ?
 		ORDER BY timestamp_ms DESC, id DESC
@@ -442,6 +482,7 @@ func (m *MQTT) ListMessages(ctx context.Context, connectionID int64, limit int) 
 		var msg Message
 		var payloadBytes []byte
 		var retainedInt int
+		var propsJSON string
 		if err := rows.Scan(
 			&msg.ID,
 			&msg.ConnectionID,
@@ -451,11 +492,13 @@ func (m *MQTT) ListMessages(ctx context.Context, connectionID int64, limit int) 
 			&msg.QoS,
 			&retainedInt,
 			&msg.TimestampMs,
+			&propsJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
 		msg.Payload = string(payloadBytes)
 		msg.Retained = retainedInt != 0
+		msg.Properties = decodePropertiesJSON(propsJSON)
 		items = append(items, msg)
 	}
 	return items, rows.Err()
@@ -673,6 +716,7 @@ func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mq
 		QoS:          int(incoming.QoS),
 		Retained:     incoming.Retained,
 		TimestampMs:  incoming.TimestampMs,
+		Properties:   fromClientMessageProperties(incoming.Properties),
 	}
 
 	if isSys {
@@ -706,9 +750,10 @@ func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mq
 
 func (m *MQTT) insertMessage(ctx context.Context, msg Message) (Message, error) {
 	retainedInt := boolToInt(msg.Retained)
+	propsJSON := encodePropertiesJSON(msg.Properties)
 	err := m.db.QueryRowContext(ctx, `
-		INSERT INTO messages (connection_id, topic, payload, direction, qos, retained, timestamp_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO messages (connection_id, topic, payload, direction, qos, retained, timestamp_ms, properties_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id`,
 		msg.ConnectionID,
 		msg.Topic,
@@ -717,11 +762,147 @@ func (m *MQTT) insertMessage(ctx context.Context, msg Message) (Message, error) 
 		msg.QoS,
 		retainedInt,
 		msg.TimestampMs,
+		propsJSON,
 	).Scan(&msg.ID)
 	if err != nil {
 		return Message{}, fmt.Errorf("save message: %w", err)
 	}
 	return msg, nil
+}
+
+func normalizeWorkspaceProperties(raw *MessageProperties) (*MessageProperties, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	out := &MessageProperties{
+		ResponseTopic:   strings.TrimSpace(raw.ResponseTopic),
+		CorrelationData: raw.CorrelationData,
+	}
+	if raw.MessageExpiryInterval != nil {
+		if *raw.MessageExpiryInterval < 0 {
+			return nil, errors.New("Message Expiry Interval 不能为负数")
+		}
+		v := *raw.MessageExpiryInterval
+		out.MessageExpiryInterval = &v
+	}
+	if raw.TopicAlias != nil {
+		if *raw.TopicAlias < 1 || *raw.TopicAlias > 65535 {
+			return nil, errors.New("Topic Alias 范围须在 1 到 65535 之间")
+		}
+		v := *raw.TopicAlias
+		out.TopicAlias = &v
+	}
+	if len(raw.UserProperties) > 0 {
+		userProps := make([]UserProperty, 0, len(raw.UserProperties))
+		for _, item := range raw.UserProperties {
+			key := strings.TrimSpace(item.Key)
+			if key == "" {
+				continue
+			}
+			userProps = append(userProps, UserProperty{Key: key, Value: item.Value})
+		}
+		if len(userProps) > 0 {
+			out.UserProperties = userProps
+		}
+	}
+	if out.MessageExpiryInterval == nil &&
+		out.ResponseTopic == "" &&
+		out.CorrelationData == "" &&
+		out.TopicAlias == nil &&
+		len(out.UserProperties) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func toClientMessageProperties(props *MessageProperties) *mqttclient.MessageProperties {
+	if props == nil {
+		return nil
+	}
+	out := &mqttclient.MessageProperties{
+		ResponseTopic:   props.ResponseTopic,
+		CorrelationData: props.CorrelationData,
+	}
+	if props.MessageExpiryInterval != nil && *props.MessageExpiryInterval >= 0 {
+		v := uint32(*props.MessageExpiryInterval)
+		out.MessageExpiryInterval = &v
+	}
+	if props.TopicAlias != nil && *props.TopicAlias >= 1 && *props.TopicAlias <= 65535 {
+		v := uint16(*props.TopicAlias)
+		out.TopicAlias = &v
+	}
+	if len(props.UserProperties) > 0 {
+		out.UserProperties = make([]mqttclient.UserProperty, 0, len(props.UserProperties))
+		for _, item := range props.UserProperties {
+			out.UserProperties = append(out.UserProperties, mqttclient.UserProperty{
+				Key:   item.Key,
+				Value: item.Value,
+			})
+		}
+	}
+	if out.IsEmpty() {
+		return nil
+	}
+	return out
+}
+
+func fromClientMessageProperties(props *mqttclient.MessageProperties) *MessageProperties {
+	if props == nil || props.IsEmpty() {
+		return nil
+	}
+	out := &MessageProperties{
+		ResponseTopic:   props.ResponseTopic,
+		CorrelationData: props.CorrelationData,
+	}
+	if props.MessageExpiryInterval != nil {
+		v := int(*props.MessageExpiryInterval)
+		out.MessageExpiryInterval = &v
+	}
+	if props.TopicAlias != nil && *props.TopicAlias > 0 {
+		v := int(*props.TopicAlias)
+		out.TopicAlias = &v
+	}
+	if len(props.UserProperties) > 0 {
+		out.UserProperties = make([]UserProperty, 0, len(props.UserProperties))
+		for _, item := range props.UserProperties {
+			out.UserProperties = append(out.UserProperties, UserProperty{
+				Key:   item.Key,
+				Value: item.Value,
+			})
+		}
+	}
+	return out
+}
+
+func encodePropertiesJSON(props *MessageProperties) string {
+	if props == nil {
+		return ""
+	}
+	normalized, err := normalizeWorkspaceProperties(props)
+	if err != nil || normalized == nil {
+		return ""
+	}
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func decodePropertiesJSON(raw string) *MessageProperties {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var parsed MessageProperties
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return nil
+	}
+	normalized, err := normalizeWorkspaceProperties(&parsed)
+	if err != nil {
+		return nil
+	}
+	return normalized
 }
 
 func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (Connection, []Subscription, error) {
@@ -732,11 +913,13 @@ func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (C
 	defer tx.Rollback()
 
 	var item Connection
-	var tlsInt, autoReconnectInt int
+	var tlsInt, autoReconnectInt, cleanStartInt, willEnabledInt, willRetainedInt int
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, COALESCE(folder_id, 0), name, broker_url, port, client_id, protocol_version,
 		       auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes
+		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
+		       clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
+		       will_qos, will_retained, will_delay_interval, notes
 		FROM connections
 		WHERE id = ?`, connectionID).Scan(
 		&item.ID,
@@ -757,6 +940,14 @@ func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (C
 		&item.ConnectTimeout,
 		&autoReconnectInt,
 		&item.ReconnectPeriod,
+		&cleanStartInt,
+		&item.SessionExpiryInterval,
+		&willEnabledInt,
+		&item.WillTopic,
+		&item.WillPayload,
+		&item.WillQoS,
+		&willRetainedInt,
+		&item.WillDelayInterval,
 		&item.Notes,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -767,6 +958,9 @@ func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (C
 	}
 	item.TLSEnabled = tlsInt != 0
 	item.AutoReconnect = autoReconnectInt != 0
+	item.CleanStart = cleanStartInt != 0
+	item.WillEnabled = willEnabledInt != 0
+	item.WillRetained = willRetainedInt != 0
 
 	subs, err := listSubscriptions(ctx, tx, connectionID)
 	if err != nil {

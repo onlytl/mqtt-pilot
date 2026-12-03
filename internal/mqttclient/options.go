@@ -24,15 +24,30 @@ const (
 // Options contains the connection settings shared by both MQTT clients.
 // Pass the username and password separately from BrokerURL.
 type Options struct {
-	BrokerURL       string
-	ClientID        string
-	Username        string
-	Password        string
-	TLSConfig       *tls.Config
-	KeepAlive       time.Duration
-	ConnectTimeout  time.Duration
-	AutoReconnect   bool
-	ReconnectPeriod time.Duration
+	BrokerURL             string
+	ClientID              string
+	Username              string
+	Password              string
+	TLSConfig             *tls.Config
+	KeepAlive             time.Duration
+	ConnectTimeout        time.Duration
+	AutoReconnect         bool
+	ReconnectPeriod       time.Duration
+	CleanStart            *bool
+	SessionExpiryInterval uint32
+	WillEnabled           bool
+	WillTopic             string
+	WillPayload           string
+	WillQoS               byte
+	WillRetained          bool
+	WillDelayInterval     uint32
+}
+
+func (o Options) effectiveCleanStart() bool {
+	if o.CleanStart == nil {
+		return true
+	}
+	return *o.CleanStart
 }
 
 func (o Options) effectiveKeepAlive() time.Duration {
@@ -69,17 +84,33 @@ func (o Options) MQTT5() (autopaho.ClientConfig, error) {
 	timeout := o.effectiveConnectTimeout()
 	reconnectDelay := o.effectiveReconnectPeriod()
 
-	return autopaho.ClientConfig{
+	cfg := autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{broker},
 		TlsCfg:                        o.TLSConfig.Clone(),
 		KeepAlive:                     keepAliveSec,
 		ConnectTimeout:                timeout,
 		ConnectRetryDelay:             reconnectDelay,
-		CleanStartOnInitialConnection: true,
+		CleanStartOnInitialConnection: o.effectiveCleanStart(),
+		SessionExpiryInterval:         o.SessionExpiryInterval,
 		ConnectUsername:               o.Username,
 		ConnectPassword:               []byte(o.Password),
 		ClientConfig:                  paho.ClientConfig{ClientID: o.ClientID},
-	}, nil
+	}
+	if willTopic := strings.TrimSpace(o.WillTopic); o.WillEnabled && willTopic != "" {
+		cfg.WillMessage = &paho.WillMessage{
+			Retain:  o.WillRetained,
+			Payload: []byte(o.WillPayload),
+			Topic:   willTopic,
+			QoS:     o.WillQoS,
+		}
+		if o.WillDelayInterval > 0 {
+			delay := o.WillDelayInterval
+			cfg.WillProperties = &paho.WillProperties{
+				WillDelayInterval: &delay,
+			}
+		}
+	}
+	return cfg, nil
 }
 
 // MQTT311 prepares Paho settings for an MQTT 3.1.1 connection.
@@ -97,10 +128,13 @@ func (o Options) MQTT311() (*mqtt311.ClientOptions, error) {
 		SetTLSConfig(o.TLSConfig.Clone()).
 		SetKeepAlive(o.effectiveKeepAlive()).
 		SetConnectTimeout(o.effectiveConnectTimeout()).
-		SetCleanSession(true).
+		SetCleanSession(o.effectiveCleanStart()).
 		SetAutoReconnect(o.AutoReconnect).
 		SetConnectRetry(o.AutoReconnect).
 		SetConnectRetryInterval(o.effectiveReconnectPeriod())
+	if willTopic := strings.TrimSpace(o.WillTopic); o.WillEnabled && willTopic != "" {
+		opts.SetWill(willTopic, o.WillPayload, o.WillQoS, o.WillRetained)
+	}
 	return opts, nil
 }
 

@@ -247,3 +247,77 @@ func TestSysMonitorMessageRoutingAndStatus(t *testing.T) {
 		t.Fatal("expected Disconnect to clear SysMonitorStatus")
 	}
 }
+
+func TestMessageMqtt5PropertiesPersistence(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "props.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	conn, err := NewConnections(db).SaveConnection(ctx, Connection{
+		Name:            "MQTT5 Props",
+		BrokerURL:       "mqtt://127.0.0.1",
+		Port:            1883,
+		ProtocolVersion: "5.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var emitted []Message
+	rt := NewMQTT(db, func(msg Message) {
+		emitted = append(emitted, msg)
+	}, nil)
+
+	rt.mu.Lock()
+	rt.sessions[conn.ID] = &managedSession{gen: 1, status: "connected"}
+	rt.mu.Unlock()
+
+	expiry := uint32(90)
+	alias := uint16(12)
+	rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+		Topic:       "rpc/devices/1/request",
+		Payload:     []byte(`{"cmd":"status"}`),
+		QoS:         1,
+		Retained:    false,
+		TimestampMs: time.Now().UnixMilli(),
+		Properties: &mqttclient.MessageProperties{
+			MessageExpiryInterval: &expiry,
+			ResponseTopic:         "rpc/devices/1/response",
+			CorrelationData:       "corr-001",
+			TopicAlias:            &alias,
+			UserProperties: []mqttclient.UserProperty{
+				{Key: "env", Value: "prod"},
+				{Key: "trace", Value: "xyz"},
+			},
+		},
+	})
+
+	if len(emitted) != 1 || emitted[0].Properties == nil {
+		t.Fatalf("expected emitted message with properties, got %+v", emitted)
+	}
+	if emitted[0].Properties.ResponseTopic != "rpc/devices/1/response" ||
+		emitted[0].Properties.CorrelationData != "corr-001" ||
+		emitted[0].Properties.MessageExpiryInterval == nil || *emitted[0].Properties.MessageExpiryInterval != 90 ||
+		emitted[0].Properties.TopicAlias == nil || *emitted[0].Properties.TopicAlias != 12 ||
+		len(emitted[0].Properties.UserProperties) != 2 {
+		t.Fatalf("unexpected emitted MQTT5 properties: %+v", emitted[0].Properties)
+	}
+
+	listed, err := rt.ListMessages(ctx, conn.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Properties == nil {
+		t.Fatalf("expected persisted message with properties, got %+v", listed)
+	}
+	p := listed[0].Properties
+	if p.ResponseTopic != "rpc/devices/1/response" || p.CorrelationData != "corr-001" ||
+		p.MessageExpiryInterval == nil || *p.MessageExpiryInterval != 90 ||
+		p.TopicAlias == nil || *p.TopicAlias != 12 ||
+		len(p.UserProperties) != 2 || p.UserProperties[0].Key != "env" || p.UserProperties[0].Value != "prod" {
+		t.Fatalf("unexpected persisted MQTT5 properties: %+v", p)
+	}
+}

@@ -66,6 +66,7 @@ import type {
   MessageSearchMode,
   MessageTimeRangePreset,
   MqttMessage,
+  MqttMessageProperties,
   PayloadFormat,
   PublishDraft,
   PublishTemplateSaveInput,
@@ -115,7 +116,12 @@ interface MessagePaneProps {
   onPublishDraftChange: (patch: Partial<PublishDraft>) => void;
   onClearPublish: () => void;
   onPublish: () => void;
-  onFillPublish: (topic: string, payload: string, qos: 0 | 1 | 2) => void;
+  onFillPublish: (
+    topic: string,
+    payload: string,
+    qos: 0 | 1 | 2,
+    properties?: MqttMessageProperties,
+  ) => void;
   publishTemplates: PublishTemplate[];
   onSavePublishTemplate: (input: PublishTemplateSaveInput) => Promise<PublishTemplate | undefined>;
   onDeletePublishTemplate: (tpl: PublishTemplate) => void | Promise<void>;
@@ -589,6 +595,14 @@ export function MessagePane({
           onToggleLongExpand={handleToggleLongExpand}
           onCopy={handleCopyPayload}
           onFillPublish={onFillPublish}
+          onReplyToMessage={(responseTopic, correlationData) =>
+            onFillPublish(
+              responseTopic,
+              "",
+              0,
+              correlationData ? { correlationData } : undefined,
+            )
+          }
         />
       );
     },
@@ -1379,11 +1393,13 @@ export function MessagePane({
           />
           <div className="publish-drawer" style={{ height: publishPanel.size }}>
             <PublishPanel
+              protocolVersion={connection.protocolVersion}
               topic={publishDraft.topic}
               payload={publishDraft.payload}
               qos={publishDraft.qos}
               retained={publishDraft.retained}
               format={publishDraft.format}
+              properties={publishDraft.properties}
               isConnected={isConnected}
               templates={publishTemplates}
               onSaveTemplate={onSavePublishTemplate}
@@ -1398,6 +1414,7 @@ export function MessagePane({
               onQosChange={(qos) => onPublishDraftChange({ qos })}
               onRetainedChange={(retained) => onPublishDraftChange({ retained })}
               onFormatChange={(format) => onPublishDraftChange({ format })}
+              onPropertiesChange={(properties) => onPublishDraftChange({ properties })}
               onClear={onClearPublish}
               onPublish={onPublish}
             />
