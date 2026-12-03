@@ -2,10 +2,12 @@ import { Button } from "@astryxdesign/core/Button";
 import { ContextMenu } from "@astryxdesign/core/ContextMenu";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Check,
   Copy,
   FolderPlus,
+  Hash,
   Layers,
   MoreHorizontal,
   Palette,
@@ -15,11 +17,18 @@ import {
   PlayCircle,
   Plus,
   Send,
+  Tag,
   Trash2,
 } from "lucide-react";
 import { memo, useDeferredValue, useMemo } from "react";
 import { useI18n } from "../lib/i18n";
-import { collectFolderSubscriptions, isConcretePublishTopic, matchesTopicFilter } from "../lib/mqttTopic";
+import {
+  collectFolderSubscriptions,
+  isConcretePublishTopic,
+  matchesTopicFilter,
+  resolveSubscriptionDisplay,
+} from "../lib/mqttTopic";
+import type { SubscriptionDisplayMode } from "../lib/settings";
 import { normalizeTopicColor, TOPIC_COLOR_OPTIONS, type TopicColor } from "../lib/topicColors";
 import type { TreeReorderPlan } from "../lib/treeOrder";
 import type { MqttMessage } from "../lib/types";
@@ -39,6 +48,8 @@ interface SubscriptionSidebarProps {
   selection: ExplorerSelection | null;
   search: string;
   onSearchChange: (value: string) => void;
+  displayMode: SubscriptionDisplayMode;
+  onDisplayModeChange: (mode: SubscriptionDisplayMode) => void;
   collapsedFolderIds: readonly number[];
   onToggleFolderExpanded: (folderId: number, expanded: boolean) => void;
   onReorder: (plan: TreeReorderPlan) => void;
@@ -64,6 +75,8 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   selection,
   search,
   onSearchChange,
+  displayMode,
+  onDisplayModeChange,
   collapsedFolderIds,
   onToggleFolderExpanded,
   onReorder,
@@ -149,54 +162,96 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
         onChange={onSearchChange}
         disabled={!ready}
         endAction={
-          <DropdownMenu
-            menuWidth={168}
-            placement="below"
-            alignment="end"
-            hasChevron={false}
-            renderTrigger={(triggerProps) => (
+          <div className="topic-search-actions">
+            <Tooltip
+              content={displayMode === "alias" ? t("topics.switchToTopic") : t("topics.switchToAlias")}
+              placement="below"
+            >
               <button
                 type="button"
-                className="explorer-action-btn"
-                aria-label={t("topics.batchActions")}
-                title={t("topics.batchActions")}
-                disabled={!ready || catalog.subscriptions.length === 0}
-                {...triggerProps}
+                className={`explorer-action-btn${displayMode === "alias" ? " is-active" : ""}`}
+                aria-label={displayMode === "alias" ? t("topics.switchToTopic") : t("topics.switchToAlias")}
+                aria-pressed={displayMode === "alias"}
+                disabled={!ready}
+                onClick={() => onDisplayModeChange(displayMode === "alias" ? "topic" : "alias")}
               >
-                <MoreHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+                {displayMode === "alias" ? (
+                  <Tag size={14} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Hash size={14} strokeWidth={1.75} aria-hidden="true" />
+                )}
               </button>
-            )}
-            items={[
-              {
-                id: "enable-all",
-                label: t("topics.enableAll"),
-                icon: <PlayCircle size={14} aria-hidden="true" />,
-                isDisabled: disabledCount === 0,
-                onClick: () => onSetAllEnabled(true),
-              },
-              {
-                id: "disable-all",
-                label: t("topics.disableAll"),
-                icon: <PauseCircle size={14} aria-hidden="true" />,
-                isDisabled: enabledCount === 0,
-                onClick: () => onSetAllEnabled(false),
-              },
-            ]}
-          />
+            </Tooltip>
+            <DropdownMenu
+              menuWidth={172}
+              placement="below"
+              alignment="end"
+              hasChevron={false}
+              renderTrigger={(triggerProps) => (
+                <button
+                  type="button"
+                  className="explorer-action-btn"
+                  aria-label={t("topics.moreActions")}
+                  title={t("topics.moreActions")}
+                  disabled={!ready}
+                  {...triggerProps}
+                >
+                  <MoreHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
+              items={[
+                {
+                  id: "enable-all",
+                  label: t("topics.enableAll"),
+                  icon: <PlayCircle size={14} aria-hidden="true" />,
+                  isDisabled: catalog.subscriptions.length === 0 || disabledCount === 0,
+                  onClick: () => onSetAllEnabled(true),
+                },
+                {
+                  id: "disable-all",
+                  label: t("topics.disableAll"),
+                  icon: <PauseCircle size={14} aria-hidden="true" />,
+                  isDisabled: catalog.subscriptions.length === 0 || enabledCount === 0,
+                  onClick: () => onSetAllEnabled(false),
+                },
+                { type: "divider" },
+                {
+                  id: "display-topic",
+                  label: t("topics.displayTopic"),
+                  icon: <Hash size={14} aria-hidden="true" />,
+                  endContent:
+                    displayMode === "topic" ? (
+                      <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+                    ) : undefined,
+                  onClick: () => onDisplayModeChange("topic"),
+                },
+                {
+                  id: "display-alias",
+                  label: t("topics.displayAlias"),
+                  icon: <Tag size={14} aria-hidden="true" />,
+                  endContent:
+                    displayMode === "alias" ? (
+                      <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+                    ) : undefined,
+                  onClick: () => onDisplayModeChange("alias"),
+                },
+              ]}
+            />
+          </div>
         }
       />
 
       {ready ? (
         <div className="topic-all-wrapper">
           <ContextMenu
-            label="全部主题操作"
+            label={t("topics.allActions")}
             className="explorer-context-menu"
             triggerAs="div"
             size="sm"
             menuWidth={160}
             items={[
               {
-                label: "查看全部消息",
+                label: t("topics.viewAllMessages"),
                 icon: <Layers size={14} aria-hidden="true" />,
                 onClick: () => onSelectScope(null),
               },
@@ -239,20 +294,17 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
         ) : null}
         {ready ? (
           <ExplorerTree
-            label="订阅主题目录"
+            label={t("topics.treeLabel")}
             treeKey={`conn-${connection.id}`}
             folders={catalog.folders}
             entries={catalog.subscriptions}
-            entryLabel={(subscription) => subscription.topicFilter}
+            entryLabel={(subscription) =>
+              resolveSubscriptionDisplay(subscription, displayMode, locale).label
+            }
             entrySearch={(subscription) => `${subscription.topicFilter} ${subscription.alias}`}
-            entryTooltip={(subscription) => {
-              const statusNote = subscription.enabled ? "" : "（已停用）";
-              return subscription.alias
-                ? `${subscription.alias}${statusNote}`
-                : statusNote
-                  ? `已停用订阅`
-                  : undefined;
-            }}
+            entryTooltip={(subscription) =>
+              resolveSubscriptionDisplay(subscription, displayMode, locale).tooltip
+            }
             entryClassName={(subscription) => {
               const classes: string[] = [];
               if (!subscription.enabled) classes.push("is-disabled-entry");
@@ -263,15 +315,19 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
             entryStartContent={(subscription) => (
               <StatusDot
                 variant={subscription.enabled ? "success" : "neutral"}
-                label={subscription.enabled ? "已启用" : "已停用"}
+                label={subscription.enabled ? t("topics.enabled") : t("topics.disabled")}
               />
             )}
-            entryMonospace
+            entryMonospace={(subscription) =>
+              resolveSubscriptionDisplay(subscription, displayMode, locale).useMonospace
+            }
             entryEndContent={(subscription) => {
               const count = subMatchCounts.get(subscription.id) ?? 0;
               return (
                 <span className="topic-row-badges">
-                  {!subscription.enabled ? <span className="tree-meta-tag is-paused">停用</span> : null}
+                  {!subscription.enabled ? (
+                    <span className="tree-meta-tag is-paused">{t("topics.pausedTag")}</span>
+                  ) : null}
                   <span className="tree-meta-tag">Q{subscription.qos}</span>
                   {count > 0 ? <span className="tree-count-pill">{count}</span> : null}
                 </span>
@@ -304,23 +360,23 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
               if (node.kind === "folder") {
                 return [
                   {
-                    label: "新建订阅",
+                    label: t("topics.newSub"),
                     icon: <Plus size={14} aria-hidden="true" />,
                     onClick: () => onCreateSubscription(node.item.id),
                   },
                   {
-                    label: "新建子目录",
+                    label: t("topics.newSubfolder"),
                     icon: <FolderPlus size={14} aria-hidden="true" />,
                     onClick: () => onCreateFolder(node.item.id),
                   },
                   { type: "divider" as const },
                   {
-                    label: "编辑目录",
+                    label: t("topics.editFolder"),
                     icon: <Pencil size={14} aria-hidden="true" />,
                     onClick: () => onEdit(node),
                   },
                   {
-                    label: "删除目录",
+                    label: t("topics.deleteFolder"),
                     icon: <Trash2 size={14} aria-hidden="true" />,
                     variant: "destructive",
                     onClick: () => onDelete(node),
@@ -335,7 +391,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
                 : filter.replace(/\/#$/, "/test").replace(/\+/g, "item");
               return [
                 {
-                  label: isEnabled ? "停用订阅" : "启用订阅",
+                  label: isEnabled ? t("topics.disableSub") : t("topics.enableSub"),
                   icon: isEnabled ? (
                     <PauseCircle size={14} aria-hidden="true" />
                   ) : (
@@ -344,7 +400,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
                   onClick: () => onToggleEnabled(node.item, !isEnabled),
                 },
                 {
-                  label: "标签颜色",
+                  label: t("topics.tagColor"),
                   icon: <Palette size={14} aria-hidden="true" />,
                   items: TOPIC_COLOR_OPTIONS.map((opt) => ({
                     id: opt.value || "none",
@@ -364,23 +420,23 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
                 },
                 { type: "divider" as const },
                 {
-                  label: "填入发布主题",
+                  label: t("topics.fillPublishTopic"),
                   icon: <Send size={14} aria-hidden="true" />,
                   onClick: () => onFillPublishTopic(publishTopic),
                 },
                 {
-                  label: "复制主题",
+                  label: t("topics.copyTopic"),
                   icon: <Copy size={14} aria-hidden="true" />,
                   onClick: () => onCopyTopic(filter),
                 },
                 { type: "divider" as const },
                 {
-                  label: "编辑订阅",
+                  label: t("topics.editSub"),
                   icon: <Pencil size={14} aria-hidden="true" />,
                   onClick: () => onEdit(node),
                 },
                 {
-                  label: "删除订阅",
+                  label: t("topics.deleteSub"),
                   icon: <Trash2 size={14} aria-hidden="true" />,
                   variant: "destructive",
                   onClick: () => onDelete(node),

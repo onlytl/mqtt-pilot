@@ -11,6 +11,7 @@ import {
   PlugZap,
   Plus,
   Settings,
+  Timer,
   Trash2,
   Unplug,
 } from "lucide-react";
@@ -35,6 +36,7 @@ interface ConnectionSidebarProps {
   collapsedFolderIds: readonly number[];
   status: "loading" | "ready" | "error";
   connectionStates: Record<number, ConnectionStatus>;
+  scheduledConnIds?: ReadonlySet<number>;
   onSelect: (node: CatalogNode) => void;
   onToggleFolderExpanded: (folderId: number, expanded: boolean) => void;
   onExpandFolders: (folderIds: number[]) => void;
@@ -56,6 +58,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
   collapsedFolderIds,
   status,
   connectionStates,
+  scheduledConnIds,
   onSelect,
   onToggleFolderExpanded,
   onExpandFolders,
@@ -186,7 +189,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
         ) : null}
         {ready ? (
           <ExplorerTree
-            label="连接目录"
+            label={t("connections.treeLabel")}
             treeKey={`connections-${treeResetNonce}`}
             folders={catalog.folders}
             entries={catalog.connections}
@@ -203,10 +206,10 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
                     : "neutral";
               const dotLabel =
                 statusValue === "connected"
-                  ? "已连接"
+                  ? t("connections.connected")
                   : statusValue === "connecting"
-                    ? "连接中"
-                    : "未连接";
+                    ? t("connections.connecting")
+                    : t("connections.disconnected");
               return (
                 <StatusDot
                   variant={variant}
@@ -216,7 +219,16 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
               );
             }}
             entryEndContent={(connection) => (
-              <span className="tree-meta-tag">{connection.protocolVersion === "3.1.1" ? "3.1" : "5.0"}</span>
+              <span className="topic-row-badges">
+                {scheduledConnIds?.has(connection.id) ? (
+                  <span className="tree-meta-tag is-scheduling" title={t("connections.schedulingActive")}>
+                    <Timer size={10} strokeWidth={2} aria-hidden="true" />
+                  </span>
+                ) : null}
+                <span className="tree-meta-tag">
+                  {connection.protocolVersion === "3.1.1" ? "3.1" : "5.0"}
+                </span>
+              </span>
             )}
             folderEndContent={(folder) => {
               const count = folderCounts.get(folder.id) ?? 0;
@@ -247,23 +259,23 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
               if (node.kind === "folder") {
                 return [
                   {
-                    label: "新建连接",
+                    label: t("connections.newConnection"),
                     icon: <Plus size={14} aria-hidden="true" />,
                     onClick: () => onCreateConnection(node.item.id),
                   },
                   {
-                    label: "新建子目录",
+                    label: t("connections.newSubfolder"),
                     icon: <FolderPlus size={14} aria-hidden="true" />,
                     onClick: () => onCreateFolder(node.item.id),
                   },
                   { type: "divider" as const },
                   {
-                    label: "编辑目录",
+                    label: t("connections.editFolder"),
                     icon: <Pencil size={14} aria-hidden="true" />,
                     onClick: () => onEdit(node),
                   },
                   {
-                    label: "删除目录",
+                    label: t("connections.deleteFolder"),
                     icon: <Trash2 size={14} aria-hidden="true" />,
                     variant: "destructive",
                     onClick: () => onDelete(node),
@@ -276,26 +288,26 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
                 {
                   label:
                     connStatus === "connected"
-                      ? "断开连接"
+                      ? t("connections.disconnect")
                       : connStatus === "connecting"
-                        ? "取消连接"
-                        : "连接 Broker",
+                        ? t("connections.cancelConnect")
+                        : t("connections.connectBroker"),
                   icon: isActive ? <Unplug size={14} aria-hidden="true" /> : <PlugZap size={14} aria-hidden="true" />,
                   onClick: () => onToggleConnect(node.item),
                 },
                 {
-                  label: "编辑连接",
+                  label: t("connections.editConnection"),
                   icon: <Pencil size={14} aria-hidden="true" />,
                   onClick: () => onEdit(node),
                 },
                 {
-                  label: "复制 Broker 地址",
+                  label: t("connections.copyBrokerUrl"),
                   icon: <Copy size={14} aria-hidden="true" />,
                   onClick: () => onCopyBrokerUrl(node.item),
                 },
                 { type: "divider" as const },
                 {
-                  label: "删除连接",
+                  label: t("connections.deleteConnection"),
                   icon: <Trash2 size={14} aria-hidden="true" />,
                   variant: "destructive",
                   onClick: () => onDelete(node),

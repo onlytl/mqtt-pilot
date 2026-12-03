@@ -2,6 +2,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Check, Slash } from "lucide-react";
 import { useActionState, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import { TOPIC_COLOR_OPTIONS } from "../lib/topicColors";
 import type { Subscription, TopicFolder } from "../mygo";
 import { ExplorerDialog } from "./ExplorerDialog";
@@ -25,16 +26,27 @@ export default function SubscriptionDialog({
   onSubmit,
   onClose,
 }: SubscriptionDialogProps) {
+  const { t, locale } = useI18n();
   const [draft, setDraft] = useState(request.node);
   const deleting = request.mode === "delete";
-  const objectLabel = draft.kind === "folder" ? "目录" : "订阅";
-  const title = `${deleting ? "删除" : draft.item.id ? "编辑" : "新建"}${objectLabel}`;
+  const title =
+    draft.kind === "folder"
+      ? deleting
+        ? t("subDialog.deleteFolder")
+        : draft.item.id
+          ? t("subDialog.editFolder")
+          : t("subDialog.newFolder")
+      : deleting
+        ? t("subDialog.deleteSub")
+        : draft.item.id
+          ? t("subDialog.editSub")
+          : t("subDialog.newSub");
   const [error, submit, pending] = useActionState(async () => {
     try {
       await onSubmit({ ...request, node: draft });
       return "";
     } catch (cause) {
-      return cause instanceof Error ? cause.message : "操作失败，请重试。";
+      return cause instanceof Error ? cause.message : t("common.operationFailed");
     }
   }, "");
 
@@ -49,13 +61,15 @@ export default function SubscriptionDialog({
     >
       {deleting ? (
         <p className="delete-description">
-          确定删除「{draft.kind === "folder" ? draft.item.name : draft.item.topicFilter}」？
-          {draft.kind === "folder" ? "其子目录和订阅将移到上一级。" : null}
+          {t("subDialog.deleteConfirm", {
+            name: draft.kind === "folder" ? draft.item.name : draft.item.topicFilter,
+          })}
+          {draft.kind === "folder" ? t("subDialog.deleteFolderNote") : null}
         </p>
       ) : draft.kind === "folder" ? (
         <>
           <TextInput
-            label="目录名称"
+            label={t("subDialog.folderName")}
             size="sm"
             isRequired
             hasAutoFocus
@@ -65,9 +79,9 @@ export default function SubscriptionDialog({
             isDisabled={pending}
           />
           <Selector
-            label="上级目录"
+            label={t("subDialog.parentFolder")}
             size="sm"
-            options={folderOptions(folders, draft.item.id)}
+            options={folderOptions(folders, draft.item.id, t("common.rootFolder"))}
             value={String(draft.item.parentId)}
             onChange={(value) =>
               setDraft({ kind: "folder", item: { ...draft.item, parentId: Number(value) } })
@@ -78,9 +92,9 @@ export default function SubscriptionDialog({
       ) : (
         <>
           <Selector
-            label="所属目录"
+            label={t("subDialog.folder")}
             size="sm"
-            options={folderOptions(folders)}
+            options={folderOptions(folders, 0, t("common.rootFolder"))}
             value={String(draft.item.folderId)}
             onChange={(value) =>
               setDraft({ kind: "entry", item: { ...draft.item, folderId: Number(value) } })
@@ -88,12 +102,12 @@ export default function SubscriptionDialog({
             isDisabled={pending}
           />
           <TextInput
-            label="主题"
+            label={t("subDialog.topic")}
             size="sm"
             isRequired
             hasAutoFocus
             autoComplete="off"
-            placeholder="例如：devices/+/status"
+            placeholder={t("subDialog.topicPlaceholder")}
             value={draft.item.topicFilter}
             onChange={(topicFilter) =>
               setDraft({ kind: "entry", item: { ...draft.item, topicFilter } })
@@ -111,27 +125,28 @@ export default function SubscriptionDialog({
             isDisabled={pending}
           />
           <TextInput
-            label="别名"
+            label={t("subDialog.alias")}
             size="sm"
             autoComplete="off"
-            placeholder="选填：悬浮主题时展示的备注名称"
+            placeholder={t("subDialog.aliasPlaceholder")}
             value={draft.item.alias}
             onChange={(alias) => setDraft({ kind: "entry", item: { ...draft.item, alias } })}
             isDisabled={pending}
           />
           <div className="topic-color-field">
-            <span className="topic-color-field-label">标签颜色</span>
-            <div className="topic-color-picker" role="radiogroup" aria-label="订阅标签颜色">
+            <span className="topic-color-field-label">{t("subDialog.tagColor")}</span>
+            <div className="topic-color-picker" role="radiogroup" aria-label={t("subDialog.tagColorAria")}>
               {TOPIC_COLOR_OPTIONS.map((opt) => {
                 const selected = draft.item.color === opt.value;
+                const colorLabel = locale === "en-US" ? opt.enLabel : opt.label;
                 return (
                   <button
                     key={opt.value || "none"}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    aria-label={opt.label}
-                    title={opt.label}
+                    aria-label={colorLabel}
+                    title={colorLabel}
                     disabled={pending}
                     className={`topic-color-option${opt.value ? ` is-${opt.value}` : " is-none"}${
                       selected ? " is-selected" : ""

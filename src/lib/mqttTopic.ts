@@ -275,3 +275,42 @@ export function formatBrokerEndpoint(connection: Pick<Connection, "brokerUrl" | 
   }
   return `${protocol}://${host}:${port}`;
 }
+
+export interface SubscriptionDisplayInfo {
+  label: string;
+  tooltip?: string;
+  useMonospace: boolean;
+}
+
+/**
+ * Resolves the visible label and hover tooltip for a subscription row given the display mode.
+ * Falls back to `topicFilter` when `mode === "alias"` and alias is empty.
+ */
+export function resolveSubscriptionDisplay(
+  subscription: { topicFilter: string; alias: string; enabled: boolean },
+  mode: "topic" | "alias",
+  locale: "zh-CN" | "en-US" = "zh-CN",
+): SubscriptionDisplayInfo {
+  const alias = subscription.alias.trim();
+  const topic = subscription.topicFilter;
+  const disabledSuffix = subscription.enabled
+    ? ""
+    : locale === "en-US"
+      ? " (Disabled)"
+      : "（已停用）";
+  const disabledOnly = locale === "en-US" ? "Disabled subscription" : "已停用订阅";
+
+  if (mode === "alias" && alias) {
+    return {
+      label: alias,
+      tooltip: `${topic}${disabledSuffix}`,
+      useMonospace: false,
+    };
+  }
+
+  return {
+    label: topic,
+    tooltip: alias ? `${alias}${disabledSuffix}` : disabledSuffix ? disabledOnly : undefined,
+    useMonospace: true,
+  };
+}

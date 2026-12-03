@@ -1,6 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import type { ReactNode } from "react";
+import { useI18n } from "../lib/i18n";
 
 export function ExplorerDialog({
   title,
@@ -23,6 +24,7 @@ export function ExplorerDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <Dialog
       isOpen
@@ -48,9 +50,9 @@ export function ExplorerDialog({
         <div className="connection-dialog-actions">
           <div className="connection-dialog-actions-start">{footerStart}</div>
           <div className="connection-dialog-actions-end">
-            <Button label="取消" variant="secondary" size="sm" isDisabled={pending} onClick={onClose} />
+            <Button label={t("common.cancel")} variant="secondary" size="sm" isDisabled={pending} onClick={onClose} />
             <Button
-              label={deleting ? "删除" : "保存"}
+              label={deleting ? t("common.delete") : t("common.save")}
               type="submit"
               size="sm"
               variant={deleting ? "destructive" : "primary"}

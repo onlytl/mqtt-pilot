@@ -36,6 +36,7 @@ type workspaceExportBundle struct {
 	Connections       []Connection       `json:"connections"`
 	TopicFolders      []TopicFolder      `json:"topicFolders"`
 	Subscriptions     []Subscription     `json:"subscriptions"`
+	PublishTemplates  []PublishTemplate  `json:"publishTemplates,omitempty"`
 }
 
 // SaveFileRequest describes a text export payload written via a native save dialog.
@@ -190,6 +191,7 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 
 	topicFolders := []TopicFolder{}
 	subs := []Subscription{}
+	templates := []PublishTemplate{}
 	for _, conn := range conns {
 		tf, err := listTopicFolders(ctx, tx, conn.ID)
 		if err != nil {
@@ -202,6 +204,12 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("export subscriptions: %w", err)
 		}
 		subs = append(subs, sc...)
+
+		pt, err := listPublishTemplates(ctx, tx, conn.ID)
+		if err != nil {
+			return "", fmt.Errorf("export publish templates: %w", err)
+		}
+		templates = append(templates, pt...)
 	}
 
 	bundle := workspaceExportBundle{
@@ -211,6 +219,7 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 		Connections:       conns,
 		TopicFolders:      topicFolders,
 		Subscriptions:     subs,
+		PublishTemplates:  templates,
 	}
 	encoded, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
@@ -272,6 +281,7 @@ type workspaceImportBundle struct {
 	Connections       []Connection           `json:"connections"`
 	TopicFolders      []TopicFolder          `json:"topicFolders"`
 	Subscriptions     []importedSubscription `json:"subscriptions"`
+	PublishTemplates  []PublishTemplate      `json:"publishTemplates"`
 }
 
 // ImportWorkspace imports folders, connections, topic folders, and subscriptions from an exported JSON bundle.
@@ -491,6 +501,41 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			return ImportResult{}, fmt.Errorf("import subscription: %w", err)
 		}
 		result.Subscriptions++
+	}
+
+	// 5. Import publish templates scoped to mapped connections.
+	for _, tpl := range bundle.PublishTemplates {
+		mappedConnID, ok := connMap[tpl.ConnectionID]
+		if !ok {
+			continue
+		}
+		name := strings.TrimSpace(tpl.Name)
+		topic := strings.TrimSpace(tpl.Topic)
+		if name == "" || topic == "" {
+			continue
+		}
+		qos := tpl.QoS
+		if qos < 0 || qos > 2 {
+			qos = 0
+		}
+		updatedAt := tpl.UpdatedAt
+		if updatedAt <= 0 {
+			updatedAt = time.Now().UnixMilli()
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO publish_templates (connection_id, name, topic, payload, qos, retained, format, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			mappedConnID,
+			name,
+			topic,
+			tpl.Payload,
+			qos,
+			boolToInt(tpl.Retained),
+			normalizeTemplateFormat(tpl.Format),
+			updatedAt,
+		); err != nil {
+			return ImportResult{}, fmt.Errorf("import publish template: %w", err)
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

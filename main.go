@@ -64,6 +64,7 @@ func run() error {
 	if os.Getenv("MYGO_GENERATE") != "" {
 		mygo.Bind(workspace.NewConnections(nil))
 		mygo.Bind(workspace.NewSubscriptions(nil))
+		mygo.Bind(workspace.NewTemplates(nil))
 		mygo.Bind(workspace.NewMQTT(nil, nil, nil))
 		mygo.Bind(workspace.NewSystem(nil, appVersion))
 		return mygo.App.Run()
@@ -103,6 +104,8 @@ func run() error {
 
 	subSvc := workspace.NewSubscriptions(db)
 	subSvc.SetRuntime(mqttSvc)
+
+	tplSvc := workspace.NewTemplates(db)
 
 	sysSvc := workspace.NewSystemWithDevTools(db, appVersion, &devModeEnabled, &workspace.DevToolsHooks{
 		Open: func() {
@@ -181,6 +184,7 @@ func run() error {
 
 	mygo.Bind(connSvc)
 	mygo.Bind(subSvc)
+	mygo.Bind(tplSvc)
 	mygo.Bind(mqttSvc)
 	mygo.Bind(sysSvc)
 	return mygo.App.Run()

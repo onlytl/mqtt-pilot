@@ -1,4 +1,4 @@
-import type { ConnectionCatalog, SubscriptionCatalog } from "../mygo";
+import type { ConnectionCatalog, PublishTemplate, SubscriptionCatalog } from "../mygo";
 import type { MqttMessage } from "./types";
 
 export const PREVIEW_CONNECTIONS: ConnectionCatalog = {
@@ -235,6 +235,50 @@ export const PREVIEW_MESSAGES: Record<number, MqttMessage[]> = {
       qos: 0,
       retained: false,
       timestampMs: now - 45_000,
+    },
+  ],
+};
+
+export const PREVIEW_PUBLISH_TEMPLATES: Record<number, PublishTemplate[]> = {
+  101: [
+    {
+      id: 9001,
+      connectionId: 101,
+      name: "PLC 温湿度模拟帧",
+      topic: "factory/line-a/telemetry/temp",
+      payload: JSON.stringify(
+        {
+          deviceId: "th-sensor-a07",
+          seq: "{{seq}}",
+          celsius: 24.8,
+          ts: "{{timestamp}}",
+        },
+        null,
+        2,
+      ).replace('"{{seq}}"', "{{seq}}").replace('"{{timestamp}}"', "{{timestamp}}"),
+      qos: 1,
+      retained: false,
+      format: "json",
+      updatedAt: now - 300_000,
+    },
+    {
+      id: 9002,
+      connectionId: 101,
+      name: "设备心跳巡检指令",
+      topic: "factory/line-a/cmd",
+      payload: JSON.stringify(
+        {
+          action: "ping",
+          requestId: "{{uuid}}",
+          intervalSec: 10,
+        },
+        null,
+        2,
+      ),
+      qos: 1,
+      retained: false,
+      format: "json",
+      updatedAt: now - 600_000,
     },
   ],
 };

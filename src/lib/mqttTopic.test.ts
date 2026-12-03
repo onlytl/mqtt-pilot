@@ -14,6 +14,7 @@ import {
   isConcretePublishTopic,
   matchesTopicFilter,
   parseBrokerAddress,
+  resolveSubscriptionDisplay,
   stripSharedSubscriptionPrefix,
 } from "./mqttTopic";
 
@@ -163,5 +164,82 @@ describe("formatJsonPayload & payload encoders", () => {
     expect(isConcretePublishTopic("devices/#")).toBe(false);
     expect(formatByteSize("hello")).toBe("5 B");
     expect(formatByteSize("a".repeat(1536))).toBe("1.5 KB");
+  });
+});
+
+describe("resolveSubscriptionDisplay", () => {
+  test("shows topic and hovers alias in topic mode", () => {
+    expect(
+      resolveSubscriptionDisplay(
+        { topicFilter: "factory/line-a/temp", alias: "产线A温度", enabled: true },
+        "topic",
+      ),
+    ).toEqual({
+      label: "factory/line-a/temp",
+      tooltip: "产线A温度",
+      useMonospace: true,
+    });
+
+    expect(
+      resolveSubscriptionDisplay(
+        { topicFilter: "factory/line-a/temp", alias: "产线A温度", enabled: false },
+        "topic",
+        "zh-CN",
+      ),
+    ).toEqual({
+      label: "factory/line-a/temp",
+      tooltip: "产线A温度（已停用）",
+      useMonospace: true,
+    });
+  });
+
+  test("shows alias and hovers topic in alias mode", () => {
+    expect(
+      resolveSubscriptionDisplay(
+        { topicFilter: "factory/line-a/temp", alias: "产线A温度", enabled: true },
+        "alias",
+      ),
+    ).toEqual({
+      label: "产线A温度",
+      tooltip: "factory/line-a/temp",
+      useMonospace: false,
+    });
+
+    expect(
+      resolveSubscriptionDisplay(
+        { topicFilter: "factory/line-a/temp", alias: "Line A Temp", enabled: false },
+        "alias",
+        "en-US",
+      ),
+    ).toEqual({
+      label: "Line A Temp",
+      tooltip: "factory/line-a/temp (Disabled)",
+      useMonospace: false,
+    });
+  });
+
+  test("falls back to topic when alias is empty in alias mode", () => {
+    expect(
+      resolveSubscriptionDisplay(
+        { topicFilter: "sensors/#", alias: "   ", enabled: true },
+        "alias",
+      ),
+    ).toEqual({
+      label: "sensors/#",
+      tooltip: undefined,
+      useMonospace: true,
+    });
+
+    expect(
+      resolveSubscriptionDisplay(
+        { topicFilter: "sensors/#", alias: "", enabled: false },
+        "alias",
+        "zh-CN",
+      ),
+    ).toEqual({
+      label: "sensors/#",
+      tooltip: "已停用订阅",
+      useMonospace: true,
+    });
   });
 });

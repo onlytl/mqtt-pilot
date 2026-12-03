@@ -8,6 +8,7 @@ import {
   Send,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import { extractInlinePreview, sliceLines, tokenizeJson, type JsonToken } from "../lib/jsonHighlight";
 import {
   computeMessageFieldDiff,
@@ -207,6 +208,7 @@ export const MessageCard = memo(function MessageCard({
   onCopy,
   onFillPublish,
 }: MessageCardProps) {
+  const { t } = useI18n();
   const isReceived = msg.direction === "received";
   const [showRawWithDiff, setShowRawWithDiff] = useState(false);
 
@@ -270,7 +272,7 @@ export const MessageCard = memo(function MessageCard({
             ) : (
               <ArrowUpRight size={11} strokeWidth={2.2} aria-hidden="true" />
             )}
-            {isReceived ? "接收" : "发布"}
+            {isReceived ? t("messages.received") : t("messages.published")}
           </span>
 
           {topicColor ? (
@@ -283,7 +285,7 @@ export const MessageCard = memo(function MessageCard({
           <span className="message-meta-chip">QoS {msg.qos}</span>
           {msg.retained ? <span className="message-meta-chip is-retain">Retain</span> : null}
           {isDiffPinnedBaseline ? (
-            <span className="message-meta-chip is-diff-baseline">对比基准帧</span>
+            <span className="message-meta-chip is-diff-baseline">{t("diff.badgeBaseline")}</span>
           ) : null}
 
           {!isCollapsed &&
@@ -291,11 +293,11 @@ export const MessageCard = memo(function MessageCard({
           display &&
           !display.isJsonValid &&
           !display.isTruncated ? (
-            <span className="message-meta-chip">文本</span>
+            <span className="message-meta-chip">{t("messages.textBadge")}</span>
           ) : null}
 
           {!isCollapsed && display?.isTruncated ? (
-            <span className="message-meta-chip is-perf">摘要预览</span>
+            <span className="message-meta-chip is-perf">{t("messages.previewBadge")}</span>
           ) : null}
 
           {isCollapsed && inlinePreview ? (
@@ -313,12 +315,12 @@ export const MessageCard = memo(function MessageCard({
                 className={`message-icon-btn${isDiffOpen ? " is-active" : ""}`}
                 title={
                   isDiffOpen
-                    ? "关闭字段 Diff 对比"
+                    ? t("diff.closeTooltip")
                     : isDiffUsingPinned
-                      ? "与固定基准帧字段对比"
-                      : "与上一帧同主题对比"
+                      ? t("diff.pinnedTooltip")
+                      : t("diff.previousTooltip")
                 }
-                aria-label={isDiffOpen ? "关闭字段 Diff 对比" : "字段 Diff 对比"}
+                aria-label={isDiffOpen ? t("diff.closeTooltip") : t("diff.aria")}
                 aria-pressed={isDiffOpen}
                 onClick={handleDiffClick}
               >
@@ -329,8 +331,8 @@ export const MessageCard = memo(function MessageCard({
             <button
               type="button"
               className="message-icon-btn"
-              title={isCopied ? "已复制" : "复制消息内容"}
-              aria-label={isCopied ? "已复制" : "复制消息内容"}
+              title={isCopied ? t("messages.copied") : t("messages.copyPayload")}
+              aria-label={isCopied ? t("messages.copied") : t("messages.copyPayload")}
               onClick={handleCopyClick}
             >
               {isCopied ? (
@@ -343,8 +345,8 @@ export const MessageCard = memo(function MessageCard({
             <button
               type="button"
               className="message-icon-btn"
-              title="填入发布区重发"
-              aria-label="填入发布区重发"
+              title={t("messages.resend")}
+              aria-label={t("messages.resend")}
               onClick={handleFillClick}
             >
               <Send size={12} strokeWidth={1.7} aria-hidden="true" />
@@ -357,8 +359,8 @@ export const MessageCard = memo(function MessageCard({
           <button
             type="button"
             className="message-icon-btn"
-            title={isCollapsed ? "展开消息" : "收起消息"}
-            aria-label={isCollapsed ? "展开消息" : "收起消息"}
+            title={isCollapsed ? t("messages.expandMsg") : t("messages.collapseMsg")}
+            aria-label={isCollapsed ? t("messages.expandMsg") : t("messages.collapseMsg")}
             aria-expanded={!isCollapsed}
             onClick={handleToggleBtnClick}
           >
@@ -379,14 +381,17 @@ export const MessageCard = memo(function MessageCard({
               {diffResult.mode === "json" ? (
                 <span>
                   {diffResult.entries.length > 0
-                    ? `${diffResult.entries.length} 处字段变化 · ${diffResult.unchangedCount} 项未变`
-                    : `全部 ${diffResult.unchangedCount} 个字段均无变化`}
+                    ? t("diff.changedSummary", {
+                        changed: diffResult.entries.length,
+                        unchanged: diffResult.unchangedCount,
+                      })
+                    : t("diff.unchangedSummary", { count: diffResult.unchangedCount })}
                 </span>
               ) : (
-                <span>{diffResult.changed ? "文本负载存在差异" : "文本负载完全一致"}</span>
+                <span>{diffResult.changed ? t("diff.textChanged") : t("diff.textSame")}</span>
               )}
               <span className="message-diff-ref-time">
-                {isDiffUsingPinned ? "基准帧" : "上一帧"} {baselineTimeLabel}
+                {isDiffUsingPinned ? t("diff.baselineRef") : t("diff.previousRef")} {baselineTimeLabel}
               </span>
             </div>
 
@@ -397,7 +402,7 @@ export const MessageCard = memo(function MessageCard({
                   className="message-diff-ctrl-btn"
                   onClick={onClearPinnedBaseline}
                 >
-                  切回上一帧
+                  {t("diff.backToPrevious")}
                 </button>
               ) : null}
               <button
@@ -405,14 +410,14 @@ export const MessageCard = memo(function MessageCard({
                 className="message-diff-ctrl-btn"
                 onClick={() => setShowRawWithDiff((v) => !v)}
               >
-                {showRawWithDiff ? "仅看 Diff" : "显示完整负载"}
+                {showRawWithDiff ? t("diff.only") : t("diff.showFull")}
               </button>
             </div>
           </div>
 
           {diffResult.mode === "json" ? (
             diffResult.entries.length === 0 ? (
-              <div className="message-diff-empty">两帧消息的所有 JSON 字段值完全一致。</div>
+              <div className="message-diff-empty">{t("diff.jsonSame")}</div>
             ) : (
               <div className="message-diff-list">
                 {diffResult.entries.map((entry) => (
@@ -455,11 +460,11 @@ export const MessageCard = memo(function MessageCard({
           ) : (
             <div className="message-diff-text-fallback">
               <div>
-                <span className="diff-text-label">对比基准：</span>
+                <span className="diff-text-label">{t("diff.baselineLabel")}</span>
                 <code>{diffResult.beforeText.slice(0, 200)}</code>
               </div>
               <div>
-                <span className="diff-text-label">当前消息：</span>
+                <span className="diff-text-label">{t("diff.currentLabel")}</span>
                 <code>{diffResult.afterText.slice(0, 200)}</code>
               </div>
             </div>
@@ -500,10 +505,10 @@ export const MessageCard = memo(function MessageCard({
                 onClick={() => onToggleLongExpand(msg.id)}
               >
                 {isLongExpanded
-                  ? "收起内容"
+                  ? t("messages.collapseContent")
                   : display.isTruncated
-                    ? `展开完整内容 (${sizeLabel})`
-                    : `展开完整内容 (共 ${display.totalLines} 行)`}
+                    ? t("messages.expandFullSize", { size: sizeLabel })
+                    : t("messages.expandFullLines", { lines: display.totalLines })}
               </button>
             </div>
           ) : null}

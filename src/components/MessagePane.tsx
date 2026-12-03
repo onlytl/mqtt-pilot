@@ -29,11 +29,13 @@ import {
   Radio,
   Search,
   Send,
+  Timer,
   Trash2,
   X,
 } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_TIME_RANGE, type ConnectionViewState } from "../lib/connectionViewState";
+import { useI18n } from "../lib/i18n";
 import {
   buildMessageExportFilename,
   saveTextFileWithPicker,
@@ -64,8 +66,11 @@ import type {
   MqttMessage,
   PayloadFormat,
   PublishDraft,
+  PublishTemplateSaveInput,
+  ScheduledPublishConfig,
+  ScheduledPublishStatus,
 } from "../lib/types";
-import type { Connection, SubscriptionCatalog } from "../mygo";
+import type { Connection, PublishTemplate, SubscriptionCatalog } from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
 import { PublishPanel } from "./PublishPanel";
@@ -99,6 +104,14 @@ interface MessagePaneProps {
   onClearPublish: () => void;
   onPublish: () => void;
   onFillPublish: (topic: string, payload: string, qos: 0 | 1 | 2) => void;
+  publishTemplates: PublishTemplate[];
+  onSavePublishTemplate: (input: PublishTemplateSaveInput) => Promise<PublishTemplate | undefined>;
+  onDeletePublishTemplate: (tpl: PublishTemplate) => void | Promise<void>;
+  scheduleConfig: ScheduledPublishConfig;
+  onScheduleConfigChange: (patch: Partial<ScheduledPublishConfig>) => void;
+  scheduleStatus: ScheduledPublishStatus;
+  onStartSchedule: () => void;
+  onStopSchedule: () => void;
 }
 
 const payloadFormatOptions: { value: PayloadFormat; label: string }[] = [
@@ -107,27 +120,6 @@ const payloadFormatOptions: { value: PayloadFormat; label: string }[] = [
   { value: "base64", label: "Base64" },
   { value: "hex", label: "Hex" },
 ];
-
-const searchModeOptions: { value: MessageSearchMode; label: string }[] = [
-  { value: "text", label: "文本" },
-  { value: "regex", label: "正则" },
-  { value: "jsonpath", label: "JSONPath" },
-];
-
-const timeRangeOptions: { value: MessageTimeRangePreset; label: string }[] = [
-  { value: "all", label: "全部时间" },
-  { value: "5m", label: "近 5 分钟" },
-  { value: "15m", label: "近 15 分钟" },
-  { value: "1h", label: "近 1 小时" },
-  { value: "24h", label: "近 24 小时" },
-  { value: "custom", label: "自定义范围" },
-];
-
-const searchPlaceholderMap: Record<MessageSearchMode, string> = {
-  text: "搜索主题或消息内容…",
-  regex: "输入正则，例如 VW40(12|14) 或 /err/i",
-  jsonpath: "JSONPath，如 $..VW4012 > 500",
-};
 
 export function MessagePane({
   connection,
@@ -153,8 +145,47 @@ export function MessagePane({
   onClearPublish,
   onPublish,
   onFillPublish,
+  publishTemplates,
+  onSavePublishTemplate,
+  onDeletePublishTemplate,
+  scheduleConfig,
+  onScheduleConfigChange,
+  scheduleStatus,
+  onStartSchedule,
+  onStopSchedule,
 }: MessagePaneProps) {
+  const { t, locale } = useI18n();
   const showToast = useAppToast();
+
+  const searchModeOptions = useMemo<{ value: MessageSearchMode; label: string }[]>(
+    () => [
+      { value: "text", label: t("messages.searchModeText") },
+      { value: "regex", label: t("messages.searchModeRegex") },
+      { value: "jsonpath", label: t("messages.searchModeJsonPath") },
+    ],
+    [t],
+  );
+
+  const timeRangeOptions = useMemo<{ value: MessageTimeRangePreset; label: string }[]>(
+    () => [
+      { value: "all", label: t("messages.timeAll") },
+      { value: "5m", label: t("messages.time5m") },
+      { value: "15m", label: t("messages.time15m") },
+      { value: "1h", label: t("messages.time1h") },
+      { value: "24h", label: t("messages.time24h") },
+      { value: "custom", label: t("messages.timeCustom") },
+    ],
+    [t],
+  );
+
+  const searchPlaceholderMap = useMemo<Record<MessageSearchMode, string>>(
+    () => ({
+      text: t("messages.searchPlaceholderText"),
+      regex: t("messages.searchPlaceholderRegex"),
+      jsonpath: t("messages.searchPlaceholderJsonPath"),
+    }),
+    [t],
+  );
   const search = viewState.messageSearch;
   const searchMode = viewState.searchMode;
   const timeRange = viewState.timeRange;
@@ -254,8 +285,8 @@ export function MessagePane({
   }, [timeFilteredMessages]);
 
   const compiledQuery = useMemo(
-    () => compileMessageQuery(deferredSearch, searchMode),
-    [deferredSearch, searchMode],
+    () => compileMessageQuery(deferredSearch, searchMode, locale),
+    [deferredSearch, locale, searchMode],
   );
 
   const filteredMessages = useMemo(() => {
@@ -316,12 +347,12 @@ export function MessagePane({
             }, 1500);
           },
           () => {
-            showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "clipboard-fail" });
+            showToast({ body: t("common.clipboardError"), type: "error", uniqueID: "clipboard-fail" });
           },
         );
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const handleToggleCollapseOne = useCallback(
@@ -403,7 +434,7 @@ export function MessagePane({
         ? activeSubscription.topicFilter
         : activeFolder
           ? folderBreadcrumb
-          : "全部主题";
+          : t("topics.all");
       const content =
         format === "json"
           ? serializeMessagesToJson(filteredMessages, {
@@ -414,30 +445,38 @@ export function MessagePane({
       const filename = buildMessageExportFilename(connection?.name, format);
       const mimeType =
         format === "json" ? "application/json;charset=utf-8" : "text/csv;charset=utf-8";
+      const fmtUpper = format.toUpperCase();
       try {
         const result = await saveTextFileWithPicker({
-          title: `导出筛选消息 (${format.toUpperCase()})`,
+          title: t("messages.exportTitle", { format: fmtUpper }),
           defaultName: filename,
           extension: format,
           content,
           mimeType,
+          fileDescription: t("common.fileDescription", { ext: fmtUpper }),
         });
         if (!result.saved) return;
         showToast({
           body: result.path
-            ? `已导出 ${filteredMessages.length} 条消息至 ${result.path}`
-            : `已导出 ${filteredMessages.length} 条筛选消息 (${format.toUpperCase()})`,
+            ? t("messages.exportSuccessPath", {
+                count: filteredMessages.length,
+                path: result.path,
+              })
+            : t("messages.exportSuccess", {
+                count: filteredMessages.length,
+                format: fmtUpper,
+              }),
           uniqueID: `export-msgs-${format}`,
         });
       } catch (err) {
         showToast({
-          body: err instanceof Error ? err.message : "导出消息失败",
+          body: err instanceof Error ? err.message : t("messages.exportFailed"),
           type: "error",
           uniqueID: `export-msgs-err-${format}`,
         });
       }
     },
-    [activeFolder, activeSubscription, connection?.name, filteredMessages, folderBreadcrumb, showToast],
+    [activeFolder, activeSubscription, connection?.name, filteredMessages, folderBreadcrumb, showToast, t],
   );
 
   function resetFilters() {
@@ -520,21 +559,21 @@ export function MessagePane({
 
   const hasScopeFilter = Boolean(activeSubscription || activeFolder);
   const clearActionLabel = activeSubscription
-    ? "清空当前主题消息"
+    ? t("messages.clearTopic")
     : activeFolder
-      ? "清空当前目录消息"
-      : "清空全部消息";
+      ? t("messages.clearFolder")
+      : t("messages.clearAll");
 
   const streamMenuItems = useMemo<ContextMenuOption[]>(() => {
     const items: ContextMenuOption[] = [];
     if (streamMenuTarget.selectedText) {
       items.push({
-        label: "复制选中文本",
+        label: t("messages.copySelection"),
         icon: <Copy size={14} aria-hidden="true" />,
         onClick: () => {
           void navigator.clipboard?.writeText(streamMenuTarget.selectedText).then(
-            () => showToast({ body: "已复制选中文本", uniqueID: "copy-sel-ok" }),
-            () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-sel-err" }),
+            () => showToast({ body: t("messages.copiedSelection"), uniqueID: "copy-sel-ok" }),
+            () => showToast({ body: t("common.clipboardError"), type: "error", uniqueID: "copy-sel-err" }),
           );
         },
       });
@@ -553,7 +592,7 @@ export function MessagePane({
 
       items.push(
         {
-          label: msgCollapsed ? "展开消息" : "收起消息",
+          label: msgCollapsed ? t("messages.expandMsg") : t("messages.collapseMsg"),
           icon: msgCollapsed ? (
             <ChevronsUpDown size={14} aria-hidden="true" />
           ) : (
@@ -563,16 +602,16 @@ export function MessagePane({
         },
         {
           label: isDiffOpen
-            ? "关闭字段 Diff 对比"
+            ? t("diff.closeTooltip")
             : usingPinned
-              ? "与固定基准帧对比"
-              : "与上一帧同主题对比",
+              ? t("diff.pinnedTooltip")
+              : t("diff.previousTooltip"),
           icon: <GitCompareArrows size={14} aria-hidden="true" />,
           isDisabled: !baseline,
           onClick: () => handleToggleDiff(targetMsg.id),
         },
         {
-          label: isPinnedTarget ? "取消对比基准帧" : "设为对比基准帧",
+          label: isPinnedTarget ? t("messages.unpinBaseline") : t("messages.pinBaseline"),
           icon: <Pin size={14} aria-hidden="true" />,
           onClick: () => {
             if (isPinnedTarget) {
@@ -580,7 +619,9 @@ export function MessagePane({
             } else {
               setPinnedBaselineId(targetMsg.id);
               showToast({
-                body: `已将 ${formatTimestamp(targetMsg.timestampMs)} 设为对比基准帧`,
+                body: t("messages.pinnedBaselineToast", {
+                  time: formatTimestamp(targetMsg.timestampMs),
+                }),
                 uniqueID: "diff-pin-ok",
               });
             }
@@ -588,28 +629,28 @@ export function MessagePane({
         },
         { type: "divider" },
         {
-          label: "复制消息内容",
+          label: t("messages.copyPayload"),
           icon: <Copy size={14} aria-hidden="true" />,
           onClick: () => handleCopyPayload(targetMsg.id, formatMessageForCopy(targetMsg, payloadFormat)),
         },
         {
-          label: "复制主题",
+          label: t("messages.copyTopic"),
           icon: <Hash size={14} aria-hidden="true" />,
           onClick: () => {
             void navigator.clipboard?.writeText(targetMsg.topic).then(
-              () => showToast({ body: "已复制主题", uniqueID: "copy-msg-topic" }),
-              () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-topic-err" }),
+              () => showToast({ body: t("messages.copiedTopic"), uniqueID: "copy-msg-topic" }),
+              () => showToast({ body: t("common.clipboardError"), type: "error", uniqueID: "copy-topic-err" }),
             );
           },
         },
         {
-          label: "填入发布区重发",
+          label: t("messages.resend"),
           icon: <Send size={14} aria-hidden="true" />,
           onClick: () => onFillPublish(targetMsg.topic, targetMsg.payload, targetMsg.qos),
         },
         { type: "divider" },
         {
-          label: "仅查看此主题消息",
+          label: t("messages.filterByTopic"),
           icon: <Search size={14} aria-hidden="true" />,
           onClick: () => {
             if (!onFilterByTopic?.(targetMsg.topic)) {
@@ -624,7 +665,7 @@ export function MessagePane({
     if (items.length > 0) items.push({ type: "divider" });
     items.push(
       {
-        label: allCollapsed ? "展开全部消息" : "收缩全部消息",
+        label: allCollapsed ? t("messages.expandAll") : t("messages.collapseAll"),
         icon: allCollapsed ? (
           <ChevronsUpDown size={14} aria-hidden="true" />
         ) : (
@@ -634,26 +675,26 @@ export function MessagePane({
         onClick: handleToggleCollapseAll,
       },
       {
-        label: "导出当前筛选消息",
+        label: t("messages.exportFiltered"),
         icon: <Download size={14} aria-hidden="true" />,
         isDisabled: filteredMessages.length === 0,
         items: [
           {
             id: "export-json",
-            label: `导出为 JSON (${filteredMessages.length} 条)`,
+            label: t("messages.exportJsonCount", { count: filteredMessages.length }),
             icon: <FileText size={14} aria-hidden="true" />,
             onClick: () => void handleExportMessages("json"),
           },
           {
             id: "export-csv",
-            label: `导出为 CSV (${filteredMessages.length} 条)`,
+            label: t("messages.exportCsvCount", { count: filteredMessages.length }),
             icon: <FileText size={14} aria-hidden="true" />,
             onClick: () => void handleExportMessages("csv"),
           },
         ],
       },
       {
-        label: isReceivePaused ? "继续接收" : "暂停接收",
+        label: isReceivePaused ? t("messages.resumeReceive") : t("messages.pauseReceive"),
         icon: isReceivePaused ? (
           <Play size={14} aria-hidden="true" />
         ) : (
@@ -662,7 +703,7 @@ export function MessagePane({
         onClick: () => onToggleReceivePaused(!isReceivePaused),
       },
       {
-        label: publishOpen ? "隐藏发布区" : "打开发布区",
+        label: publishOpen ? t("messages.hidePublish") : t("messages.openPublish"),
         icon: <Send size={14} aria-hidden="true" />,
         onClick: () => onTogglePublish(!publishOpen),
       },
@@ -702,17 +743,18 @@ export function MessagePane({
     onToggleReceivePaused,
     onTogglePublish,
     onClearMessages,
+    t,
   ]);
 
   if (!connection) {
     return (
-      <main className="message-pane message-pane-empty" aria-label="消息工作区">
+      <main className="message-pane message-pane-empty" aria-label={t("messages.paneEmptyAria")}>
         <EmptyState
           icon={<Radio size={24} strokeWidth={1.5} aria-hidden="true" />}
-          title="选择或新建一个连接"
-          description="从左侧连接目录选择 Broker 开始监控主题与收发消息，支持右键管理目录、连接和订阅。"
+          title={t("messages.emptyNoConnTitle")}
+          description={t("messages.emptyNoConnDesc")}
           actions={
-            <Button label="新建连接" variant="primary" size="sm" onClick={onCreateConnection} />
+            <Button label={t("connections.newConnection")} variant="primary" size="sm" onClick={onCreateConnection} />
           }
         />
       </main>
@@ -724,7 +766,7 @@ export function MessagePane({
   const brokerEndpoint = formatBrokerEndpoint(connection);
 
   return (
-    <main className="message-pane" aria-label="消息与发布工作区">
+    <main className="message-pane" aria-label={t("messages.paneAria")}>
       {/* Header Row 1: Active Topic/Folder Scope & Connection Status */}
       <header className="message-header-bar">
         <div className="message-scope-info">
@@ -743,7 +785,7 @@ export function MessagePane({
               {activeSubscription.alias ? (
                 <Badge variant="info" label={activeSubscription.alias} />
               ) : null}
-              {!activeSubscription.enabled ? <Badge variant="neutral" label="已停用" /> : null}
+              {!activeSubscription.enabled ? <Badge variant="neutral" label={t("topics.disabled")} /> : null}
               <Badge variant="neutral" label={`QoS ${activeSubscription.qos}`} />
             </>
           ) : activeFolder ? (
@@ -752,12 +794,15 @@ export function MessagePane({
               <span className="scope-title" title={folderBreadcrumb}>
                 {folderBreadcrumb}
               </span>
-              <Badge variant="neutral" label={`含 ${activeFolderSubs.length} 个订阅`} />
+              <Badge
+                variant="neutral"
+                label={t("messages.folderSubCount", { count: activeFolderSubs.length })}
+              />
             </>
           ) : (
             <>
               <Layers size={15} strokeWidth={1.7} className="scope-icon" aria-hidden="true" />
-              <span className="scope-title">全部主题</span>
+              <span className="scope-title">{t("topics.all")}</span>
               <span className="scope-subtitle" title={`${connection.name} · ${brokerEndpoint}`}>
                 {connection.name} · <code>{brokerEndpoint}</code>
               </span>
@@ -765,9 +810,9 @@ export function MessagePane({
           )}
 
           {hasScopeFilter ? (
-            <Tooltip content="清除主题筛选，查看全部消息" placement="below">
+            <Tooltip content={t("messages.clearScopeTooltip")} placement="below">
               <Button
-                label="清除主题筛选"
+                label={t("messages.clearScopeLabel")}
                 icon={<X size={13} strokeWidth={1.8} aria-hidden="true" />}
                 variant="ghost"
                 size="sm"
@@ -782,15 +827,33 @@ export function MessagePane({
           <div className="connection-status-pill" title={brokerEndpoint}>
             <StatusDot
               variant={isConnected ? "success" : isConnecting ? "warning" : "neutral"}
-              label={isConnected ? "已连接" : isConnecting ? "连接中" : "未连接"}
+              label={
+                isConnected
+                  ? t("messages.statusConnected")
+                  : isConnecting
+                    ? t("messages.statusConnecting")
+                    : t("messages.statusDisconnected")
+              }
               isPulsing={isConnected || isConnecting}
             />
-            <span>{isConnected ? "已连接" : isConnecting ? "连接中" : "未连接"}</span>
+            <span>
+              {isConnected
+                ? t("messages.statusConnected")
+                : isConnecting
+                  ? t("messages.statusConnecting")
+                  : t("messages.statusDisconnected")}
+            </span>
             <span className="scope-proto">MQTT {connection.protocolVersion}</span>
           </div>
 
           <Button
-            label={isConnected ? "断开" : isConnecting ? "连接中…" : "连接"}
+            label={
+              isConnected
+                ? t("messages.btnDisconnect")
+                : isConnecting
+                  ? t("messages.btnConnecting")
+                  : t("messages.btnConnect")
+            }
             variant={isConnected || isConnecting ? "secondary" : "primary"}
             size="sm"
             isLoading={isConnecting}
@@ -804,7 +867,7 @@ export function MessagePane({
         <div className="message-toolbar-left">
           <div className="message-search-group">
             <Selector
-              label="检索模式"
+              label={t("messages.searchModeLabel")}
               isLabelHidden
               size="sm"
               width={92}
@@ -819,7 +882,7 @@ export function MessagePane({
             <div className="message-search-box">
               <TextInput
                 type="search"
-                label="搜索消息"
+                label={t("messages.searchInputLabel")}
                 isLabelHidden
                 size="sm"
                 hasClear
@@ -833,7 +896,7 @@ export function MessagePane({
           </div>
 
           <Selector
-            label="时间范围"
+            label={t("messages.timeRangeLabel")}
             isLabelHidden
             size="sm"
             width={108}
@@ -864,7 +927,7 @@ export function MessagePane({
           />
 
           <SegmentedControl
-            label="消息方向筛选"
+            label={t("messages.directionFilterLabel")}
             size="sm"
             value={directionFilter}
             onChange={(value) => {
@@ -873,13 +936,19 @@ export function MessagePane({
               }
             }}
           >
-            <SegmentedControlItem value="all" label={`全部 ${directionCounts.all}`} />
-            <SegmentedControlItem value="received" label={`接收 ${directionCounts.received}`} />
-            <SegmentedControlItem value="published" label={`发布 ${directionCounts.published}`} />
+            <SegmentedControlItem value="all" label={t("messages.dirAll", { count: directionCounts.all })} />
+            <SegmentedControlItem
+              value="received"
+              label={t("messages.dirReceived", { count: directionCounts.received })}
+            />
+            <SegmentedControlItem
+              value="published"
+              label={t("messages.dirPublished", { count: directionCounts.published })}
+            />
           </SegmentedControl>
 
           <Selector
-            label="消息展示格式"
+            label={t("messages.payloadFormatLabel")}
             isLabelHidden
             size="sm"
             width={106}
@@ -898,7 +967,7 @@ export function MessagePane({
           />
 
           <ToggleButton
-            label={isReceivePaused ? "继续" : "暂停"}
+            label={isReceivePaused ? t("messages.resumeShort") : t("messages.pauseShort")}
             icon={
               isReceivePaused ? (
                 <Play size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -909,7 +978,7 @@ export function MessagePane({
             size="sm"
             isPressed={isReceivePaused}
             onPressedChange={onToggleReceivePaused}
-            tooltip={isReceivePaused ? "当前已暂停接收，点击继续接收消息" : "暂停接收新消息"}
+            tooltip={isReceivePaused ? t("messages.resumeTooltip") : t("messages.pauseTooltip")}
           />
 
           <Tooltip content={clearActionLabel} placement="below">
@@ -926,14 +995,34 @@ export function MessagePane({
         </div>
 
         <div className="message-toolbar-right">
+          {scheduleStatus.running ? (
+            <Tooltip content={t("messages.schedulePillTooltip")} placement="below">
+              <button
+                type="button"
+                className="toolbar-schedule-pill"
+                onClick={() => onTogglePublish(true)}
+              >
+                <Timer size={12} strokeWidth={2} aria-hidden="true" />
+                <span>
+                  {scheduleStatus.totalCount > 0
+                    ? t("messages.schedulePillCount", {
+                        sent: scheduleStatus.sentCount,
+                        total: scheduleStatus.totalCount,
+                      })
+                    : t("messages.schedulePillLoop", { sent: scheduleStatus.sentCount })}
+                </span>
+              </button>
+            </Tooltip>
+          ) : null}
+
           <DropdownMenu
             menuWidth={196}
             placement="below"
             alignment="end"
             hasChevron={false}
             button={{
-              label: "导出当前筛选消息",
-              tooltip: "导出当前筛选消息 (JSON / CSV)",
+              label: t("messages.exportFiltered"),
+              tooltip: t("messages.exportFilteredTooltip"),
               icon: <Download size={14} strokeWidth={1.7} aria-hidden="true" />,
               variant: "ghost",
               size: "sm",
@@ -943,22 +1032,22 @@ export function MessagePane({
             items={[
               {
                 id: "toolbar-export-json",
-                label: `导出为 JSON (${filteredMessages.length} 条)`,
+                label: t("messages.exportJsonCount", { count: filteredMessages.length }),
                 icon: <FileText size={14} aria-hidden="true" />,
                 onClick: () => void handleExportMessages("json"),
               },
               {
                 id: "toolbar-export-csv",
-                label: `导出为 CSV (${filteredMessages.length} 条)`,
+                label: t("messages.exportCsvCount", { count: filteredMessages.length }),
                 icon: <FileText size={14} aria-hidden="true" />,
                 onClick: () => void handleExportMessages("csv"),
               },
             ]}
           />
 
-          <Tooltip content={allCollapsed ? "展开全部消息" : "收缩全部消息"} placement="below">
+          <Tooltip content={allCollapsed ? t("messages.expandAll") : t("messages.collapseAll")} placement="below">
             <Button
-              label={allCollapsed ? "展开全部消息" : "收缩全部消息"}
+              label={allCollapsed ? t("messages.expandAll") : t("messages.collapseAll")}
               icon={
                 allCollapsed ? (
                   <ChevronsUpDown size={14} strokeWidth={1.7} aria-hidden="true" />
@@ -975,13 +1064,13 @@ export function MessagePane({
           </Tooltip>
 
           <ToggleButton
-            label={publishOpen ? "隐藏发布区" : "打开发布区"}
+            label={publishOpen ? t("messages.hidePublish") : t("messages.openPublish")}
             icon={<Send size={14} strokeWidth={1.7} aria-hidden="true" />}
             size="sm"
             isIconOnly
             isPressed={publishOpen}
             onPressedChange={onTogglePublish}
-            tooltip={publishOpen ? "隐藏发布区" : "打开发布区"}
+            tooltip={publishOpen ? t("messages.hidePublish") : t("messages.openPublish")}
           />
         </div>
       </div>
@@ -994,11 +1083,11 @@ export function MessagePane({
           {timeRange.preset === "custom" ? (
             <div className="time-range-bar">
               <Clock size={12} strokeWidth={1.8} className="time-range-icon" aria-hidden="true" />
-              <span className="time-range-label">时间区间</span>
+              <span className="time-range-label">{t("messages.timeRangeStart")}</span>
               <input
                 type="datetime-local"
                 className="time-range-input"
-                aria-label="起始时间"
+                aria-label={t("messages.timeRangeStartAria")}
                 value={formatDateTimeLocalValue(timeRange.startMs)}
                 onChange={(e) =>
                   onViewStateChange({
@@ -1009,11 +1098,11 @@ export function MessagePane({
                   })
                 }
               />
-              <span className="time-range-sep">至</span>
+              <span className="time-range-sep">{t("messages.timeRangeTo")}</span>
               <input
                 type="datetime-local"
                 className="time-range-input"
-                aria-label="结束时间"
+                aria-label={t("messages.timeRangeEndAria")}
                 value={formatDateTimeLocalValue(timeRange.endMs)}
                 onChange={(e) =>
                   onViewStateChange({
@@ -1029,14 +1118,14 @@ export function MessagePane({
                 className="subtoolbar-link-btn"
                 onClick={() => onViewStateChange({ timeRange: DEFAULT_TIME_RANGE })}
               >
-                清除时间限制
+                {t("messages.clearTimeRange")}
               </button>
             </div>
           ) : null}
 
           {!compiledQuery.ok && compiledQuery.error ? (
             <div className="query-error-strip" role="status">
-              <span>检索表达式有误：{compiledQuery.error}</span>
+              <span>{t("messages.queryErrorPrefix", { error: compiledQuery.error })}</span>
             </div>
           ) : null}
 
@@ -1044,7 +1133,7 @@ export function MessagePane({
             <div className="diff-baseline-strip">
               <Pin size={12} strokeWidth={1.8} aria-hidden="true" />
               <span>
-                已固定对比基准帧：<code>{pinnedBaselineMsg.topic}</code> (
+                {t("messages.pinnedBannerPrefix")} <code>{pinnedBaselineMsg.topic}</code> (
                 {formatTimestamp(pinnedBaselineMsg.timestampMs)})
               </span>
               <button
@@ -1052,7 +1141,7 @@ export function MessagePane({
                 className="subtoolbar-link-btn"
                 onClick={handleClearPinnedBaseline}
               >
-                取消基准
+                {t("messages.clearBaselineBtn")}
               </button>
             </div>
           ) : null}
@@ -1062,7 +1151,7 @@ export function MessagePane({
       {/* Middle Virtualized Message Stream with Delegated Context Menu */}
       <div className="message-stream-context">
         <ContextMenu
-          label="消息列表右键菜单"
+          label={t("messages.contextMenuLabel")}
           className="explorer-context-menu"
           triggerAs="div"
           size="sm"
@@ -1079,21 +1168,21 @@ export function MessagePane({
           }}
         >
           {filteredMessages.length === 0 ? (
-            <div className="message-stream" role="region" aria-label="消息列表">
+            <div className="message-stream" role="region" aria-label={t("messages.listAria")}>
               <div className="message-stream-empty">
                 {messages.length === 0 ? (
                   <EmptyState
                     isCompact
                     icon={<MessageSquare size={22} strokeWidth={1.5} aria-hidden="true" />}
-                    title="暂无消息记录"
+                    title={t("messages.emptyNoMsgTitle")}
                     description={
                       isConnected
-                        ? "点击工具栏右侧发布按钮打开发布区发送消息，或等待订阅主题推送。"
-                        : "连接 Broker 开始收发消息，也可打开发布区进行本地消息调试。"
+                        ? t("messages.emptyNoMsgConnected")
+                        : t("messages.emptyNoMsgDisconnected")
                     }
                     actions={
                       <Button
-                        label={publishOpen ? "聚焦发布区" : "打开发布区"}
+                        label={publishOpen ? t("messages.focusPublish") : t("messages.openPublish")}
                         variant="secondary"
                         size="sm"
                         onClick={() => onTogglePublish(true)}
@@ -1104,20 +1193,20 @@ export function MessagePane({
                   <EmptyState
                     isCompact
                     icon={<Folder size={22} strokeWidth={1.5} aria-hidden="true" />}
-                    title="该目录下暂无订阅"
-                    description="在左侧主题目录中右键新建订阅后，选中目录即可聚合查看下属全部主题消息。"
+                    title={t("messages.emptyFolderTitle")}
+                    description={t("messages.emptyFolderDesc")}
                     actions={
-                      <Button label="查看全部主题" variant="secondary" size="sm" onClick={onClearTopicSelection} />
+                      <Button label={t("messages.viewAllTopics")} variant="secondary" size="sm" onClick={onClearTopicSelection} />
                     }
                   />
                 ) : (
                   <EmptyState
                     isCompact
                     icon={<Search size={22} strokeWidth={1.5} aria-hidden="true" />}
-                    title="没有匹配的消息"
-                    description="当前主题筛选、方向或关键词未匹配到消息。"
+                    title={t("messages.emptyNoMatchTitle")}
+                    description={t("messages.emptyNoMatchDesc")}
                     actions={
-                      <Button label="重置筛选" variant="secondary" size="sm" onClick={resetFilters} />
+                      <Button label={t("messages.resetFilters")} variant="secondary" size="sm" onClick={resetFilters} />
                     }
                   />
                 )}
@@ -1133,7 +1222,7 @@ export function MessagePane({
                 gap={6}
                 overscan={4}
                 className="message-stream"
-                ariaLabel="消息列表"
+                ariaLabel={t("messages.listAria")}
                 onScrolledAwayChange={setIsScrolledAway}
                 scrollToTopSignal={scrollToTopSignal}
               />
@@ -1144,7 +1233,7 @@ export function MessagePane({
                   onClick={() => setScrollToTopSignal((n) => n + 1)}
                 >
                   <ArrowUp size={13} strokeWidth={2} aria-hidden="true" />
-                  <span>回到最新消息</span>
+                  <span>{t("messages.jumpToLatest")}</span>
                 </button>
               ) : null}
             </div>
@@ -1161,7 +1250,7 @@ export function MessagePane({
             isReversed
             isAlwaysVisible={false}
             resizable={publishPanel.props}
-            label="调整发布区高度"
+            label={t("messages.resizePublishHandle")}
           />
           <div className="publish-drawer" style={{ height: publishPanel.size }}>
             <PublishPanel
@@ -1170,6 +1259,15 @@ export function MessagePane({
               qos={publishDraft.qos}
               retained={publishDraft.retained}
               format={publishDraft.format}
+              isConnected={isConnected}
+              templates={publishTemplates}
+              onSaveTemplate={onSavePublishTemplate}
+              onDeleteTemplate={onDeletePublishTemplate}
+              scheduleConfig={scheduleConfig}
+              onScheduleConfigChange={onScheduleConfigChange}
+              scheduleStatus={scheduleStatus}
+              onStartSchedule={onStartSchedule}
+              onStopSchedule={onStopSchedule}
               onTopicChange={(topic) => onPublishDraftChange({ topic })}
               onPayloadChange={(payload) => onPublishDraftChange({ payload })}
               onQosChange={(qos) => onPublishDraftChange({ qos })}

@@ -35,6 +35,7 @@ import {
   type DefaultMessageDisplay,
   type NotificationLevel,
   type NotificationPosition,
+  type SubscriptionDisplayMode,
 } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
 import { System, type SupportInfo } from "../mygo";
@@ -161,20 +162,23 @@ export default function SettingsDialog({
         : (onExportPreview?.() ?? "{}");
       const dateStr = new Date().toISOString().slice(0, 10);
       const result = await saveTextFileWithPicker({
-        title: "导出工作区数据备份",
+        title: t("settings.data.exportDialogTitle"),
         defaultName: `mqtt-pilot-backup-${dateStr}.json`,
         extension: "json",
         content: jsonContent,
         mimeType: "application/json;charset=utf-8",
+        fileDescription: t("common.fileDescription", { ext: "JSON" }),
       });
       if (!result.saved) return;
       showToast({
-        body: result.path ? `已导出工作区备份至 ${result.path}` : "已导出工作区数据备份",
+        body: result.path
+          ? t("settings.data.exportSuccessPath", { path: result.path })
+          : t("settings.data.exportSuccess"),
         uniqueID: "export-ok",
       });
     } catch (err) {
       showToast({
-        body: err instanceof Error ? err.message : "导出失败",
+        body: err instanceof Error ? err.message : t("settings.data.exportFailed"),
         type: "error",
         uniqueID: "export-err",
       });
@@ -198,12 +202,16 @@ export default function SettingsDialog({
           });
       onWorkspaceImported();
       showToast({
-        body: `导入成功：${res.connections} 个连接、${res.subscriptions} 个订阅（${res.folders + res.topicFolders} 个目录）`,
+        body: t("settings.data.importSuccess", {
+          connections: res.connections,
+          subscriptions: res.subscriptions,
+          folders: res.folders + res.topicFolders,
+        }),
         uniqueID: "import-ok",
       });
     } catch (err) {
       showToast({
-        body: err instanceof Error ? err.message : "导入失败，请检查文件格式",
+        body: err instanceof Error ? err.message : t("settings.data.importFailed"),
         type: "error",
         uniqueID: "import-err",
       });
@@ -228,7 +236,7 @@ export default function SettingsDialog({
           window.setTimeout(() => setCopiedSupport(false), 1600);
         },
         () => {
-          showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "support-copy-err" });
+          showToast({ body: t("common.clipboardError"), type: "error", uniqueID: "support-copy-err" });
         },
       );
     }
@@ -252,7 +260,7 @@ export default function SettingsDialog({
           <div className="settings-sidebar-header">
             <h2 className="settings-sidebar-title">{t("settings.title")}</h2>
           </div>
-          <nav className="settings-nav" aria-label="设置分类">
+          <nav className="settings-nav" aria-label={t("settings.navAria")}>
             {navItems.map((item) => {
               const IconComp = item.icon;
               const active = section === item.id;
@@ -490,6 +498,41 @@ export default function SettingsDialog({
                   </div>
                 </div>
 
+                <div className="settings-group-heading">{t("settings.features.subscriptionGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">
+                        {t("settings.features.subscriptionDisplay")}
+                      </span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.subscriptionDisplayDesc")}
+                      </span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.features.subscriptionDisplay")}
+                      size="sm"
+                      value={settings.defaultSubscriptionDisplay}
+                      onChange={(value) => {
+                        if (value === "topic" || value === "alias") {
+                          onSettingsChange({
+                            defaultSubscriptionDisplay: value as SubscriptionDisplayMode,
+                          });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem
+                        value="topic"
+                        label={t("settings.features.subscriptionDisplayTopic")}
+                      />
+                      <SegmentedControlItem
+                        value="alias"
+                        label={t("settings.features.subscriptionDisplayAlias")}
+                      />
+                    </SegmentedControl>
+                  </div>
+                </div>
+
                 <div className="settings-group-heading">{t("settings.features.notifyGroup")}</div>
                 <div className="settings-card">
                   <div className="settings-row">
@@ -620,10 +663,7 @@ export default function SettingsDialog({
                       size="sm"
                       onClick={() => {
                         showToast({
-                          body:
-                            locale === "en-US"
-                              ? "Sample notification preview (current position & duration)."
-                              : "这是一条测试通知预览，将按当前配置位置与停留时长显示。",
+                          body: t("settings.features.notifyTestBody"),
                           force: true,
                           uniqueID: "notify-preview-test",
                         });
@@ -668,14 +708,15 @@ export default function SettingsDialog({
                       onClick={() => {
                         if (!hasRuntime) {
                           showToast({
-                            body: "请在桌面端运行环境下打开开发者控制台（或按浏览器 F12）",
+                            body: t("settings.features.devToolsDesktopOnly"),
                             uniqueID: "devtools-preview",
                           });
                           return;
                         }
                         void System.openDevTools().catch((err) => {
                           showToast({
-                            body: err instanceof Error ? err.message : "无法打开控制台",
+                            body:
+                              err instanceof Error ? err.message : t("settings.features.devToolsOpenFailed"),
                             type: "error",
                             uniqueID: "devtools-err",
                           });

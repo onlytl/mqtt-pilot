@@ -130,6 +130,7 @@ describe("sanitizeConnectionViewState", () => {
     const restored = sanitizeConnectionViewState({
       topicSelection: { kind: "entry", id: 42 },
       topicSearch: "temp",
+      subscriptionDisplayMode: "alias",
       collapsedTopicFolderIds: [3, 3, -1, 7],
       messageSearch: "alarm",
       directionFilter: "received",
@@ -142,6 +143,7 @@ describe("sanitizeConnectionViewState", () => {
     expect(restored).toEqual({
       topicSelection: { kind: "entry", id: 42 },
       topicSearch: "temp",
+      subscriptionDisplayMode: "alias",
       collapsedTopicFolderIds: [3, 7],
       messageSearch: "alarm",
       searchMode: "text",
@@ -153,6 +155,8 @@ describe("sanitizeConnectionViewState", () => {
       expandedLongIds: { "m-2": true },
     });
 
+    expect(sanitizeConnectionViewState({ subscriptionDisplayMode: "topic" }).subscriptionDisplayMode).toBe("topic");
+    expect(sanitizeConnectionViewState({ subscriptionDisplayMode: "invalid" }).subscriptionDisplayMode).toBeNull();
     expect(sanitizeConnectionViewState("corrupted")).toEqual(DEFAULT_CONNECTION_VIEW_STATE);
   });
 });

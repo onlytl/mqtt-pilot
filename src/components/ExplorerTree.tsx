@@ -5,6 +5,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { TreeList, type TreeListItemData } from "@astryxdesign/core/TreeList";
 import { Folder, FolderOpen, Search, type LucideIcon } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import {
   computeTreeDrop,
   type TreeDropPosition,
@@ -54,9 +55,9 @@ function groupByParent<T>(items: T[], parent: (item: T) => number) {
   return groups;
 }
 
-export function folderOptions(folders: FolderItem[], excludedId = 0) {
+export function folderOptions(folders: FolderItem[], excludedId = 0, rootLabel = "Root") {
   const groups = groupByParent(folders, (folder) => folder.parentId);
-  const options = [{ value: "0", label: "根目录" }];
+  const options = [{ value: "0", label: rootLabel }];
 
   function visit(parent: number, path: string) {
     for (const folder of groups.get(parent) ?? []) {
@@ -145,7 +146,7 @@ interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
   entryEndContent?: (entry: E) => ReactNode;
   folderEndContent?: (folder: F) => ReactNode;
   folderClickMode?: "select" | "toggle";
-  entryMonospace?: boolean;
+  entryMonospace?: boolean | ((entry: E) => boolean);
   search: string;
   selection: ExplorerSelection | null;
   revealTarget?: { treeId: string; nonce: number } | null;
@@ -186,6 +187,7 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   actions,
   emptyActions,
 }: ExplorerTreeProps<F, E>) {
+  const { t } = useI18n();
   const [menuTarget, setMenuTarget] = useState<MenuTarget<F, E>>(null);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
 
@@ -265,8 +267,11 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
       kind === "folder" ? folderEndContent?.(item) : entryEndContent?.(item);
 
     const tooltipText = kind === "entry" ? entryTooltip?.(item)?.trim() : undefined;
+    const isMonospace =
+      kind === "entry" &&
+      (typeof entryMonospace === "function" ? entryMonospace(item) : entryMonospace);
     const textNode = (
-      <Text maxLines={1} className={kind === "entry" && entryMonospace ? "explorer-mono-label" : undefined}>
+      <Text maxLines={1} className={isMonospace ? "explorer-mono-label" : undefined}>
         {name}
       </Text>
     );
@@ -511,7 +516,7 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
 
   return (
     <ContextMenu
-      label={`${label}操作`}
+      label={t("common.actionsSuffix", { label })}
       className="explorer-context-menu"
       triggerAs="div"
       size="sm"
@@ -551,7 +556,7 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
         {items.length === 0 ? (
           <div className="sidebar-empty" role="status">
             {query ? <Search size={16} aria-hidden="true" /> : <FolderOpen size={16} aria-hidden="true" />}
-            <p>{query ? "未找到匹配项" : emptyLabel}</p>
+            <p>{query ? t("common.noMatches") : emptyLabel}</p>
           </div>
         ) : (
           <TreeList

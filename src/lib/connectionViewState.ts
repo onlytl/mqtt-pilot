@@ -1,4 +1,5 @@
 import type { ExplorerSelection } from "../components/ExplorerTree";
+import type { SubscriptionDisplayMode } from "./settings";
 import type {
   MessageDirectionFilter,
   MessageSearchMode,
@@ -10,6 +11,7 @@ import type {
 export interface ConnectionViewState {
   topicSelection: ExplorerSelection | null;
   topicSearch: string;
+  subscriptionDisplayMode: SubscriptionDisplayMode | null;
   collapsedTopicFolderIds: number[];
   messageSearch: string;
   searchMode: MessageSearchMode;
@@ -36,6 +38,7 @@ export const DEFAULT_TIME_RANGE: MessageTimeRange = {
 export const DEFAULT_CONNECTION_VIEW_STATE: ConnectionViewState = {
   topicSelection: null,
   topicSearch: "",
+  subscriptionDisplayMode: null,
   collapsedTopicFolderIds: [],
   messageSearch: "",
   searchMode: "text",
@@ -125,9 +128,15 @@ export function sanitizeConnectionViewState(raw: unknown): ConnectionViewState {
       ? src.payloadFormat
       : "json";
 
+  const subscriptionDisplayMode: SubscriptionDisplayMode | null =
+    src.subscriptionDisplayMode === "topic" || src.subscriptionDisplayMode === "alias"
+      ? src.subscriptionDisplayMode
+      : null;
+
   return {
     topicSelection,
     topicSearch: typeof src.topicSearch === "string" ? src.topicSearch : "",
+    subscriptionDisplayMode,
     collapsedTopicFolderIds,
     messageSearch: typeof src.messageSearch === "string" ? src.messageSearch : "",
     searchMode,

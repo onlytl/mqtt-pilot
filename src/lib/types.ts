@@ -43,3 +43,26 @@ export interface PublishDraft {
   retained: boolean;
   format: PublishPayloadFormat;
 }
+
+export interface PublishTemplateSaveInput {
+  id?: number;
+  name: string;
+  topic: string;
+  payload: string;
+  qos: 0 | 1 | 2;
+  retained: boolean;
+  format: PublishPayloadFormat;
+}
+
+export interface ScheduledPublishConfig {
+  intervalMs: number;
+  totalCount: number;
+}
+
+export interface ScheduledPublishStatus {
+  running: boolean;
+  sentCount: number;
+  totalCount: number;
+  intervalMs: number;
+  topic: string;
+}

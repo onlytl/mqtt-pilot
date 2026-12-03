@@ -10,6 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, PlugZap, RefreshCw } from "lucide-react";
 import { isMyGo } from "mygo-runtime";
 import { useActionState, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import {
   composeBrokerUrl,
   DEFAULT_PROTOCOL_PORTS,
@@ -56,6 +57,7 @@ export default function ConnectionDialog({
   onSubmit,
   onClose,
 }: ConnectionDialogProps) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<CatalogNode>(() => {
     if (request.mode === "edit" && request.node.kind === "entry") {
       const item = request.node.item;
@@ -104,8 +106,18 @@ export default function ConnectionDialog({
 
   const deleting = request.mode === "delete";
   const isConnectionForm = !deleting && draft.kind === "entry";
-  const objectLabel = draft.kind === "folder" ? "目录" : "连接";
-  const title = `${deleting ? "删除" : draft.item.id ? "编辑" : "新建"}${objectLabel}`;
+  const title =
+    draft.kind === "folder"
+      ? deleting
+        ? t("connDialog.deleteFolder")
+        : draft.item.id
+          ? t("connDialog.editFolder")
+          : t("connDialog.newFolder")
+      : deleting
+        ? t("connDialog.deleteConnection")
+        : draft.item.id
+          ? t("connDialog.editConnection")
+          : t("connDialog.newConnection");
 
   function buildPreparedConnection(conn: Connection): Connection {
     return {
@@ -124,7 +136,7 @@ export default function ConnectionDialog({
       await onSubmit({ ...request, node: nextNode });
       return "";
     } catch (cause) {
-      return cause instanceof Error ? cause.message : "操作失败，请重试。";
+      return cause instanceof Error ? cause.message : t("common.operationFailed");
     }
   }, "");
 
@@ -132,18 +144,18 @@ export default function ConnectionDialog({
     if (draft.kind !== "entry" || testing || pending) return;
     const prepared = buildPreparedConnection(draft.item);
     if (!brokerHost.trim()) {
-      setTestResult({ status: "error", message: "请先输入 Broker 地址" });
+      setTestResult({ status: "error", message: t("connDialog.testNeedHost") });
       return;
     }
     if (!prepared.port || prepared.port < 1 || prepared.port > 65535) {
-      setTestResult({ status: "error", message: "请输入有效的端口号（1-65535）" });
+      setTestResult({ status: "error", message: t("connDialog.testInvalidPort") });
       return;
     }
 
     if (!isMyGo()) {
       setTestResult({
         status: "success",
-        message: "配置格式校验通过（浏览器预览环境暂不发起实际网络连接）",
+        message: t("connDialog.testPreviewOk"),
       });
       return;
     }
@@ -156,12 +168,12 @@ export default function ConnectionDialog({
       const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
       setTestResult({
         status: "success",
-        message: `连接测试成功 (${elapsedMs} ms)`,
+        message: t("connDialog.testSuccess", { ms: elapsedMs }),
       });
     } catch (cause) {
       setTestResult({
         status: "error",
-        message: cause instanceof Error ? cause.message : "连接测试失败，请检查地址与配置。",
+        message: cause instanceof Error ? cause.message : t("connDialog.testFailed"),
       });
     } finally {
       setTesting(false);
@@ -170,7 +182,7 @@ export default function ConnectionDialog({
 
   const footerStart = isConnectionForm ? (
     <Button
-      label={testing ? "测试中…" : "测试连接"}
+      label={testing ? t("connDialog.testing") : t("connDialog.testConnection")}
       icon={<PlugZap size={13} strokeWidth={1.75} aria-hidden="true" />}
       variant="secondary"
       size="sm"
@@ -195,13 +207,15 @@ export default function ConnectionDialog({
     >
       {deleting ? (
         <p className="delete-description">
-          确定删除「{draft.item.name}」？
-          {draft.kind === "folder" ? "其子目录和连接将移到上一级。" : "此连接的本地订阅和消息记录也将删除。"}
+          {t("connDialog.deleteConfirm", { name: draft.item.name })}
+          {draft.kind === "folder"
+            ? t("connDialog.deleteFolderNote")
+            : t("connDialog.deleteConnectionNote")}
         </p>
       ) : draft.kind === "folder" ? (
         <>
           <TextInput
-            label="目录名称"
+            label={t("connDialog.folderName")}
             size="sm"
             isRequired
             hasAutoFocus
@@ -211,9 +225,9 @@ export default function ConnectionDialog({
             isDisabled={pending}
           />
           <Selector
-            label="上级目录"
+            label={t("connDialog.parentFolder")}
             size="sm"
-            options={folderOptions(folders, draft.item.id)}
+            options={folderOptions(folders, draft.item.id, t("common.rootFolder"))}
             value={String(draft.item.parentId)}
             onChange={(value) =>
               setDraft({ kind: "folder", item: { ...draft.item, parentId: Number(value) } })
@@ -296,31 +310,41 @@ function ConnectionFields({
   onHostChange: (host: string) => void;
   onChange: (value: Connection) => void;
 }) {
+  const { t } = useI18n();
   const [showPassword, setShowPassword] = useState(false);
   const authType =
     connection.authType === "basic" || connection.authType === "cert"
       ? connection.authType
       : "none";
 
-  const advancedSummary = `MQTT ${connection.protocolVersion} · 超时 ${connection.connectTimeout || 10}s · ${
-    connection.autoReconnect ? `自动重连 ${connection.reconnectPeriod || 4}s` : "不自动重连"
-  }`;
+  const timeoutSec = connection.connectTimeout || 10;
+  const periodSec = connection.reconnectPeriod || 4;
+  const advancedSummary = connection.autoReconnect
+    ? t("connDialog.advancedSummaryAuto", {
+        version: connection.protocolVersion,
+        timeout: timeoutSec,
+        period: periodSec,
+      })
+    : t("connDialog.advancedSummaryManual", {
+        version: connection.protocolVersion,
+        timeout: timeoutSec,
+      });
 
   return (
     <>
       <Selector
-        label="所属目录"
+        label={t("connDialog.folder")}
         size="sm"
-        options={folderOptions(folders)}
+        options={folderOptions(folders, 0, t("common.rootFolder"))}
         value={String(connection.folderId)}
         onChange={(value) => onChange({ ...connection, folderId: Number(value) })}
         isDisabled={isDisabled}
       />
 
       <TextInput
-        label="连接名称"
+        label={t("connDialog.connName")}
         size="sm"
-        placeholder="例如：生产环境主集群"
+        placeholder={t("connDialog.connNamePlaceholder")}
         isRequired
         hasAutoFocus
         autoComplete="off"
@@ -330,14 +354,14 @@ function ConnectionFields({
       />
 
       <InputGroup
-        label="Broker 地址"
+        label={t("connDialog.brokerAddress")}
         size="sm"
         isRequired
         isDisabled={isDisabled}
         className="broker-address-group"
       >
         <Selector
-          label="传输协议"
+          label={t("connDialog.protocol")}
           isLabelHidden
           size="sm"
           width={84}
@@ -351,11 +375,11 @@ function ConnectionFields({
           }}
         />
         <TextInput
-          label="Broker 主机地址"
+          label={t("connDialog.host")}
           isLabelHidden
           size="sm"
           width="100%"
-          placeholder="例如：mqtt.example.com 或 192.168.1.10"
+          placeholder={t("connDialog.hostPlaceholder")}
           autoComplete="off"
           isDisabled={isDisabled}
           value={brokerHost}
@@ -364,7 +388,7 @@ function ConnectionFields({
       </InputGroup>
 
       <NumberInput
-        label="端口"
+        label={t("connDialog.port")}
         size="sm"
         min={1}
         max={65535}
@@ -375,9 +399,9 @@ function ConnectionFields({
         onChange={(port) => onChange({ ...connection, port })}
       />
 
-      <InputGroup label="客户端 ID" size="sm" isDisabled={isDisabled}>
+      <InputGroup label={t("connDialog.clientId")} size="sm" isDisabled={isDisabled}>
         <TextInput
-          label="客户端 ID"
+          label={t("connDialog.clientId")}
           isLabelHidden
           size="sm"
           width="100%"
@@ -388,22 +412,22 @@ function ConnectionFields({
           onChange={(clientId) => onChange({ ...connection, clientId })}
         />
         <Button
-          label="重新生成客户端 ID"
+          label={t("connDialog.regenerateClientId")}
           icon={<RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />}
           variant="secondary"
           size="sm"
           isIconOnly
           isDisabled={isDisabled}
-          tooltip="随机生成"
+          tooltip={t("connDialog.randomGenerate")}
           onClick={() => onChange({ ...connection, clientId: generateDefaultClientId() })}
         />
       </InputGroup>
 
       <div className="connection-auth-section">
         <div className="connection-auth-header">
-          <span className="connection-section-label">认证方式</span>
+          <span className="connection-section-label">{t("connDialog.authMethod")}</span>
           <SegmentedControl
-            label="认证方式"
+            label={t("connDialog.authMethod")}
             size="sm"
             value={authType}
             isDisabled={isDisabled}
@@ -413,38 +437,38 @@ function ConnectionFields({
               }
             }}
           >
-            <SegmentedControlItem value="none" label="无" />
+            <SegmentedControlItem value="none" label={t("connDialog.authNone")} />
             <SegmentedControlItem value="basic" label="Basic" />
-            <SegmentedControlItem value="cert" label="客户端证书" />
+            <SegmentedControlItem value="cert" label={t("connDialog.authCert")} />
           </SegmentedControl>
         </div>
 
         {authType === "basic" ? (
           <div className="connection-fields-row">
             <TextInput
-              label="用户名"
+              label={t("connDialog.username")}
               size="sm"
-              placeholder="输入用户名"
+              placeholder={t("connDialog.usernamePlaceholder")}
               autoComplete="off"
               isDisabled={isDisabled}
               value={connection.username}
               onChange={(username) => onChange({ ...connection, username })}
             />
-            <InputGroup label="密码" size="sm" isDisabled={isDisabled}>
+            <InputGroup label={t("connDialog.password")} size="sm" isDisabled={isDisabled}>
               <TextInput
                 type={showPassword ? "text" : "password"}
-                label="密码"
+                label={t("connDialog.password")}
                 isLabelHidden
                 size="sm"
                 width="100%"
-                placeholder="输入密钥 / 密码"
+                placeholder={t("connDialog.passwordPlaceholder")}
                 autoComplete="off"
                 isDisabled={isDisabled}
                 value={connection.password}
                 onChange={(password) => onChange({ ...connection, password })}
               />
               <Button
-                label={showPassword ? "隐藏密码" : "显示密码"}
+                label={showPassword ? t("connDialog.hidePassword") : t("connDialog.showPassword")}
                 icon={
                   showPassword ? (
                     <EyeOff size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -456,7 +480,7 @@ function ConnectionFields({
                 size="sm"
                 isIconOnly
                 isDisabled={isDisabled}
-                tooltip={showPassword ? "隐藏密码" : "显示密码"}
+                tooltip={showPassword ? t("connDialog.hidePassword") : t("connDialog.showPassword")}
                 onClick={() => setShowPassword((prev) => !prev)}
               />
             </InputGroup>
@@ -466,27 +490,27 @@ function ConnectionFields({
         {authType === "cert" ? (
           <div className="connection-cert-fields">
             <TextInput
-              label="CA 证书路径"
+              label={t("connDialog.caCertPath")}
               size="sm"
-              placeholder="例如：/path/to/ca.crt"
+              placeholder={t("connDialog.caCertPlaceholder")}
               autoComplete="off"
               isDisabled={isDisabled}
               value={connection.caCertPath}
               onChange={(caCertPath) => onChange({ ...connection, caCertPath })}
             />
             <TextInput
-              label="客户端证书路径"
+              label={t("connDialog.clientCertPath")}
               size="sm"
-              placeholder="例如：/path/to/client.crt"
+              placeholder={t("connDialog.clientCertPlaceholder")}
               autoComplete="off"
               isDisabled={isDisabled}
               value={connection.clientCertPath}
               onChange={(clientCertPath) => onChange({ ...connection, clientCertPath })}
             />
             <TextInput
-              label="客户端私钥路径"
+              label={t("connDialog.clientKeyPath")}
               size="sm"
-              placeholder="例如：/path/to/client.key"
+              placeholder={t("connDialog.clientKeyPlaceholder")}
               autoComplete="off"
               isDisabled={isDisabled}
               value={connection.clientKeyPath}
@@ -501,14 +525,14 @@ function ConnectionFields({
           defaultIsOpen={false}
           trigger={
             <div className="connection-advanced-trigger">
-              <span className="connection-section-label">高级配置</span>
+              <span className="connection-section-label">{t("connDialog.advanced")}</span>
               <span className="connection-advanced-summary">{advancedSummary}</span>
             </div>
           }
         >
           <div className="connection-advanced-body">
             <Selector
-              label="协议版本"
+              label={t("connDialog.protocolVersion")}
               size="sm"
               options={protocolVersions}
               value={connection.protocolVersion}
@@ -517,12 +541,12 @@ function ConnectionFields({
             />
 
             <NumberInput
-              label="连接超时"
+              label={t("connDialog.connectTimeout")}
               size="sm"
               min={1}
               max={300}
               isIntegerOnly
-              units="秒"
+              units={t("connDialog.unitSeconds")}
               isDisabled={isDisabled}
               value={connection.connectTimeout || 10}
               onChange={(connectTimeout) => onChange({ ...connection, connectTimeout })}
@@ -534,7 +558,7 @@ function ConnectionFields({
               min={0}
               max={65535}
               isIntegerOnly
-              units="秒"
+              units={t("connDialog.unitSeconds")}
               isDisabled={isDisabled}
               value={connection.keepAlive}
               onChange={(keepAlive) => onChange({ ...connection, keepAlive })}
@@ -542,7 +566,7 @@ function ConnectionFields({
 
             <div className="connection-reconnect-switch">
               <Switch
-                label="自动重连"
+                label={t("connDialog.autoReconnect")}
                 size="sm"
                 labelSpacing="spread"
                 labelPosition="start"
@@ -554,12 +578,12 @@ function ConnectionFields({
             </div>
 
             <NumberInput
-              label="重连周期"
+              label={t("connDialog.reconnectPeriod")}
               size="sm"
               min={1}
               max={3600}
               isIntegerOnly
-              units="秒"
+              units={t("connDialog.unitSeconds")}
               isDisabled={isDisabled || !connection.autoReconnect}
               value={connection.reconnectPeriod || 4}
               onChange={(reconnectPeriod) => onChange({ ...connection, reconnectPeriod })}
@@ -569,10 +593,10 @@ function ConnectionFields({
       </div>
 
       <TextArea
-        label="备注"
+        label={t("connDialog.notes")}
         size="sm"
         rows={2}
-        placeholder="选填：环境说明、权限或注意事项"
+        placeholder={t("connDialog.notesPlaceholder")}
         autoComplete="off"
         isDisabled={isDisabled}
         value={connection.notes}

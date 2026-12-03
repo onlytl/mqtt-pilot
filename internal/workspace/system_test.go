@@ -20,6 +20,7 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 
 	connSvc := NewConnections(srcDB)
 	subSvc := NewSubscriptions(srcDB)
+	tplSvc := NewTemplates(srcDB)
 	sysSvc := NewSystem(srcDB, "0.1.0")
 
 	info := sysSvc.SupportInfo(ctx)
@@ -53,6 +54,17 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 		Alias:        "环境温度",
 		Enabled:      true,
 		Color:        "teal",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tplSvc.Save(ctx, PublishTemplate{
+		ConnectionID: conn.ID,
+		Name:         "心跳压测",
+		Topic:        "sensors/sim",
+		Payload:      `{"seq":{{seq}}}`,
+		QoS:          1,
+		Retained:     true,
+		Format:       "json",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +103,13 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 	}
 	if len(dstSubs.Subscriptions) != 1 || dstSubs.Subscriptions[0].Alias != "环境温度" || !dstSubs.Subscriptions[0].Enabled || dstSubs.Subscriptions[0].Color != "teal" {
 		t.Fatalf("imported subscription alias, color, or enabled state missing: %+v", dstSubs)
+	}
+	dstTemplates, err := NewTemplates(dstDB).List(ctx, dstConns.Connections[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dstTemplates) != 1 || dstTemplates[0].Name != "心跳压测" || !dstTemplates[0].Retained {
+		t.Fatalf("imported publish template missing: %+v", dstTemplates)
 	}
 }
 

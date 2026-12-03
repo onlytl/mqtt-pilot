@@ -14,6 +14,7 @@ export interface SaveTextFileOptions {
   extension: "json" | "csv";
   content: string;
   mimeType: string;
+  fileDescription?: string;
 }
 
 export interface SaveTextFileOutcome {
@@ -153,6 +154,7 @@ export async function saveTextFileWithPicker({
   extension,
   content,
   mimeType,
+  fileDescription,
 }: SaveTextFileOptions): Promise<SaveTextFileOutcome> {
   if (isMyGo()) {
     const res = await System.saveTextFile({
@@ -172,7 +174,7 @@ export async function saveTextFileWithPicker({
         suggestedName: defaultName,
         types: [
           {
-            description: `${extension.toUpperCase()} 文件`,
+            description: fileDescription ?? `${extension.toUpperCase()} File`,
             accept: { [mimeBase]: [`.${extension}`] },
           },
         ],

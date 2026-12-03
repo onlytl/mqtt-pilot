@@ -2,6 +2,7 @@ import type { AppLocale } from "./i18n";
 
 export type Appearance = "system" | "light" | "dark";
 export type DefaultMessageDisplay = "expanded" | "collapsed";
+export type SubscriptionDisplayMode = "topic" | "alias";
 export type NotificationLevel = "all" | "errors" | "off";
 export type NotificationPosition = "bottomEnd" | "bottomStart" | "topEnd" | "topStart";
 
@@ -12,6 +13,7 @@ export interface AppSettings {
   uiFont: string;
   messageFont: string;
   defaultMessageDisplay: DefaultMessageDisplay;
+  defaultSubscriptionDisplay: SubscriptionDisplayMode;
   maxMessages: number;
   unlimitedMessages: boolean;
   notificationLevel: NotificationLevel;
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   uiFont: "",
   messageFont: "",
   defaultMessageDisplay: "expanded",
+  defaultSubscriptionDisplay: "topic",
   maxMessages: 500,
   unlimitedMessages: false,
   notificationLevel: "all",
@@ -94,6 +97,8 @@ export function loadSettings(): AppSettings {
       messageFont: typeof parsed.messageFont === "string" ? parsed.messageFont : "",
       defaultMessageDisplay:
         parsed.defaultMessageDisplay === "collapsed" ? "collapsed" : "expanded",
+      defaultSubscriptionDisplay:
+        parsed.defaultSubscriptionDisplay === "alias" ? "alias" : "topic",
       maxMessages:
         typeof parsed.maxMessages === "number" &&
         Number.isFinite(parsed.maxMessages) &&

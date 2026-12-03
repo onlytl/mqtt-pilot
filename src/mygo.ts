@@ -81,6 +81,19 @@ export interface PublishRequest {
   retained: boolean;
 }
 
+/** PublishTemplate stores a reusable MQTT publish preset scoped to one saved connection. */
+export interface PublishTemplate {
+  id: number;
+  connectionId: number;
+  name: string;
+  topic: string;
+  payload: string;
+  qos: number;
+  retained: boolean;
+  format: string;
+  updatedAt: number;
+}
+
 /** ReorderNodeRequest describes moving a folder or entry to a parent directory and ordering siblings. */
 export interface ReorderNodeRequest {
   kind: string;
@@ -182,6 +195,16 @@ export const Subscriptions = {
   setSubscriptionColor: bind<[number, number, string], Subscription>("Subscriptions.SetSubscriptionColor", (connectionID: number, id: number, color: string) => [connectionID, id, color]),
   /** SetSubscriptionEnabled enables or disables a subscription and syncs with any live MQTT session. */
   setSubscriptionEnabled: bind<[number, number, boolean], Subscription>("Subscriptions.SetSubscriptionEnabled", (connectionID: number, id: number, enabled: boolean) => [connectionID, id, enabled]),
+} as const;
+
+/** Templates manages persisted publish templates in SQLite. */
+export const Templates = {
+  /** Delete removes one publish template belonging to connectionID. */
+  delete: bind<[number, number], void>("Templates.Delete", (connectionID: number, id: number) => [connectionID, id]),
+  /** List returns all saved publish templates for connectionID ordered most recently updated first. */
+  list: bind<[number], PublishTemplate[]>("Templates.List", (connectionID: number) => [connectionID]),
+  /** Save creates or updates a publish template scoped to its connection. */
+  save: bind<[PublishTemplate], PublishTemplate>("Templates.Save", (tpl: PublishTemplate) => [tpl]),
 } as const;
 
 /** MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages. */

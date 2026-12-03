@@ -1,3 +1,4 @@
+import type { AppLocale } from "./i18n";
 import type { MqttMessage, MessageSearchMode, MessageTimeRange } from "./types";
 
 export interface CompiledMessageQuery {
@@ -81,6 +82,7 @@ function parseLiteralValue(raw: string): unknown {
 
 function splitTopLevelComparison(
   expr: string,
+  locale: AppLocale,
 ): { pathPart: string; op?: ComparisonOp; rhsRaw?: string } | { error: string } {
   let bracketDepth = 0;
   let quoteChar: string | null = null;
@@ -123,7 +125,12 @@ function splitTopLevelComparison(
         const pathPart = expr.slice(0, i).trim();
         const rhsRaw = expr.slice(i + 2).trim();
         if (!pathPart || !rhsRaw) {
-          return { error: `JSONPath 比较表达式 "${two}" 缺少左值或右值` };
+          return {
+            error:
+              locale === "en-US"
+                ? `JSONPath comparison "${two}" is missing a left or right operand`
+                : `JSONPath 比较表达式 "${two}" 缺少左值或右值`,
+          };
         }
         return { pathPart, op: two, rhsRaw };
       }
@@ -131,7 +138,12 @@ function splitTopLevelComparison(
         const pathPart = expr.slice(0, i).trim();
         const rhsRaw = expr.slice(i + 1).trim();
         if (!pathPart || !rhsRaw) {
-          return { error: `JSONPath 比较表达式 "${ch}" 缺少左值或右值` };
+          return {
+            error:
+              locale === "en-US"
+                ? `JSONPath comparison "${ch}" is missing a left or right operand`
+                : `JSONPath 比较表达式 "${ch}" 缺少左值或右值`,
+          };
         }
         return { pathPart, op: ch, rhsRaw };
       }
@@ -144,38 +156,53 @@ function splitTopLevelComparison(
   return { pathPart: expr.trim() };
 }
 
-function parseFilterExpression(inner: string): PathSegment | { error: string } {
+function parseFilterExpression(inner: string, locale: AppLocale): PathSegment | { error: string } {
   const match = /^\?\(\s*@(?:\.([A-Za-z0-9_$-]+)|\[(['"])([^'"]+)\2\])\s*(?:(==|!=|>=|<=|~=|>|<)\s*([\s\S]+))?\s*\)$/.exec(
     inner.trim(),
   );
   if (!match) {
-    return { error: `暂不支持的过滤语法：[${inner}]` };
+    return {
+      error:
+        locale === "en-US"
+          ? `Unsupported filter syntax: [${inner}]`
+          : `暂不支持的过滤语法：[${inner}]`,
+    };
   }
   const field = match[1] ?? match[3] ?? "";
   const op = match[4] as ComparisonOp | undefined;
   const rhsRaw = match[5];
   if (!field) {
-    return { error: "过滤条件缺少字段名" };
+    return { error: locale === "en-US" ? "Filter condition is missing field name" : "过滤条件缺少字段名" };
   }
   if (!op) {
     return { kind: "filter", field };
   }
   if (!rhsRaw || !rhsRaw.trim()) {
-    return { error: "过滤条件缺少比较值" };
+    return { error: locale === "en-US" ? "Filter condition is missing comparison value" : "过滤条件缺少比较值" };
   }
   if (op === "~=") {
     try {
       return { kind: "filter", field, op, regex: parseRegexLiteral(rhsRaw.trim(), "i") };
     } catch {
-      return { error: "过滤条件中的正则表达式无效" };
+      return {
+        error:
+          locale === "en-US"
+            ? "Invalid regular expression inside filter condition"
+            : "过滤条件中的正则表达式无效",
+      };
     }
   }
   return { kind: "filter", field, op, rhs: parseLiteralValue(rhsRaw) };
 }
 
-function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | { error: string } {
+function parseJsonPathSegments(
+  rawPath: string,
+  locale: AppLocale,
+): { segments: PathSegment[] } | { error: string } {
   let path = rawPath.trim();
-  if (!path) return { error: "请输入 JSONPath 表达式" };
+  if (!path) {
+    return { error: locale === "en-US" ? "Please enter a JSONPath expression" : "请输入 JSONPath 表达式" };
+  }
 
   if (path === "$") {
     return { segments: [] };
@@ -183,7 +210,12 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
   if (path.startsWith("$")) {
     path = path.slice(1);
     if (!path.startsWith(".") && !path.startsWith("[")) {
-      return { error: 'JSONPath 根节点 "$" 后请使用 "."、".." 或 "["' };
+      return {
+        error:
+          locale === "en-US"
+            ? 'JSONPath root "$" must be followed by ".", "..", or "["'
+            : 'JSONPath 根节点 "$" 后请使用 "."、".." 或 "["',
+      };
     }
   } else if (!path.startsWith(".") && !path.startsWith("[")) {
     path = `.${path}`;
@@ -196,7 +228,12 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
     if (path.startsWith("..", i)) {
       i += 2;
       if (i >= path.length) {
-        return { error: '递归操作符 ".." 后不能为空' };
+        return {
+          error:
+            locale === "en-US"
+              ? 'Recursive operator ".." cannot end an expression'
+              : '递归操作符 ".." 后不能为空',
+        };
       }
       if (path[i] === "*") {
         segments.push({ kind: "recursive" });
@@ -213,7 +250,12 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
       }
       const key = path.slice(start, i).trim();
       if (!key) {
-        return { error: '递归操作符 ".." 后缺少属性名' };
+        return {
+          error:
+            locale === "en-US"
+              ? 'Missing property name after recursive operator ".."'
+              : '递归操作符 ".." 后缺少属性名',
+        };
       }
       segments.push({ kind: "recursive", key });
       continue;
@@ -222,7 +264,12 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
     if (path[i] === ".") {
       i += 1;
       if (i >= path.length) {
-        return { error: 'JSONPath 末尾不能以 "." 结束' };
+        return {
+          error:
+            locale === "en-US"
+              ? 'JSONPath cannot end with "."'
+              : 'JSONPath 末尾不能以 "." 结束',
+        };
       }
       if (path[i] === "*") {
         segments.push({ kind: "wildcard" });
@@ -238,7 +285,12 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
       }
       const key = path.slice(start, i).trim();
       if (!key) {
-        return { error: 'JSONPath 中存在无效的空属性名' };
+        return {
+          error:
+            locale === "en-US"
+              ? "Empty property name in JSONPath"
+              : "JSONPath 中存在无效的空属性名",
+        };
       }
       segments.push({ kind: "prop", key });
       continue;
@@ -266,21 +318,31 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
         j += 1;
       }
       if (depth !== 0) {
-        return { error: 'JSONPath 中括号 "[" 未闭合' };
+        return {
+          error:
+            locale === "en-US"
+              ? 'Unclosed "[" bracket in JSONPath'
+              : 'JSONPath 中括号 "[" 未闭合',
+        };
       }
 
       const inner = path.slice(i + 1, j - 1).trim();
       i = j;
 
       if (!inner) {
-        return { error: "JSONPath 中括号内不能为空" };
+        return {
+          error:
+            locale === "en-US"
+              ? "Empty bracket selector [] in JSONPath"
+              : "JSONPath 中括号内不能为空",
+        };
       }
       if (inner === "*") {
         segments.push({ kind: "wildcard" });
         continue;
       }
       if (inner.startsWith("?")) {
-        const filterSeg = parseFilterExpression(inner);
+        const filterSeg = parseFilterExpression(inner, locale);
         if ("error" in filterSeg) return filterSeg;
         segments.push(filterSeg);
         continue;
@@ -307,10 +369,20 @@ function parseJsonPathSegments(rawPath: string): { segments: PathSegment[] } | {
         });
         continue;
       }
-      return { error: `无效的索引或属性选择器：[${inner}]` };
+      return {
+        error:
+          locale === "en-US"
+            ? `Invalid index or property selector: [${inner}]`
+            : `无效的索引或属性选择器：[${inner}]`,
+      };
     }
 
-    return { error: `JSONPath 语法错误（位置 ${i + 1}）` };
+    return {
+      error:
+        locale === "en-US"
+          ? `JSONPath syntax error at position ${i + 1}`
+          : `JSONPath 语法错误（位置 ${i + 1}）`,
+    };
   }
 
   return { segments };
@@ -474,6 +546,7 @@ function evaluateJsonPath(root: unknown, segments: readonly PathSegment[]): unkn
 export function compileMessageQuery(
   rawQuery: string,
   mode: MessageSearchMode,
+  locale: AppLocale = "zh-CN",
 ): CompiledMessageQuery {
   const trimmed = rawQuery.trim();
   if (!trimmed) {
@@ -503,19 +576,24 @@ export function compileMessageQuery(
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : "正则表达式语法错误",
+        error:
+          err instanceof Error
+            ? err.message
+            : locale === "en-US"
+              ? "Invalid regular expression syntax"
+              : "正则表达式语法错误",
         isActive: true,
         match: () => true,
       };
     }
   }
 
-  const split = splitTopLevelComparison(trimmed);
+  const split = splitTopLevelComparison(trimmed, locale);
   if ("error" in split) {
     return { ok: false, error: split.error, isActive: true, match: () => true };
   }
 
-  const parsedPath = parseJsonPathSegments(split.pathPart);
+  const parsedPath = parseJsonPathSegments(split.pathPart, locale);
   if ("error" in parsedPath) {
     return { ok: false, error: parsedPath.error, isActive: true, match: () => true };
   }
@@ -530,7 +608,12 @@ export function compileMessageQuery(
       } catch (err) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : "JSONPath 正则表达式无效",
+          error:
+            err instanceof Error
+              ? err.message
+              : locale === "en-US"
+                ? "Invalid regular expression in JSONPath"
+                : "JSONPath 正则表达式无效",
           isActive: true,
           match: () => true,
         };

@@ -28,20 +28,30 @@ import {
   isConcretePublishTopic,
   matchesTopicFilter,
 } from "./lib/mqttTopic";
-import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
+import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_PUBLISH_TEMPLATES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
+import { renderPublishTemplateText } from "./lib/publishVariables";
 import type { AppSettings } from "./lib/settings";
 import { useAppToast } from "./lib/toast";
 import { normalizeTopicColor, type TopicColor } from "./lib/topicColors";
 import { applyLocalTreeReorder, type TreeReorderPlan } from "./lib/treeOrder";
-import type { ConnectionStatus, MqttMessage, PublishDraft } from "./lib/types";
+import type {
+  ConnectionStatus,
+  MqttMessage,
+  PublishDraft,
+  PublishTemplateSaveInput,
+  ScheduledPublishConfig,
+  ScheduledPublishStatus,
+} from "./lib/types";
 import {
   Connections,
   events,
   MQTT,
   Subscriptions,
+  Templates,
   type Connection,
   type ConnectionCatalog,
   type Message as GoMessage,
+  type PublishTemplate,
   type Subscription,
   type SubscriptionCatalog,
   type TopicFolder,
@@ -60,6 +70,19 @@ const defaultPublishDraft: PublishDraft = {
   qos: 1,
   retained: false,
   format: "json",
+};
+
+const DEFAULT_SCHEDULE_CONFIG: ScheduledPublishConfig = {
+  intervalMs: 1000,
+  totalCount: 10,
+};
+
+const IDLE_SCHEDULE_STATUS: ScheduledPublishStatus = {
+  running: false,
+  sentCount: 0,
+  totalCount: 0,
+  intervalMs: 1000,
+  topic: "",
 };
 
 function toFrontendMessage(msg: GoMessage): MqttMessage {
@@ -99,6 +122,8 @@ export function App({
   const hasWindowControls = hasRuntime && ["win32", "darwin", "linux"].includes(runtime().platform);
   const showToast = useAppToast();
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const messageRetentionLimit = settings.unlimitedMessages ? Infinity : settings.maxMessages;
   const messageLimitRef = useRef(messageRetentionLimit);
@@ -179,9 +204,28 @@ export function App({
     saveCollapsedConnectionFolders(collapsedConnFolderIds);
   }, [collapsedConnFolderIds]);
 
-  // Publish & Settings state
-  const [publishDraft, setPublishDraft] = useState<PublishDraft>(defaultPublishDraft);
+  // Publish drafts, templates, background schedulers & Settings state
+  const [publishDraftsByConn, setPublishDraftsByConn] = useState<Record<number, PublishDraft>>({});
+  const [templatesByConn, setTemplatesByConn] = useState<Record<number, PublishTemplate[]>>(() =>
+    hasRuntime ? {} : PREVIEW_PUBLISH_TEMPLATES,
+  );
+  const [templateRevision, setTemplateRevision] = useState(0);
+  const [scheduleConfigByConn, setScheduleConfigByConn] = useState<
+    Record<number, ScheduledPublishConfig>
+  >({});
+  const [scheduledStatusByConn, setScheduledStatusByConn] = useState<
+    Record<number, ScheduledPublishStatus>
+  >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const connectionStatesRef = useRef(connectionStates);
+  connectionStatesRef.current = connectionStates;
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+  const manualSeqByConnRef = useRef<Map<number, number>>(new Map());
+  const schedulersRef = useRef<
+    Map<number, { timerId: number | null; active: boolean; seq: number }>
+  >(new Map());
 
   const nextPreviewIdRef = useRef(10000);
   const nextId = () => {
@@ -247,7 +291,7 @@ export function App({
       setConnectionStates((prev) => ({ ...prev, [ev.connectionId]: nextStatus }));
       if (ev.status === "disconnected" && ev.error) {
         showToast({
-          body: `连接断开：${ev.error}`,
+          body: tRef.current("app.disconnectedError", { error: ev.error }),
           type: "error",
           uniqueID: `conn-err-${ev.connectionId}`,
         });
@@ -347,6 +391,16 @@ export function App({
     [selectedConnectionId],
   );
 
+  const activeSubscriptionDisplayMode =
+    activeViewState.subscriptionDisplayMode ?? settings.defaultSubscriptionDisplay;
+
+  const prevDefaultSubDisplayRef = useRef(settings.defaultSubscriptionDisplay);
+  useEffect(() => {
+    if (prevDefaultSubDisplayRef.current === settings.defaultSubscriptionDisplay) return;
+    prevDefaultSubDisplayRef.current = settings.defaultSubscriptionDisplay;
+    updateActiveViewState({ subscriptionDisplayMode: null });
+  }, [settings.defaultSubscriptionDisplay, updateActiveViewState]);
+
   const setTopicSelectionForConn = useCallback(
     (
       connId: number,
@@ -405,6 +459,57 @@ export function App({
       });
     },
     [updateActiveViewState],
+  );
+
+  // Load persisted publish templates when switching connections in desktop runtime
+  useEffect(() => {
+    if (!hasRuntime || selectedConnectionId === undefined) return;
+    const request = new AbortController();
+    void Templates.list.with({ signal: request.signal })(selectedConnectionId).then(
+      (items) => {
+        if (request.signal.aborted) return;
+        setTemplatesByConn((prev) => ({ ...prev, [selectedConnectionId]: items }));
+      },
+      () => {},
+    );
+    return () => request.abort();
+  }, [hasRuntime, selectedConnectionId, templateRevision]);
+
+  const publishDraft =
+    selectedConnectionId !== undefined
+      ? (publishDraftsByConn[selectedConnectionId] ?? defaultPublishDraft)
+      : defaultPublishDraft;
+
+  const activeTemplates =
+    selectedConnectionId !== undefined ? (templatesByConn[selectedConnectionId] ?? []) : [];
+
+  const activeScheduleConfig =
+    selectedConnectionId !== undefined
+      ? (scheduleConfigByConn[selectedConnectionId] ?? DEFAULT_SCHEDULE_CONFIG)
+      : DEFAULT_SCHEDULE_CONFIG;
+
+  const activeScheduleStatus =
+    selectedConnectionId !== undefined
+      ? (scheduledStatusByConn[selectedConnectionId] ?? IDLE_SCHEDULE_STATUS)
+      : IDLE_SCHEDULE_STATUS;
+
+  const scheduledConnIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const [key, status] of Object.entries(scheduledStatusByConn)) {
+      if (status.running) ids.add(Number(key));
+    }
+    return ids;
+  }, [scheduledStatusByConn]);
+
+  const updatePublishDraftForConn = useCallback(
+    (connId: number, updater: Partial<PublishDraft> | ((prev: PublishDraft) => PublishDraft)) => {
+      setPublishDraftsByConn((prev) => {
+        const current = prev[connId] ?? defaultPublishDraft;
+        const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
+        return { ...prev, [connId]: next };
+      });
+    },
+    [],
   );
 
   // Prune stale collapsed connection folder IDs once the connection catalog is ready.
@@ -639,7 +744,7 @@ export function App({
       if (mode === "edit") {
         if (node.kind === "folder") {
           const name = node.item.name.trim();
-          if (!name) throw new Error("请输入目录名称");
+          if (!name) throw new Error(t("app.errFolderName"));
           const saved = { ...node.item, name, id: node.item.id || nextId() };
           setCatalog((prev) => ({
             ...prev,
@@ -651,10 +756,10 @@ export function App({
         } else {
           const name = node.item.name.trim();
           const brokerUrl = node.item.brokerUrl.trim();
-          if (!name) throw new Error("请输入连接名称");
-          if (!brokerUrl) throw new Error("请输入 Broker 地址");
+          if (!name) throw new Error(t("app.errConnName"));
+          if (!brokerUrl) throw new Error(t("app.errBrokerUrl"));
           const port = node.item.port || (node.item.tlsEnabled ? 8883 : 1883);
-          if (port < 1 || port > 65535) throw new Error("请输入有效的端口号（1-65535）");
+          if (port < 1 || port > 65535) throw new Error(t("app.errInvalidPort"));
           const saved: Connection = {
             ...node.item,
             name,
@@ -734,7 +839,7 @@ export function App({
       if (mode === "edit") {
         if (node.kind === "folder") {
           const name = node.item.name.trim();
-          if (!name) throw new Error("请输入目录名称");
+          if (!name) throw new Error(t("app.errFolderName"));
           const saved = { ...node.item, name, id: node.item.id || nextId() };
           setPreviewSubsByConn((prev) => {
             const current = prev[connId] ?? emptySubscriptionCatalog;
@@ -752,7 +857,7 @@ export function App({
           setTopicSelectionForConn(connId, { kind: "folder", id: saved.id });
         } else {
           const topicFilter = node.item.topicFilter.trim();
-          if (!topicFilter) throw new Error("请输入有效的 MQTT 主题过滤器");
+          if (!topicFilter) throw new Error(t("app.errTopicFilter"));
           const saved = {
             ...node.item,
             topicFilter,
@@ -850,7 +955,9 @@ export function App({
         };
       });
       showToast({
-        body: enabled ? `已启用订阅：${sub.topicFilter}` : `已停用订阅：${sub.topicFilter}`,
+        body: enabled
+          ? t("app.subEnabled", { topic: sub.topicFilter })
+          : t("app.subDisabled", { topic: sub.topicFilter }),
         uniqueID: `sub-toggle-${sub.id}`,
       });
       return;
@@ -860,12 +967,14 @@ export function App({
       await Subscriptions.setSubscriptionEnabled(sub.connectionId, sub.id, enabled);
       refreshSubscriptions();
       showToast({
-        body: enabled ? `已启用订阅：${sub.topicFilter}` : `已停用订阅：${sub.topicFilter}`,
+        body: enabled
+          ? t("app.subEnabled", { topic: sub.topicFilter })
+          : t("app.subDisabled", { topic: sub.topicFilter }),
         uniqueID: `sub-toggle-${sub.id}`,
       });
     } catch (err) {
       showToast({
-        body: err instanceof Error ? err.message : "切换订阅状态失败",
+        body: err instanceof Error ? err.message : t("app.subToggleFailed"),
         type: "error",
         uniqueID: `sub-toggle-err-${sub.id}`,
       });
@@ -892,8 +1001,8 @@ export function App({
       });
       showToast({
         body: enabled
-          ? `已启用全部订阅（更新 ${toggled} 项）`
-          : `已停用全部订阅（更新 ${toggled} 项）`,
+          ? t("app.allSubsEnabled", { count: toggled })
+          : t("app.allSubsDisabled", { count: toggled }),
         uniqueID: `sub-toggle-all-${connId}`,
       });
       return;
@@ -904,13 +1013,13 @@ export function App({
       refreshSubscriptions();
       showToast({
         body: enabled
-          ? `已启用全部订阅（更新 ${toggled} 项）`
-          : `已停用全部订阅（更新 ${toggled} 项）`,
+          ? t("app.allSubsEnabled", { count: toggled })
+          : t("app.allSubsDisabled", { count: toggled }),
         uniqueID: `sub-toggle-all-${connId}`,
       });
     } catch (err) {
       showToast({
-        body: err instanceof Error ? err.message : "批量切换订阅状态失败",
+        body: err instanceof Error ? err.message : t("app.batchSubFailed"),
         type: "error",
         uniqueID: `sub-toggle-all-err-${connId}`,
       });
@@ -950,13 +1059,13 @@ export function App({
       } catch (err) {
         setTopicCatalog(previousTopicCatalog);
         showToast({
-          body: err instanceof Error ? err.message : "更新订阅标签颜色失败",
+          body: err instanceof Error ? err.message : t("app.colorUpdateFailed"),
           type: "error",
           uniqueID: `sub-color-err-${sub.id}`,
         });
       }
     },
-    [hasRuntime, showToast, topicCatalog],
+    [hasRuntime, showToast, t, topicCatalog],
   );
 
   const handleReorderConnections = useCallback(
@@ -979,13 +1088,13 @@ export function App({
       } catch (err) {
         setCatalog(previousCatalog);
         showToast({
-          body: err instanceof Error ? err.message : "保存连接排序失败",
+          body: err instanceof Error ? err.message : t("app.connReorderFailed"),
           type: "error",
           uniqueID: "conn-reorder-err",
         });
       }
     },
-    [catalog, hasRuntime, showToast],
+    [catalog, hasRuntime, showToast, t],
   );
 
   const handleReorderSubscriptions = useCallback(
@@ -1033,13 +1142,13 @@ export function App({
       } catch (err) {
         setTopicCatalog(previousTopicCatalog);
         showToast({
-          body: err instanceof Error ? err.message : "保存主题排序失败",
+          body: err instanceof Error ? err.message : t("app.topicReorderFailed"),
           type: "error",
           uniqueID: "sub-reorder-err",
         });
       }
     },
-    [hasRuntime, selectedConnectionId, showToast, topicCatalog],
+    [hasRuntime, selectedConnectionId, showToast, t, topicCatalog],
   );
 
   const handleToggleConnect = useCallback(
@@ -1050,7 +1159,10 @@ export function App({
         const next: ConnectionStatus = current === "connected" ? "disconnected" : "connected";
         setConnectionStates((prev) => ({ ...prev, [conn.id]: next }));
         showToast({
-          body: next === "connected" ? `已连接会话：${conn.name}` : `已断开会话：${conn.name}`,
+          body:
+            next === "connected"
+              ? t("app.sessionConnected", { name: conn.name })
+              : t("app.sessionDisconnected", { name: conn.name }),
           uniqueID: `conn-state-${conn.id}`,
         });
         return;
@@ -1060,10 +1172,13 @@ export function App({
         try {
           await MQTT.disconnect(conn.id);
           setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
-          showToast({ body: `已断开连接：${conn.name}`, uniqueID: `conn-state-${conn.id}` });
+          showToast({
+            body: t("app.connDisconnected", { name: conn.name }),
+            uniqueID: `conn-state-${conn.id}`,
+          });
         } catch (err) {
           showToast({
-            body: err instanceof Error ? err.message : "断开连接失败",
+            body: err instanceof Error ? err.message : t("app.disconnectFailed"),
             type: "error",
             uniqueID: `conn-err-${conn.id}`,
           });
@@ -1075,17 +1190,20 @@ export function App({
       try {
         await MQTT.connect(conn.id);
         setConnectionStates((prev) => ({ ...prev, [conn.id]: "connected" }));
-        showToast({ body: `已连接：${conn.name}`, uniqueID: `conn-state-${conn.id}` });
+        showToast({
+          body: t("app.connConnected", { name: conn.name }),
+          uniqueID: `conn-state-${conn.id}`,
+        });
       } catch (err) {
         setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
         showToast({
-          body: err instanceof Error ? err.message : "连接 Broker 失败",
+          body: err instanceof Error ? err.message : t("app.connectFailed"),
           type: "error",
           uniqueID: `conn-err-${conn.id}`,
         });
       }
     },
-    [connectionStates, hasRuntime, showToast],
+    [connectionStates, hasRuntime, showToast, t],
   );
 
   function handleToggleReceivePaused(paused: boolean) {
@@ -1095,7 +1213,7 @@ export function App({
       void MQTT.setReceivePaused(selectedConnectionId, paused).catch(() => {});
     }
     showToast({
-      body: paused ? "已暂停接收新消息" : "已恢复接收新消息",
+      body: paused ? t("app.receivePaused") : t("app.receiveResumed"),
       uniqueID: `pause-state-${selectedConnectionId}`,
     });
   }
@@ -1104,132 +1222,381 @@ export function App({
     (text: string, label: string) => {
       if (typeof navigator === "undefined" || !navigator.clipboard) return;
       void navigator.clipboard.writeText(text).then(
-        () => showToast({ body: `已复制${label}`, uniqueID: "copy-ok" }),
-        () => showToast({ body: "无法访问剪贴板", type: "error", uniqueID: "copy-err" }),
+        () => showToast({ body: t("common.copiedItem", { label }), uniqueID: "copy-ok" }),
+        () => showToast({ body: t("common.clipboardError"), type: "error", uniqueID: "copy-err" }),
       );
     },
-    [showToast],
+    [showToast, t],
   );
 
   const handleSelectTopicScope = useCallback(
     (next: ExplorerSelection | null) => {
       updateActiveViewState({ topicSelection: next });
-      if (next?.kind === "entry") {
+      if (next?.kind === "entry" && selectedConnectionId !== undefined) {
         const sub = topicCatalog.subscriptions.find((item) => item.id === next.id);
-        if (sub && isConcretePublishTopic(sub.topicFilter) && publishDraft.topic.trim() === "") {
-          setPublishDraft((prev) => ({ ...prev, topic: sub.topicFilter }));
+        const currentDraft = publishDraftsByConn[selectedConnectionId] ?? defaultPublishDraft;
+        if (sub && isConcretePublishTopic(sub.topicFilter) && currentDraft.topic.trim() === "") {
+          updatePublishDraftForConn(selectedConnectionId, { topic: sub.topicFilter });
         }
       }
     },
-    [updateActiveViewState, topicCatalog.subscriptions, publishDraft.topic],
+    [
+      updateActiveViewState,
+      selectedConnectionId,
+      topicCatalog.subscriptions,
+      publishDraftsByConn,
+      updatePublishDraftForConn,
+    ],
   );
 
   const handleFillPublish = useCallback(
     (topic: string, payload: string, qos: 0 | 1 | 2) => {
+      if (selectedConnectionId === undefined) return;
       const jsonCheck = formatJsonPayload(payload);
-      setPublishDraft((prev) => ({
-        ...prev,
+      updatePublishDraftForConn(selectedConnectionId, {
         topic,
         payload: jsonCheck.valid ? jsonCheck.formatted : payload,
         qos,
         format: jsonCheck.valid ? "json" : "plaintext",
-      }));
+      });
       publishPanel.expand();
     },
-    [publishPanel],
+    [selectedConnectionId, updatePublishDraftForConn, publishPanel],
   );
 
   const handleFillPublishTopic = useCallback(
     (topic: string) => {
-      setPublishDraft((prev) => ({ ...prev, topic }));
+      if (selectedConnectionId === undefined) return;
+      updatePublishDraftForConn(selectedConnectionId, { topic });
       publishPanel.expand();
     },
-    [publishPanel],
+    [selectedConnectionId, updatePublishDraftForConn, publishPanel],
   );
 
   function handleClearPublish() {
-    setPublishDraft((prev) => ({
-      ...prev,
+    if (selectedConnectionId === undefined) return;
+    updatePublishDraftForConn(selectedConnectionId, {
       topic: "",
       payload: "",
-    }));
+    });
   }
+
+  const publishSingleMessage = useCallback(
+    async (connId: number, draft: PublishDraft, seq: number, silent: boolean): Promise<boolean> => {
+      const nowMs = Date.now();
+      const renderedTopic = renderPublishTemplateText(draft.topic, { seq, nowMs }).trim();
+      const renderedPayload = renderPublishTemplateText(draft.payload, { seq, nowMs });
+      if (!renderedTopic) return false;
+
+      if (!hasRuntime) {
+        const newMsg: MqttMessage = {
+          id: `pub-${nowMs}-${seq}-${Math.random().toString(36).slice(2, 7)}`,
+          connectionId: connId,
+          topic: renderedTopic,
+          payload: renderedPayload,
+          direction: "published",
+          qos: draft.qos,
+          retained: draft.retained,
+          timestampMs: nowMs,
+        };
+        setMessagesByConn((prev) => ({
+          ...prev,
+          [connId]: capMessageList([newMsg, ...(prev[connId] ?? [])], messageLimitRef.current),
+        }));
+        if (!silent) {
+          showToast({
+            body: t("app.publishedTo", { topic: renderedTopic }),
+            uniqueID: "publish-sent",
+          });
+        }
+        return true;
+      }
+
+      try {
+        const saved = await MQTT.publish({
+          connectionId: connId,
+          topic: renderedTopic,
+          payload: renderedPayload,
+          qos: draft.qos,
+          retained: draft.retained,
+        });
+        const converted = toFrontendMessage(saved);
+        setMessagesByConn((prev) => {
+          const current = prev[connId] ?? [];
+          if (current.some((item) => item.id === converted.id)) return prev;
+          return {
+            ...prev,
+            [connId]: capMessageList([converted, ...current], messageLimitRef.current),
+          };
+        });
+        if (!silent) {
+          showToast({
+            body: t("app.publishedTo", { topic: renderedTopic }),
+            uniqueID: "publish-sent",
+          });
+        }
+        return true;
+      } catch (err) {
+        showToast({
+          body: err instanceof Error ? err.message : t("app.publishFailed"),
+          type: "error",
+          uniqueID: silent ? `schedule-pub-err-${connId}` : "publish-err",
+        });
+        return false;
+      }
+    },
+    [hasRuntime, showToast, t],
+  );
 
   async function handlePublish() {
     if (!selectedConnection) return;
-    const topic = publishDraft.topic.trim();
-    if (!topic) return;
+    if (!publishDraft.topic.trim()) return;
+    const nextSeq = (manualSeqByConnRef.current.get(selectedConnection.id) ?? 0) + 1;
+    manualSeqByConnRef.current.set(selectedConnection.id, nextSeq);
+    await publishSingleMessage(selectedConnection.id, publishDraft, nextSeq, false);
+  }
 
-    if (!hasRuntime) {
-      const newMsg: MqttMessage = {
-        id: `pub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        connectionId: selectedConnection.id,
-        topic,
-        payload: publishDraft.payload,
-        direction: "published",
-        qos: publishDraft.qos,
-        retained: publishDraft.retained,
-        timestampMs: Date.now(),
-      };
-      setMessagesByConn((prev) => ({
-        ...prev,
-        [selectedConnection.id]: capMessageList(
-          [newMsg, ...(prev[selectedConnection.id] ?? [])],
-          messageLimitRef.current,
-        ),
-      }));
-      showToast({
-        body: `已发布到 ${topic}`,
-        uniqueID: "publish-sent",
-      });
-      return;
-    }
-
-    try {
-      const saved = await MQTT.publish({
-        connectionId: selectedConnection.id,
-        topic,
-        payload: publishDraft.payload,
-        qos: publishDraft.qos,
-        retained: publishDraft.retained,
-      });
-      const converted = toFrontendMessage(saved);
-      setMessagesByConn((prev) => {
-        const current = prev[selectedConnection.id] ?? [];
-        if (current.some((item) => item.id === converted.id)) return prev;
+  const stopScheduledPublishForConn = useCallback(
+    (connId: number, notice?: string) => {
+      const existing = schedulersRef.current.get(connId);
+      if (existing) {
+        existing.active = false;
+        if (existing.timerId !== null) {
+          window.clearTimeout(existing.timerId);
+          existing.timerId = null;
+        }
+        schedulersRef.current.delete(connId);
+      }
+      setScheduledStatusByConn((prev) => {
+        const cur = prev[connId];
+        if (!cur || !cur.running) return prev;
         return {
           ...prev,
-          [selectedConnection.id]: capMessageList(
-            [converted, ...current],
-            messageLimitRef.current,
-          ),
+          [connId]: { ...cur, running: false },
         };
       });
-      showToast({
-        body: `已发布到 ${topic}`,
-        uniqueID: "publish-sent",
-      });
-    } catch (err) {
-      showToast({
-        body: err instanceof Error ? err.message : "发布消息失败",
-        type: "error",
-        uniqueID: "publish-err",
-      });
+      if (notice) {
+        showToast({ body: notice, uniqueID: `schedule-stop-${connId}` });
+      }
+    },
+    [showToast],
+  );
+
+  const startScheduledPublishForConn = useCallback(
+    (connId: number) => {
+      const draft = publishDraftsByConn[connId] ?? defaultPublishDraft;
+      const trimmedTopic = draft.topic.trim();
+      if (!trimmedTopic) {
+        showToast({ body: t("app.scheduleNeedTopic"), type: "error", uniqueID: "schedule-no-topic" });
+        return;
+      }
+      if ((connectionStatesRef.current[connId] ?? "disconnected") !== "connected") {
+        showToast({ body: t("app.scheduleNeedConnect"), type: "error", uniqueID: "schedule-disconnected" });
+        return;
+      }
+
+      const rawConfig = scheduleConfigByConn[connId] ?? DEFAULT_SCHEDULE_CONFIG;
+      const intervalMs = Math.min(3_600_000, Math.max(100, Math.round(rawConfig.intervalMs || 1000)));
+      const totalCount = Math.min(100_000, Math.max(0, Math.round(rawConfig.totalCount || 0)));
+
+      // Clear any previous loop cleanly before launching a new one.
+      stopScheduledPublishForConn(connId);
+
+      const snapshotDraft: PublishDraft = { ...draft };
+      const runner = { timerId: null as number | null, active: true, seq: 0 };
+      schedulersRef.current.set(connId, runner);
+
+      setScheduledStatusByConn((prev) => ({
+        ...prev,
+        [connId]: {
+          running: true,
+          sentCount: 0,
+          totalCount,
+          intervalMs,
+          topic: trimmedTopic,
+        },
+      }));
+
+      const connName = catalogRef.current.connections.find((c) => c.id === connId)?.name ?? "";
+
+      const runTick = async () => {
+        if (!runner.active) return;
+        if ((connectionStatesRef.current[connId] ?? "disconnected") !== "connected") {
+          stopScheduledPublishForConn(
+            connId,
+            connName
+              ? tRef.current("app.scheduleStoppedNamed", { name: connName })
+              : tRef.current("app.scheduleStopped"),
+          );
+          return;
+        }
+
+        runner.seq += 1;
+        const ok = await publishSingleMessage(connId, snapshotDraft, runner.seq, true);
+        if (!runner.active) return;
+        if (!ok) {
+          stopScheduledPublishForConn(connId);
+          return;
+        }
+
+        setScheduledStatusByConn((prev) => {
+          const cur = prev[connId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [connId]: { ...cur, sentCount: runner.seq },
+          };
+        });
+
+        if (totalCount > 0 && runner.seq >= totalCount) {
+          stopScheduledPublishForConn(
+            connId,
+            connName
+              ? tRef.current("app.scheduleCompletedNamed", { name: connName, count: runner.seq })
+              : tRef.current("app.scheduleCompleted", { count: runner.seq }),
+          );
+          return;
+        }
+
+        runner.timerId = window.setTimeout(() => {
+          void runTick();
+        }, intervalMs);
+      };
+
+      void runTick();
+    },
+    [publishDraftsByConn, scheduleConfigByConn, publishSingleMessage, showToast, stopScheduledPublishForConn, t],
+  );
+
+  // Auto-stop background schedulers if their connection disconnects or gets deleted.
+  useEffect(() => {
+    const existingIds = new Set(catalog.connections.map((c) => c.id));
+    for (const [connId] of schedulersRef.current.entries()) {
+      if (!existingIds.has(connId)) {
+        stopScheduledPublishForConn(connId);
+        continue;
+      }
+      if ((connectionStates[connId] ?? "disconnected") === "disconnected") {
+        const name = catalog.connections.find((c) => c.id === connId)?.name;
+        stopScheduledPublishForConn(
+          connId,
+          name
+            ? tRef.current("app.scheduleAutoStoppedNamed", { name })
+            : tRef.current("app.scheduleAutoStopped"),
+        );
+      }
     }
-  }
+  }, [catalog.connections, connectionStates, stopScheduledPublishForConn]);
+
+  // Clear any active timers when unmounting.
+  useEffect(() => {
+    return () => {
+      for (const [, runner] of schedulersRef.current.entries()) {
+        runner.active = false;
+        if (runner.timerId !== null) {
+          window.clearTimeout(runner.timerId);
+        }
+      }
+      schedulersRef.current.clear();
+    };
+  }, []);
+
+  const handleSavePublishTemplate = useCallback(
+    async (tplInput: PublishTemplateSaveInput) => {
+      if (selectedConnectionId === undefined) return;
+      const connId = selectedConnectionId;
+      const name = tplInput.name.trim();
+      const topic = tplInput.topic.trim();
+      if (!name) throw new Error(t("app.errTemplateName"));
+      if (!topic) throw new Error(t("app.errTemplateTopic"));
+
+      if (!hasRuntime) {
+        const saved: PublishTemplate = {
+          id: tplInput.id && tplInput.id > 0 ? tplInput.id : nextId(),
+          connectionId: connId,
+          name,
+          topic,
+          payload: tplInput.payload,
+          qos: tplInput.qos,
+          retained: tplInput.retained,
+          format: tplInput.format,
+          updatedAt: Date.now(),
+        };
+        setTemplatesByConn((prev) => {
+          const current = prev[connId] ?? [];
+          const next =
+            tplInput.id && tplInput.id > 0
+              ? current.map((item) => (item.id === saved.id ? saved : item))
+              : [saved, ...current];
+          next.sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
+          return { ...prev, [connId]: next };
+        });
+        showToast({ body: t("app.templateSaved", { name: saved.name }), uniqueID: `tpl-save-${saved.id}` });
+        return saved;
+      }
+
+      const saved = await Templates.save({
+        id: tplInput.id ?? 0,
+        connectionId: connId,
+        name,
+        topic,
+        payload: tplInput.payload,
+        qos: tplInput.qos,
+        retained: tplInput.retained,
+        format: tplInput.format,
+        updatedAt: Date.now(),
+      });
+      setTemplatesByConn((prev) => {
+        const current = prev[connId] ?? [];
+        const exists = current.some((item) => item.id === saved.id);
+        const next = exists
+          ? current.map((item) => (item.id === saved.id ? saved : item))
+          : [saved, ...current];
+        next.sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
+        return { ...prev, [connId]: next };
+      });
+      showToast({ body: t("app.templateSaved", { name: saved.name }), uniqueID: `tpl-save-${saved.id}` });
+      return saved;
+    },
+    [hasRuntime, selectedConnectionId, showToast, t],
+  );
+
+  const handleDeletePublishTemplate = useCallback(
+    async (tpl: PublishTemplate) => {
+      const connId = tpl.connectionId;
+      if (hasRuntime) {
+        try {
+          await Templates.delete(connId, tpl.id);
+        } catch (err) {
+          showToast({
+            body: err instanceof Error ? err.message : t("app.templateDeleteFailed"),
+            type: "error",
+            uniqueID: `tpl-del-err-${tpl.id}`,
+          });
+          return;
+        }
+      }
+      setTemplatesByConn((prev) => ({
+        ...prev,
+        [connId]: (prev[connId] ?? []).filter((item) => item.id !== tpl.id),
+      }));
+      showToast({ body: t("app.templateDeleted", { name: tpl.name }), uniqueID: `tpl-del-${tpl.id}` });
+    },
+    [hasRuntime, showToast, t],
+  );
 
   async function handleClearMessages() {
     if (!selectedConnection) return;
     const connId = selectedConnection.id;
 
     let scopeFilters: string[] | null = null;
-    let successText = "已清空全部消息";
+    let successText = t("app.clearedAll");
 
     if (topicSelection?.kind === "entry") {
       const sub = topicCatalog.subscriptions.find((item) => item.id === topicSelection.id);
       if (!sub) return;
       scopeFilters = [sub.topicFilter];
-      successText = "已清空当前主题消息";
+      successText = t("app.clearedTopic");
     } else if (topicSelection?.kind === "folder") {
       const subs = collectFolderSubscriptions(
         topicSelection.id,
@@ -1237,11 +1604,11 @@ export function App({
         topicCatalog.subscriptions,
       );
       scopeFilters = subs.map((item) => item.topicFilter);
-      successText = "已清空当前目录消息";
+      successText = t("app.clearedFolder");
     }
 
     if (scopeFilters !== null && scopeFilters.length === 0) {
-      showToast({ body: "当前目录下暂无订阅主题", uniqueID: "clear-messages-empty" });
+      showToast({ body: t("app.clearFolderEmpty"), uniqueID: "clear-messages-empty" });
       return;
     }
 
@@ -1254,7 +1621,7 @@ export function App({
         }
       } catch (err) {
         showToast({
-          body: err instanceof Error ? err.message : "清空消息失败",
+          body: err instanceof Error ? err.message : t("app.clearMessagesFailed"),
           type: "error",
           uniqueID: "clear-err",
         });
@@ -1291,9 +1658,13 @@ export function App({
   function handlePreviewExport(): string {
     const topicFolders: TopicFolder[] = [];
     const subscriptions: Subscription[] = [];
+    const publishTemplates: PublishTemplate[] = [];
     for (const subCat of Object.values(previewSubsByConn)) {
       topicFolders.push(...subCat.folders);
       subscriptions.push(...subCat.subscriptions);
+    }
+    for (const list of Object.values(templatesByConn)) {
+      publishTemplates.push(...list);
     }
     return JSON.stringify(
       {
@@ -1303,6 +1674,7 @@ export function App({
         connections: catalog.connections,
         topicFolders,
         subscriptions,
+        publishTemplates,
       },
       null,
       2,
@@ -1315,6 +1687,7 @@ export function App({
       connections?: Connection[];
       topicFolders?: TopicFolder[];
       subscriptions?: Subscription[];
+      publishTemplates?: PublishTemplate[];
     };
     const folderMap = new Map<number, number>();
     const newFolders = (parsed.connectionFolders ?? []).map((f) => {
@@ -1378,6 +1751,25 @@ export function App({
     }
     setPreviewSubsByConn((prev) => ({ ...prev, ...subsPatch }));
 
+    const tplPatch: Record<number, PublishTemplate[]> = {};
+    for (const tpl of parsed.publishTemplates ?? []) {
+      const cid = connMap.get(tpl.connectionId);
+      if (!cid || !tpl.name?.trim() || !tpl.topic?.trim()) continue;
+      tplPatch[cid] ??= [];
+      tplPatch[cid]!.push({
+        ...tpl,
+        id: nextId(),
+        connectionId: cid,
+        qos: tpl.qos === 1 || tpl.qos === 2 ? tpl.qos : 0,
+        retained: Boolean(tpl.retained),
+        format: tpl.format === "plaintext" ? "plaintext" : "json",
+        updatedAt: tpl.updatedAt || Date.now(),
+      });
+    }
+    if (Object.keys(tplPatch).length > 0) {
+      setTemplatesByConn((prev) => ({ ...prev, ...tplPatch }));
+    }
+
     return {
       folders: newFolders.length,
       connections: newConns.length,
@@ -1426,6 +1818,7 @@ export function App({
                     onReorder={(plan) => void handleReorderConnections(plan)}
                     status={connStatus}
                     connectionStates={connectionStates}
+                    scheduledConnIds={scheduledConnIds}
                     onSelect={(node) => {
                       if (node.kind !== "entry") return;
                       setSelection({ kind: "entry", id: node.item.id });
@@ -1440,7 +1833,7 @@ export function App({
                     }}
                     onCreateFolder={createConnFolder}
                     onCreateConnection={createConnection}
-                    onCopyBrokerUrl={(conn) => handleCopyText(conn.brokerUrl, " Broker 地址")}
+                    onCopyBrokerUrl={(conn) => handleCopyText(conn.brokerUrl, t("connections.brokerUrlLabel"))}
                     onSettings={() => setSettingsOpen(true)}
                     onRetry={refreshConnections}
                     onCollapse={() => connectionsPanel.collapse()}
@@ -1478,7 +1871,7 @@ export function App({
                 hasDivider
                 isAlwaysVisible={false}
                 resizable={connectionsPanel.props}
-                label="调整连接栏宽度"
+                label={t("connections.resizeHandle")}
               />
             </>
           }
@@ -1504,6 +1897,10 @@ export function App({
                           selection={topicSelection}
                           search={activeViewState.topicSearch}
                           onSearchChange={(topicSearch) => updateActiveViewState({ topicSearch })}
+                          displayMode={activeSubscriptionDisplayMode}
+                          onDisplayModeChange={(subscriptionDisplayMode) =>
+                            updateActiveViewState({ subscriptionDisplayMode })
+                          }
                           collapsedFolderIds={activeViewState.collapsedTopicFolderIds}
                           onToggleFolderExpanded={handleToggleTopicFolderExpanded}
                           onReorder={(plan) => void handleReorderSubscriptions(plan)}
@@ -1517,7 +1914,7 @@ export function App({
                           onEdit={(node) => setSubDialog({ mode: "edit", node })}
                           onDelete={(node) => setSubDialog({ mode: "delete", node })}
                           onFillPublishTopic={handleFillPublishTopic}
-                          onCopyTopic={(filter) => handleCopyText(filter, "主题")}
+                          onCopyTopic={(filter) => handleCopyText(filter, t("topics.topicLabel"))}
                           onRetry={refreshSubscriptions}
                           onCollapse={() => topicsPanel.collapse()}
                         />
@@ -1542,7 +1939,7 @@ export function App({
                       hasDivider
                       isAlwaysVisible={false}
                       resizable={topicsPanel.props}
-                      label="调整主题栏宽度"
+                      label={t("topics.resizeHandle")}
                     />
                   </>
                 }
@@ -1572,10 +1969,39 @@ export function App({
                       onTogglePublish={(open) => (open ? publishPanel.expand() : publishPanel.collapse())}
                       publishPanel={publishPanel}
                       publishDraft={publishDraft}
-                      onPublishDraftChange={(patch) => setPublishDraft((prev) => ({ ...prev, ...patch }))}
+                      onPublishDraftChange={(patch) => {
+                        if (selectedConnectionId !== undefined) {
+                          updatePublishDraftForConn(selectedConnectionId, patch);
+                        }
+                      }}
                       onClearPublish={handleClearPublish}
                       onPublish={() => void handlePublish()}
                       onFillPublish={handleFillPublish}
+                      publishTemplates={activeTemplates}
+                      onSavePublishTemplate={handleSavePublishTemplate}
+                      onDeletePublishTemplate={(tpl) => void handleDeletePublishTemplate(tpl)}
+                      scheduleConfig={activeScheduleConfig}
+                      onScheduleConfigChange={(patch) => {
+                        if (selectedConnectionId === undefined) return;
+                        setScheduleConfigByConn((prev) => ({
+                          ...prev,
+                          [selectedConnectionId]: {
+                            ...(prev[selectedConnectionId] ?? DEFAULT_SCHEDULE_CONFIG),
+                            ...patch,
+                          },
+                        }));
+                      }}
+                      scheduleStatus={activeScheduleStatus}
+                      onStartSchedule={() => {
+                        if (selectedConnectionId !== undefined) {
+                          startScheduledPublishForConn(selectedConnectionId);
+                        }
+                      }}
+                      onStopSchedule={() => {
+                        if (selectedConnectionId !== undefined) {
+                          stopScheduledPublishForConn(selectedConnectionId, t("app.scheduleStoppedManual"));
+                        }
+                      }}
                     />
                   </LayoutContent>
                 }
@@ -1617,6 +2043,7 @@ export function App({
             onWorkspaceImported={() => {
               refreshConnections();
               refreshSubscriptions();
+              setTemplateRevision((v) => v + 1);
             }}
             onClose={() => setSettingsOpen(false)}
           />
