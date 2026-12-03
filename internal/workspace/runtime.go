@@ -51,24 +51,38 @@ type managedSession struct {
 
 // MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages.
 type MQTT struct {
-	db        *sql.DB
-	onMessage func(Message)
-	onState   func(ConnectionStateEvent)
+	db           *sql.DB
+	onMessage    func(Message)
+	onSysMessage func(Message)
+	onState      func(ConnectionStateEvent)
 
-	mu       sync.Mutex
-	nextGen  uint64
-	sessions map[int64]*managedSession
-	paused   map[int64]bool
+	mu           sync.Mutex
+	nextGen      uint64
+	sessions     map[int64]*managedSession
+	paused       map[int64]bool
+	sysMonitored map[int64]bool
 }
 
 // NewMQTT creates a live MQTT session manager backed by SQLite message storage.
 func NewMQTT(db *sql.DB, onMessage func(Message), onState func(ConnectionStateEvent)) *MQTT {
+	return NewMQTTWithSys(db, onMessage, nil, onState)
+}
+
+// NewMQTTWithSys creates a live MQTT session manager with an optional $SYS/# telemetry callback.
+func NewMQTTWithSys(
+	db *sql.DB,
+	onMessage func(Message),
+	onSysMessage func(Message),
+	onState func(ConnectionStateEvent),
+) *MQTT {
 	return &MQTT{
-		db:        db,
-		onMessage: onMessage,
-		onState:   onState,
-		sessions:  make(map[int64]*managedSession),
-		paused:    make(map[int64]bool),
+		db:           db,
+		onMessage:    onMessage,
+		onSysMessage: onSysMessage,
+		onState:      onState,
+		sessions:     make(map[int64]*managedSession),
+		paused:       make(map[int64]bool),
+		sysMonitored: make(map[int64]bool),
 	}
 }
 
@@ -143,10 +157,14 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 		ReconnectPeriod: time.Duration(prepared.ReconnectPeriod) * time.Second,
 	}
 
-	initialSubs := make([]mqttclient.SubscriptionSpec, 0, len(subs))
+	initialSubs := make([]mqttclient.SubscriptionSpec, 0, len(subs)+1)
+	hasSysFilter := false
 	for _, sub := range subs {
 		if !sub.Enabled {
 			continue
+		}
+		if sub.TopicFilter == "$SYS/#" {
+			hasSysFilter = true
 		}
 		initialSubs = append(initialSubs, mqttclient.SubscriptionSpec{
 			TopicFilter: sub.TopicFilter,
@@ -155,6 +173,12 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 	}
 
 	m.mu.Lock()
+	if m.sysMonitored[connectionID] && !hasSysFilter {
+		initialSubs = append(initialSubs, mqttclient.SubscriptionSpec{
+			TopicFilter: "$SYS/#",
+			QoS:         0,
+		})
+	}
 	prev := m.sessions[connectionID]
 	m.nextGen++
 	gen := m.nextGen
@@ -264,6 +288,7 @@ func (m *MQTT) Disconnect(ctx context.Context, connectionID int64) error {
 	m.mu.Lock()
 	cur := m.sessions[connectionID]
 	delete(m.sessions, connectionID)
+	delete(m.sysMonitored, connectionID)
 	m.mu.Unlock()
 
 	if cur != nil && cur.session != nil {
@@ -283,11 +308,57 @@ func (m *MQTT) CloseAll() {
 		}
 	}
 	clear(m.sessions)
+	clear(m.sysMonitored)
 	m.mu.Unlock()
 
 	for _, s := range sessions {
 		_ = s.Close(context.Background())
 	}
+}
+
+// SetSysMonitor subscribes or unsubscribes $SYS/# telemetry for connectionID on the active session.
+func (m *MQTT) SetSysMonitor(ctx context.Context, connectionID int64, enabled bool) error {
+	m.mu.Lock()
+	cur := m.sessions[connectionID]
+	var session *mqttclient.Session
+	if cur != nil && cur.status == "connected" {
+		session = cur.session
+	}
+	if !enabled {
+		delete(m.sysMonitored, connectionID)
+	}
+	m.mu.Unlock()
+
+	if enabled {
+		if session == nil {
+			return errors.New("当前连接尚未建立，请先连接 Broker")
+		}
+		if err := session.Subscribe(ctx, "$SYS/#", 0); err != nil {
+			return fmt.Errorf("订阅 $SYS/# 系统主题失败: %w", err)
+		}
+		m.mu.Lock()
+		m.sysMonitored[connectionID] = true
+		m.mu.Unlock()
+		return nil
+	}
+
+	if session != nil && !m.hasSubscriptionFilter(ctx, connectionID, "$SYS/#") {
+		if err := session.Unsubscribe(ctx, "$SYS/#"); err != nil {
+			return fmt.Errorf("取消订阅 $SYS/# 系统主题失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// SysMonitorStatus returns whether $SYS/# monitoring is currently active for connectionID.
+func (m *MQTT) SysMonitorStatus(_ context.Context, connectionID int64) bool {
+	return m.isSysMonitored(connectionID)
+}
+
+func (m *MQTT) isSysMonitored(connectionID int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sysMonitored[connectionID]
 }
 
 // SetReceivePaused pauses or resumes storing/forwarding incoming broker messages for connectionID.
@@ -519,6 +590,9 @@ func (m *MQTT) RemoveSubscription(ctx context.Context, connectionID int64, topic
 	if topicFilter == "" {
 		return nil
 	}
+	if topicFilter == "$SYS/#" && m.isSysMonitored(connectionID) {
+		return nil
+	}
 	session := m.activeSession(connectionID)
 	if session == nil {
 		return nil
@@ -553,17 +627,44 @@ func (m *MQTT) hasSubscriptionFilter(ctx context.Context, connectionID int64, fi
 	return err == nil && count > 0
 }
 
+func (m *MQTT) hasExplicitSysSubscription(ctx context.Context, connectionID int64, topic string) bool {
+	if m.db == nil {
+		return false
+	}
+	rows, err := m.db.QueryContext(ctx, `
+		SELECT topic_filter FROM subscriptions
+		WHERE connection_id = ? AND enabled = 1 AND topic_filter LIKE '$SYS%'`,
+		connectionID)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var filter string
+		if err := rows.Scan(&filter); err != nil {
+			continue
+		}
+		if matchesTopicFilter(topic, filter) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mqttclient.IncomingMessage) {
 	m.mu.Lock()
 	cur := m.sessions[connectionID]
 	valid := cur != nil && cur.gen == gen
 	paused := m.paused[connectionID]
+	sysMon := m.sysMonitored[connectionID]
+	onSys := m.onSysMessage
 	m.mu.Unlock()
 
-	if !valid || paused {
+	if !valid {
 		return
 	}
 
+	isSys := incoming.Topic == "$SYS" || strings.HasPrefix(incoming.Topic, "$SYS/")
 	msg := Message{
 		ConnectionID: connectionID,
 		Topic:        incoming.Topic,
@@ -573,6 +674,25 @@ func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mq
 		Retained:     incoming.Retained,
 		TimestampMs:  incoming.TimestampMs,
 	}
+
+	if isSys {
+		if onSys != nil {
+			onSys(msg)
+		}
+		if sysMon {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			explicit := m.hasExplicitSysSubscription(ctx, connectionID, incoming.Topic)
+			cancel()
+			if !explicit {
+				return
+			}
+		}
+	}
+
+	if paused {
+		return
+	}
+
 	if m.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		saved, err := m.insertMessage(ctx, msg)

@@ -14,6 +14,12 @@ import type { SubscriptionDialogRequest } from "./components/SubscriptionDialog"
 import { SubscriptionSidebar } from "./components/SubscriptionSidebar";
 import { WindowControls } from "./components/WindowControls";
 import {
+  applySysMessages,
+  createPreviewSysMessages,
+  isSysTopic,
+  type BrokerSysEntry,
+} from "./lib/brokerSys";
+import {
   DEFAULT_CONNECTION_VIEW_STATE,
   loadAllConnectionViewStates,
   loadCollapsedConnectionFolders,
@@ -60,6 +66,7 @@ import {
 
 const emptyCatalog: ConnectionCatalog = { folders: [], connections: [] };
 const emptySubscriptionCatalog: SubscriptionCatalog = { folders: [], subscriptions: [] };
+const emptySysEntries: ReadonlyMap<string, BrokerSysEntry> = new Map();
 
 const ConnectionDialog = lazy(() => import("./components/ConnectionDialog"));
 const SubscriptionDialog = lazy(() => import("./components/SubscriptionDialog"));
@@ -181,6 +188,12 @@ export function App({
   const [messagesByConn, setMessagesByConn] = useState<Record<number, MqttMessage[]>>(() =>
     hasRuntime ? {} : PREVIEW_MESSAGES,
   );
+  const [sysEntriesByConn, setSysEntriesByConn] = useState<
+    Record<number, Map<string, BrokerSysEntry>>
+  >({});
+  const [sysMonitorByConn, setSysMonitorByConn] = useState<Record<number, boolean>>({});
+  const [sysMonitorBusyByConn, setSysMonitorBusyByConn] = useState<Record<number, boolean>>({});
+  const [sysErrorByConn, setSysErrorByConn] = useState<Record<number, string | null>>({});
 
   // Subscription catalog state
   const [previewSubsByConn, setPreviewSubsByConn] = useState<Record<number, SubscriptionCatalog>>(
@@ -290,6 +303,10 @@ export function App({
     const offState = events.mqttState.on((ev) => {
       const nextStatus = normalizeStatus(ev.status);
       setConnectionStates((prev) => ({ ...prev, [ev.connectionId]: nextStatus }));
+      if (nextStatus === "disconnected") {
+        setSysMonitorByConn((prev) => (prev[ev.connectionId] ? { ...prev, [ev.connectionId]: false } : prev));
+        setSysErrorByConn((prev) => (prev[ev.connectionId] ? { ...prev, [ev.connectionId]: null } : prev));
+      }
       if (ev.status === "disconnected" && ev.error) {
         showToast({
           body: tRef.current("app.disconnectedError", { error: ev.error }),
@@ -299,59 +316,90 @@ export function App({
       }
     });
 
-    // Batch incoming MQTT messages to keep UI silky smooth under high throughput.
+    // Batch incoming MQTT & $SYS messages to keep UI silky smooth under high throughput.
     const pendingQueue: MqttMessage[] = [];
+    const pendingSysQueue: MqttMessage[] = [];
     let flushTimer: number | null = null;
 
     const flushPending = () => {
       flushTimer = null;
-      if (pendingQueue.length === 0) return;
-      const batch = pendingQueue.splice(0, pendingQueue.length);
-      const limit = messageLimitRef.current;
 
-      setMessagesByConn((prev) => {
-        const next = { ...prev };
-        const grouped = new Map<number, MqttMessage[]>();
-        for (const msg of batch) {
-          const list = grouped.get(msg.connectionId);
-          if (list) list.push(msg);
-          else grouped.set(msg.connectionId, [msg]);
-        }
+      if (pendingQueue.length > 0) {
+        const batch = pendingQueue.splice(0, pendingQueue.length);
+        const limit = messageLimitRef.current;
 
-        for (const [connId, incoming] of grouped.entries()) {
-          const existing = next[connId] ?? [];
-          const recentScanLimit = Math.min(existing.length, 100);
-          const recentIds = new Set<string>();
-          for (let i = 0; i < recentScanLimit; i += 1) {
-            recentIds.add(existing[i]!.id);
+        setMessagesByConn((prev) => {
+          const next = { ...prev };
+          const grouped = new Map<number, MqttMessage[]>();
+          for (const msg of batch) {
+            const list = grouped.get(msg.connectionId);
+            if (list) list.push(msg);
+            else grouped.set(msg.connectionId, [msg]);
           }
-          const batchIds = new Set<string>();
-          const additions: MqttMessage[] = [];
-          for (let i = incoming.length - 1; i >= 0; i -= 1) {
-            const item = incoming[i]!;
-            if (!recentIds.has(item.id) && !batchIds.has(item.id)) {
-              batchIds.add(item.id);
-              additions.push(item);
+
+          for (const [connId, incoming] of grouped.entries()) {
+            const existing = next[connId] ?? [];
+            const recentScanLimit = Math.min(existing.length, 100);
+            const recentIds = new Set<string>();
+            for (let i = 0; i < recentScanLimit; i += 1) {
+              recentIds.add(existing[i]!.id);
+            }
+            const batchIds = new Set<string>();
+            const additions: MqttMessage[] = [];
+            for (let i = incoming.length - 1; i >= 0; i -= 1) {
+              const item = incoming[i]!;
+              if (!recentIds.has(item.id) && !batchIds.has(item.id)) {
+                batchIds.add(item.id);
+                additions.push(item);
+              }
+            }
+            if (additions.length > 0) {
+              next[connId] = capMessageList([...additions, ...existing], limit);
             }
           }
-          if (additions.length > 0) {
-            next[connId] = capMessageList([...additions, ...existing], limit);
+          return next;
+        });
+      }
+
+      if (pendingSysQueue.length > 0) {
+        const sysBatch = pendingSysQueue.splice(0, pendingSysQueue.length);
+        setSysEntriesByConn((prev) => {
+          const next = { ...prev };
+          const grouped = new Map<number, MqttMessage[]>();
+          for (const msg of sysBatch) {
+            const list = grouped.get(msg.connectionId);
+            if (list) list.push(msg);
+            else grouped.set(msg.connectionId, [msg]);
           }
-        }
-        return next;
-      });
+          for (const [connId, items] of grouped.entries()) {
+            next[connId] = applySysMessages(next[connId] ?? new Map(), items);
+          }
+          return next;
+        });
+      }
     };
 
-    const offMessage = events.mqttMessage.on((msg) => {
-      pendingQueue.push(toFrontendMessage(msg));
+    const scheduleFlush = () => {
       if (flushTimer === null) {
         flushTimer = window.setTimeout(flushPending, 80);
       }
+    };
+
+    const offMessage = events.mqttMessage.on((msg) => {
+      const converted = toFrontendMessage(msg);
+      pendingQueue.push(converted);
+      scheduleFlush();
+    });
+
+    const offSysMessage = events.mqttSysMessage.on((msg) => {
+      pendingSysQueue.push(toFrontendMessage(msg));
+      scheduleFlush();
     });
 
     return () => {
       offState();
       offMessage();
+      offSysMessage();
       if (flushTimer !== null) {
         window.clearTimeout(flushTimer);
       }
@@ -592,6 +640,17 @@ export function App({
           merged.sort((a, b) => b.timestampMs - a.timestampMs);
           return { ...prev, [selectedConnectionId]: capMessageList(merged, limit) };
         });
+
+        const persistedSys = converted.filter((item) => isSysTopic(item.topic));
+        if (persistedSys.length > 0) {
+          setSysEntriesByConn((prev) => ({
+            ...prev,
+            [selectedConnectionId]: applySysMessages(
+              prev[selectedConnectionId] ?? new Map(),
+              persistedSys,
+            ),
+          }));
+        }
       },
       () => {},
     );
@@ -643,7 +702,34 @@ export function App({
     return messagesByConn[selectedConnectionId] ?? [];
   }, [messagesByConn, selectedConnectionId]);
 
+  const activeSysEntries = useMemo(() => {
+    if (selectedConnectionId === undefined) return emptySysEntries;
+    return sysEntriesByConn[selectedConnectionId] ?? emptySysEntries;
+  }, [selectedConnectionId, sysEntriesByConn]);
+
   const isReceivePaused = selectedConnectionId !== undefined && Boolean(pausedByConn[selectedConnectionId]);
+  const isSysMonitoring =
+    selectedConnectionId !== undefined && Boolean(sysMonitorByConn[selectedConnectionId]);
+  const isSysMonitorBusy =
+    selectedConnectionId !== undefined && Boolean(sysMonitorBusyByConn[selectedConnectionId]);
+  const activeSysError =
+    selectedConnectionId !== undefined ? (sysErrorByConn[selectedConnectionId] ?? null) : null;
+
+  // Sync persisted $SYS monitor status when switching to a connected session in desktop runtime.
+  useEffect(() => {
+    if (!hasRuntime || selectedConnectionId === undefined) return;
+    const request = new AbortController();
+    void MQTT.sysMonitorStatus.with({ signal: request.signal })(selectedConnectionId).then(
+      (enabled) => {
+        if (request.signal.aborted) return;
+        setSysMonitorByConn((prev) =>
+          prev[selectedConnectionId] === enabled ? prev : { ...prev, [selectedConnectionId]: enabled },
+        );
+      },
+      () => {},
+    );
+    return () => request.abort();
+  }, [hasRuntime, selectedConnectionId]);
 
   const refreshConnections = useCallback(() => {
     if (!hasRuntime) return;
@@ -1159,6 +1245,9 @@ export function App({
       if (!hasRuntime) {
         const next: ConnectionStatus = current === "connected" ? "disconnected" : "connected";
         setConnectionStates((prev) => ({ ...prev, [conn.id]: next }));
+        if (next === "disconnected") {
+          setSysMonitorByConn((prev) => ({ ...prev, [conn.id]: false }));
+        }
         showToast({
           body:
             next === "connected"
@@ -1173,6 +1262,7 @@ export function App({
         try {
           await MQTT.disconnect(conn.id);
           setConnectionStates((prev) => ({ ...prev, [conn.id]: "disconnected" }));
+          setSysMonitorByConn((prev) => ({ ...prev, [conn.id]: false }));
           showToast({
             body: t("app.connDisconnected", { name: conn.name }),
             uniqueID: `conn-state-${conn.id}`,
@@ -1206,6 +1296,61 @@ export function App({
     },
     [connectionStates, hasRuntime, showToast, t],
   );
+
+  const handleToggleSysMonitor = useCallback(
+    async (connId: number, enabled: boolean) => {
+      if (!hasRuntime) {
+        setSysMonitorByConn((prev) => ({ ...prev, [connId]: enabled }));
+        if (enabled) {
+          const samples = createPreviewSysMessages(connId);
+          setSysEntriesByConn((prev) => ({
+            ...prev,
+            [connId]: applySysMessages(prev[connId] ?? new Map(), samples),
+          }));
+        }
+        showToast({
+          body: enabled ? t("sys.monitorEnabledToast") : t("sys.monitorDisabledToast"),
+          uniqueID: `sys-mon-${connId}`,
+        });
+        return;
+      }
+
+      setSysMonitorBusyByConn((prev) => ({ ...prev, [connId]: true }));
+      setSysErrorByConn((prev) => ({ ...prev, [connId]: null }));
+      try {
+        await MQTT.setSysMonitor(connId, enabled);
+        setSysMonitorByConn((prev) => ({ ...prev, [connId]: enabled }));
+        showToast({
+          body: enabled ? t("sys.monitorEnabledToast") : t("sys.monitorDisabledToast"),
+          uniqueID: `sys-mon-${connId}`,
+        });
+      } catch (err) {
+        const rawErr = err instanceof Error ? err.message : String(err);
+        setSysErrorByConn((prev) => ({ ...prev, [connId]: rawErr }));
+        const looksRejected =
+          enabled &&
+          /0x8|not authorized|\u62d2\u7edd|failed to subscribe|rejected|invalid/i.test(rawErr);
+        showToast({
+          body: looksRejected
+            ? t("sys.monitorRejectedToast")
+            : t("sys.monitorFailedToast", { error: rawErr }),
+          type: "error",
+          uniqueID: `sys-mon-err-${connId}`,
+        });
+      } finally {
+        setSysMonitorBusyByConn((prev) => ({ ...prev, [connId]: false }));
+      }
+    },
+    [hasRuntime, showToast, t],
+  );
+
+  const handleClearSysEntries = useCallback((connId: number) => {
+    setSysEntriesByConn((prev) => ({ ...prev, [connId]: new Map() }));
+  }, []);
+
+  const handleDismissSysError = useCallback((connId: number) => {
+    setSysErrorByConn((prev) => ({ ...prev, [connId]: null }));
+  }, []);
 
   function handleToggleReceivePaused(paused: boolean) {
     if (selectedConnectionId === undefined) return;
@@ -1963,6 +2108,25 @@ export function App({
                       isReceivePaused={isReceivePaused}
                       onToggleReceivePaused={handleToggleReceivePaused}
                       onFilterByTopic={handleFilterByTopic}
+                      sysEntries={activeSysEntries}
+                      isSysMonitoring={isSysMonitoring}
+                      isSysMonitorBusy={isSysMonitorBusy}
+                      sysMonitorError={activeSysError}
+                      onToggleSysMonitor={(enabled) => {
+                        if (selectedConnectionId !== undefined) {
+                          void handleToggleSysMonitor(selectedConnectionId, enabled);
+                        }
+                      }}
+                      onClearSysEntries={() => {
+                        if (selectedConnectionId !== undefined) {
+                          handleClearSysEntries(selectedConnectionId);
+                        }
+                      }}
+                      onDismissSysError={() => {
+                        if (selectedConnectionId !== undefined) {
+                          handleDismissSysError(selectedConnectionId);
+                        }
+                      }}
                       defaultMessageDisplay={settings.defaultMessageDisplay}
                       publishOpen={!publishPanel.isCollapsed}
                       onTogglePublish={(open) => (open ? publishPanel.expand() : publishPanel.collapse())}

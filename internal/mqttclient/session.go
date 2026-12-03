@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -310,28 +311,105 @@ func (s *Session) Subscribe(ctx context.Context, topicFilter string, qos byte) e
 		return errors.New("连接已关闭")
 	}
 	s.mu.Lock()
+	prevQoS, existed := s.subs[topicFilter]
 	s.subs[topicFilter] = qos
 	s.mu.Unlock()
+
+	rollback := func() {
+		s.mu.Lock()
+		if existed {
+			s.subs[topicFilter] = prevQoS
+		} else {
+			delete(s.subs, topicFilter)
+		}
+		s.mu.Unlock()
+	}
 
 	opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	if s.protocolVersion == "5.0" && s.cm != nil {
-		_, err := s.cm.Subscribe(opCtx, &paho.Subscribe{
+		sa, err := s.cm.Subscribe(opCtx, &paho.Subscribe{
 			Subscriptions: []paho.SubscribeOptions{{Topic: topicFilter, QoS: qos}},
 		})
-		return err
+		if subErr := formatSubackError(sa, err); subErr != nil {
+			rollback()
+			return subErr
+		}
+		return nil
 	}
 	if s.client != nil {
 		token := s.client.Subscribe(topicFilter, qos, nil)
 		select {
 		case <-token.Done():
-			return token.Error()
+			if err := token.Error(); err != nil {
+				rollback()
+				return err
+			}
+			return nil
 		case <-opCtx.Done():
+			rollback()
 			return opCtx.Err()
 		}
 	}
+	rollback()
 	return errors.New("MQTT 客户端尚未就绪")
+}
+
+func mqtt5SubackReasonName(code byte) string {
+	switch code {
+	case 0x80:
+		return "Unspecified error"
+	case 0x83:
+		return "Implementation specific error"
+	case 0x87:
+		return "Not authorized"
+	case 0x8F:
+		return "Topic Filter invalid"
+	case 0x91:
+		return "Packet Identifier in use"
+	case 0x97:
+		return "Quota exceeded"
+	case 0x9E:
+		return "Shared Subscriptions not supported"
+	case 0xA1:
+		return "Subscription Identifiers not supported"
+	case 0xA2:
+		return "Wildcard Subscriptions not supported"
+	default:
+		return "Subscription rejected"
+	}
+}
+
+func formatSubackError(sa *paho.Suback, err error) error {
+	var codes []string
+	var reasonText string
+	if sa != nil {
+		for _, code := range sa.Reasons {
+			if code >= 0x80 {
+				codes = append(codes, fmt.Sprintf("0x%02X %s", code, mqtt5SubackReasonName(code)))
+			}
+		}
+		if sa.Properties != nil {
+			reasonText = strings.TrimSpace(sa.Properties.ReasonString)
+		}
+	}
+
+	if len(codes) > 0 {
+		if reasonText != "" {
+			return fmt.Errorf("Broker 拒绝订阅 (%s: %s)", strings.Join(codes, ", "), reasonText)
+		}
+		return fmt.Errorf("Broker 拒绝订阅 (%s)", strings.Join(codes, ", "))
+	}
+
+	if err != nil {
+		clean := strings.TrimRight(strings.TrimSpace(err.Error()), ": ")
+		if clean == "" {
+			clean = "subscription rejected"
+		}
+		return fmt.Errorf("Broker 拒绝订阅 (%s)", clean)
+	}
+	return nil
 }
 
 // Unsubscribe removes a topic filter and sends an MQTT UNSUBSCRIBE request.

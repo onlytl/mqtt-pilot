@@ -229,8 +229,12 @@ export const MQTT = {
   removeSubscription: bind<[number, string], void>("MQTT.RemoveSubscription", (connectionID: number, topicFilter: string) => [connectionID, topicFilter]),
   /** SetReceivePaused pauses or resumes storing/forwarding incoming broker messages for connectionID. */
   setReceivePaused: bind<[number, boolean], void>("MQTT.SetReceivePaused", (connectionID: number, paused: boolean) => [connectionID, paused]),
+  /** SetSysMonitor subscribes or unsubscribes $SYS/# telemetry for connectionID on the active session. */
+  setSysMonitor: bind<[number, boolean], void>("MQTT.SetSysMonitor", (connectionID: number, enabled: boolean) => [connectionID, enabled]),
   /** SyncSubscription updates live MQTT subscriptions if connectionID currently has an active session. */
   syncSubscription: bind<[number, string, string, number], void>("MQTT.SyncSubscription", (connectionID: number, oldFilter: string, newFilter: string, qos: number) => [connectionID, oldFilter, newFilter, qos]),
+  /** SysMonitorStatus returns whether $SYS/# monitoring is currently active for connectionID. */
+  sysMonitorStatus: bind<[number], boolean>("MQTT.SysMonitorStatus", (connectionID: number) => [connectionID]),
 } as const;
 
 /** System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls. */
@@ -262,5 +266,6 @@ export const System = {
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
   mqttMessage: event<Message>("mqtt:message"),
+  mqttSysMessage: event<Message>("mqtt:sysMessage"),
   mqttState: event<ConnectionStateEvent>("mqtt:state"),
 } as const;

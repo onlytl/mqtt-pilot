@@ -11,6 +11,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
+  Activity,
   ArrowUp,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -73,10 +74,12 @@ import type {
 } from "../lib/types";
 import type { Connection, PublishTemplate, SubscriptionCatalog } from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
+import { BrokerSysPanel } from "./BrokerSysPanel";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
 import { MessageChartPanel } from "./MessageChartPanel";
 import { PublishPanel } from "./PublishPanel";
 import { VirtualMessageList } from "./VirtualMessageList";
+import type { BrokerSysEntry } from "../lib/brokerSys";
 
 interface MessagePaneProps {
   connection?: Connection;
@@ -97,6 +100,13 @@ interface MessagePaneProps {
   isReceivePaused: boolean;
   onToggleReceivePaused: (paused: boolean) => void;
   onFilterByTopic?: (topic: string) => boolean;
+  sysEntries: ReadonlyMap<string, BrokerSysEntry>;
+  isSysMonitoring: boolean;
+  isSysMonitorBusy: boolean;
+  sysMonitorError: string | null;
+  onToggleSysMonitor: (enabled: boolean) => void;
+  onClearSysEntries: () => void;
+  onDismissSysError: () => void;
   defaultMessageDisplay: DefaultMessageDisplay;
   publishOpen: boolean;
   onTogglePublish: (open: boolean) => void;
@@ -138,6 +148,13 @@ export function MessagePane({
   isReceivePaused,
   onToggleReceivePaused,
   onFilterByTopic,
+  sysEntries,
+  isSysMonitoring,
+  isSysMonitorBusy,
+  sysMonitorError,
+  onToggleSysMonitor,
+  onClearSysEntries,
+  onDismissSysError,
   defaultMessageDisplay,
   publishOpen,
   onTogglePublish,
@@ -206,6 +223,8 @@ export function MessagePane({
   const [chartOpen, setChartOpen] = useState(false);
   const [chartExpanded, setChartExpanded] = useState(false);
   const [chartTopic, setChartTopic] = useState<string | null>(null);
+  const [sysPanelOpen, setSysPanelOpen] = useState(false);
+  const [sysPanelExpanded, setSysPanelExpanded] = useState(false);
   const [clockTick, setClockTick] = useState(0);
   const [streamMenuTarget, setStreamMenuTarget] = useState<{
     messageId: string | null;
@@ -238,7 +257,29 @@ export function MessagePane({
     setChartOpen(false);
     setChartExpanded(false);
     setChartTopic(null);
+    setSysPanelOpen(false);
+    setSysPanelExpanded(false);
   }, [connection?.id]);
+
+  const handleToggleChartPanel = useCallback((open: boolean) => {
+    setChartOpen(open);
+    if (open) {
+      setSysPanelOpen(false);
+      setSysPanelExpanded(false);
+    } else {
+      setChartExpanded(false);
+    }
+  }, []);
+
+  const handleToggleSysPanel = useCallback((open: boolean) => {
+    setSysPanelOpen(open);
+    if (open) {
+      setChartOpen(false);
+      setChartExpanded(false);
+    } else {
+      setSysPanelExpanded(false);
+    }
+  }, []);
 
   const activeSubscription = useMemo(() => {
     if (topicSelection?.kind !== "entry") return undefined;
@@ -698,12 +739,12 @@ export function MessagePane({
       {
         label: chartOpen ? t("chart.closeAction") : t("chart.openAction"),
         icon: <LineChart size={14} aria-hidden="true" />,
-        onClick: () =>
-          setChartOpen((prev) => {
-            const next = !prev;
-            if (!next) setChartExpanded(false);
-            return next;
-          }),
+        onClick: () => handleToggleChartPanel(!chartOpen),
+      },
+      {
+        label: sysPanelOpen ? t("sys.close") : t("sys.title"),
+        icon: <Activity size={14} aria-hidden="true" />,
+        onClick: () => handleToggleSysPanel(!sysPanelOpen),
       },
       {
         label: t("messages.exportFiltered"),
@@ -759,6 +800,7 @@ export function MessagePane({
     payloadFormat,
     allCollapsed,
     chartOpen,
+    sysPanelOpen,
     isReceivePaused,
     publishOpen,
     clearActionLabel,
@@ -767,6 +809,8 @@ export function MessagePane({
     handleToggleCollapseOne,
     handleToggleDiff,
     handleToggleCollapseAll,
+    handleToggleChartPanel,
+    handleToggleSysPanel,
     handleExportMessages,
     handleCopyPayload,
     onFillPublish,
@@ -1096,15 +1140,22 @@ export function MessagePane({
           </Tooltip>
 
           <ToggleButton
+            label={t("sys.title")}
+            icon={<Activity size={14} strokeWidth={1.7} aria-hidden="true" />}
+            size="sm"
+            isIconOnly
+            isPressed={sysPanelOpen}
+            onPressedChange={handleToggleSysPanel}
+            tooltip={t("sys.toggleTooltip")}
+          />
+
+          <ToggleButton
             label={t("chart.title")}
             icon={<LineChart size={14} strokeWidth={1.7} aria-hidden="true" />}
             size="sm"
             isIconOnly
             isPressed={chartOpen}
-            onPressedChange={(open) => {
-              setChartOpen(open);
-              if (!open) setChartExpanded(false);
-            }}
+            onPressedChange={handleToggleChartPanel}
             tooltip={t("chart.toggleTooltip")}
           />
 
@@ -1200,15 +1251,28 @@ export function MessagePane({
           onSelectTopic={setChartTopic}
           isExpanded={chartExpanded}
           onToggleExpanded={() => setChartExpanded((v) => !v)}
-          onClose={() => {
-            setChartOpen(false);
-            setChartExpanded(false);
-          }}
+          onClose={() => handleToggleChartPanel(false)}
+        />
+      ) : null}
+
+      {sysPanelOpen ? (
+        <BrokerSysPanel
+          entries={sysEntries}
+          isConnected={isConnected}
+          isMonitoring={isSysMonitoring}
+          isTogglingMonitor={isSysMonitorBusy}
+          monitorError={sysMonitorError}
+          isExpanded={sysPanelExpanded}
+          onToggleMonitor={onToggleSysMonitor}
+          onClear={onClearSysEntries}
+          onDismissError={onDismissSysError}
+          onToggleExpanded={() => setSysPanelExpanded((v) => !v)}
+          onClose={() => handleToggleSysPanel(false)}
         />
       ) : null}
 
       {/* Middle Virtualized Message Stream with Delegated Context Menu */}
-      {!(chartOpen && chartExpanded) ? (
+      {!(chartOpen && chartExpanded) && !(sysPanelOpen && sysPanelExpanded) ? (
         <div className="message-stream-context">
         <ContextMenu
           label={t("messages.contextMenuLabel")}

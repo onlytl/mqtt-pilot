@@ -145,3 +145,105 @@ func TestClearMessagesByTopicFilters(t *testing.T) {
 		t.Fatalf("unexpected remaining topics: %+v", remaining)
 	}
 }
+
+func TestSysMonitorMessageRoutingAndStatus(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "sys-monitor.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	conn, err := NewConnections(db).SaveConnection(ctx, Connection{
+		Name:            "Broker",
+		BrokerURL:       "mqtt://127.0.0.1",
+		Port:            1883,
+		ProtocolVersion: "5.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var normalMsgs []Message
+	var sysMsgs []Message
+	rt := NewMQTTWithSys(db, func(msg Message) {
+		normalMsgs = append(normalMsgs, msg)
+	}, func(msg Message) {
+		sysMsgs = append(sysMsgs, msg)
+	}, nil)
+
+	rt.mu.Lock()
+	rt.sessions[conn.ID] = &managedSession{gen: 1, status: "connected"}
+	rt.sysMonitored[conn.ID] = true
+	rt.mu.Unlock()
+
+	if !rt.SysMonitorStatus(ctx, conn.ID) {
+		t.Fatal("expected SysMonitorStatus to report true")
+	}
+
+	// 1. Without an explicit saved $SYS subscription, $SYS telemetry goes only to onSysMessage.
+	rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+		Topic:       "$SYS/broker/version",
+		Payload:     []byte("mosquitto version 2.0.18"),
+		Retained:    true,
+		TimestampMs: time.Now().UnixMilli(),
+	})
+	if len(sysMsgs) != 1 || sysMsgs[0].Topic != "$SYS/broker/version" {
+		t.Fatalf("expected sys message callback to receive $SYS topic, got %+v", sysMsgs)
+	}
+	if len(normalMsgs) != 0 {
+		t.Fatalf("expected normal stream to skip transient $SYS telemetry, got %+v", normalMsgs)
+	}
+	persisted, err := rt.ListMessages(ctx, conn.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted) != 0 {
+		t.Fatalf("expected SQLite messages to stay clean without explicit $SYS subscription, got %+v", persisted)
+	}
+
+	// 2. Even while message receiving is paused, onSysMessage still updates Broker health.
+	rt.SetReceivePaused(ctx, conn.ID, true)
+	rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+		Topic:       "$SYS/broker/clients/connected",
+		Payload:     []byte("12"),
+		TimestampMs: time.Now().UnixMilli(),
+	})
+	if len(sysMsgs) != 2 {
+		t.Fatalf("expected sys message even while paused, got %d", len(sysMsgs))
+	}
+	rt.SetReceivePaused(ctx, conn.ID, false)
+
+	// 3. With an explicit enabled $SYS/# subscription in SQLite, both callbacks and storage receive it.
+	if _, err := NewSubscriptions(db).SaveSubscription(ctx, Subscription{
+		ConnectionID: conn.ID,
+		TopicFilter:  "$SYS/#",
+		QoS:          0,
+		Enabled:      true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+		Topic:       "$SYS/broker/clients/connected",
+		Payload:     []byte("14"),
+		TimestampMs: time.Now().UnixMilli(),
+	})
+	if len(sysMsgs) != 3 || len(normalMsgs) != 1 {
+		t.Fatalf("expected sysMsgs=3 and normalMsgs=1, got sys=%d normal=%d", len(sysMsgs), len(normalMsgs))
+	}
+	persisted, err = rt.ListMessages(ctx, conn.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted) != 1 || persisted[0].Payload != "14" {
+		t.Fatalf("expected persisted $SYS message with explicit subscription, got %+v", persisted)
+	}
+
+	// 4. Disconnect clears active $SYS monitor status.
+	if err := rt.Disconnect(ctx, conn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rt.SysMonitorStatus(ctx, conn.ID) {
+		t.Fatal("expected Disconnect to clear SysMonitorStatus")
+	}
+}

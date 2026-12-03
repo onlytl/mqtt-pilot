@@ -24,8 +24,9 @@ const (
 )
 
 var (
-	mqttMessageEvent = mygo.NewEvent[workspace.Message]("mqtt:message")
-	mqttStateEvent   = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
+	mqttMessageEvent    = mygo.NewEvent[workspace.Message]("mqtt:message")
+	mqttSysMessageEvent = mygo.NewEvent[workspace.Message]("mqtt:sysMessage")
+	mqttStateEvent      = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
 
 	devModeEnabled atomic.Bool
 	mainWindowMu   sync.RWMutex
@@ -101,10 +102,13 @@ func run() error {
 		}
 	}()
 
-	mqttSvc := workspace.NewMQTT(
+	mqttSvc := workspace.NewMQTTWithSys(
 		db,
 		func(msg workspace.Message) {
 			_ = mqttMessageEvent.Broadcast(msg)
+		},
+		func(msg workspace.Message) {
+			_ = mqttSysMessageEvent.Broadcast(msg)
 		},
 		func(ev workspace.ConnectionStateEvent) {
 			_ = mqttStateEvent.Broadcast(ev)
