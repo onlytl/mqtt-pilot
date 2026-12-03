@@ -2,7 +2,7 @@
 
 # MQTT Pilot
 
-**A lightweight, high-performance desktop MQTT 5.0 / 3.1.1 client built with Go, MyGo, React, and Astryx UI.**
+**A cross-platform desktop MQTT 5.0 / 3.1.1 client built with Go, MyGo, React, and Astryx UI.**
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -18,56 +18,64 @@
 
 ## Overview
 
-**MQTT Pilot** is a compact, fast native desktop MQTT workbench engineered for IoT and industrial telemetry debugging. By combining a pure-Go MQTT & SQLite backend with a native WebView shell ([MyGo](https://github.com/egoist/mygo)) and a clean [Astryx UI](https://astryx.atmeta.com/) frontend, it keeps memory footprint small while staying smooth under high-frequency multi-kilobyte message bursts.
+**MQTT Pilot** is a desktop MQTT client built on a Go backend and a native system WebView shell. Powered by [MyGo](https://github.com/egoist/mygo), Eclipse Paho MQTT libraries, embedded SQLite storage, and a React 19 + [Astryx UI](https://astryx.atmeta.com/) frontend, it provides connection management, hierarchical topic filtering, message querying and field diffing, payload templates, and scheduled publishing.
 
 ## Key Features
 
-- **Compact Three-Column Workbench**
-  - Collapsible and resizable **Connections** tree, **Topics** tree, **Message Stream**, and bottom **Publish Drawer** (`CodeMirror 6` JSON/Plaintext editor).
-- **Live MQTT 5.0 & 3.1.1 Runtime**
-  - Supports `mqtt://`, `mqtts://`, `ws://`, and `wss://` protocols with `No Auth`, `Basic Auth`, and `TLS Client Certificate` (CA / Client Cert / Client Key) authentication.
-  - Pre-save **Test Connection** verification with round-trip latency reporting.
-  - Configurable Keep Alive, Connect Timeout, Auto-Reconnect, and Reconnect Period.
-- **Hierarchical Connections & Toggleable Subscriptions**
-  - Organize connections and topic filters into nested folders persisted in local SQLite.
-  - Hover subscriptions to inspect aliases, and right-click to **Enable / Disable** a subscription (unsubscribing immediately from live sessions and skipping disabled topics on reconnect).
-- **High-Performance Virtualized Message Stream**
-  - Normal-flow virtualized rendering handles large message histories and multi-KB JSON payloads smoothly without card overlap.
-  - Supports `JSON` (with fast linear syntax highlighting), `Plaintext`, `Base64`, and `Hex` views, direction counters (`All / Received / Published`), **Pause / Resume**, sticky **Collapse All / Expand All**, text selection inside payloads, and **Scoped Clear** (clears only the active topic/folder or all messages).
-- **Polished Desktop Experience & Settings Center**
-  - Context-aware right-click menus across trees, cards, message stream, and editable fields.
-  - **English / 简体中文** language switching, **Light / Dark / System** themes, animation toggle, and strict separation + live preview of **Interface Font** and **Message Payload Font** using OS-installed fonts.
-  - One-click **Export / Import** workspace backups (`JSON`), copyable **Support Info**, and **Developer Mode** (`F12` / `Ctrl+Shift+I` & built-in DevTools console).
+- **Connection & Session Management**
+  - Supports MQTT `5.0` and `3.1.1` over `mqtt://`, `mqtts://`, `ws://`, and `wss://`.
+  - Supports `None`, `Basic` (username/password), and `TLS Client Certificate` (CA, Client Cert, Client Key) authentication.
+  - Pre-save **Test Connection** check with round-trip latency reporting, plus configurable Keep Alive, Connect Timeout, Auto-Reconnect, and Reconnect Interval.
+  - Multi-level connection folder trees with drag-and-drop reordering, search, active-connection locate, and local SQLite persistence.
+- **Subscription Management**
+  - Multi-level topic folders with drag-and-drop reordering and scoped filtering by topic, folder, or all topics.
+  - Individual **Enable / Disable** toggles and batch **Enable All / Disable All** actions synced with live Broker sessions and preserved across reconnects.
+  - Subscription aliases and color tags, plus a sidebar toggle between **Show Topic** and **Show Alias** (hovering reveals the counterpart field) with a configurable default in Settings.
+- **Message Querying, Field Diff & Export**
+  - Virtualized message stream supporting `JSON` (with syntax highlighting), `Plaintext`, `Base64`, and `Hex` views alongside inline text selection copying.
+  - Direction counters (`All / In / Out`), preset and custom time-range filtering, and `Text`, `Regex`, and `JSONPath` (including comparisons and recursive descent) search modes.
+  - Field-level Diff inspection comparing a message against the previous frame on the same topic or a pinned baseline frame, with numeric delta calculation.
+  - Pause/resume incoming traffic, global expand/collapse, scoped message clearing (active topic, folder, or all), and filtered export to `JSON` or `CSV` via native save dialogs.
+- **Publishing, Template Manager & Scheduled Sending**
+  - Integrated `CodeMirror 6` payload editor supporting `JSON` validation/formatting and `Plaintext` mode, QoS (`0/1/2`) and Retain controls, and one-click resend from message history.
+  - Per-connection publish templates with quick saving and a split-pane Template Manager dialog (search, create, edit, duplicate, delete, and double-click to apply).
+  - Dynamic variable expansion in topics and payloads: `{{seq}}`, `{{timestamp}}`, `{{timestampMs}}`, `{{isoTime}}`, `{{randomInt(min,max)}}`, `{{randomFloat(min,max[,decimals])}}`, and `{{uuid}}`.
+  - Independent per-connection background scheduled publishing with configurable interval and total count (or continuous loop), continuing across connection switches with live status indicators.
+- **Workspace Preferences & Backup**
+  - Full **English / 简体中文** localization, **Light / Dark / System** theme modes, animation toggle, and separate OS font selection for Interface Font and Message Payload Font.
+  - Per-connection view state memory (selected scope, filters, payload format, and collapse states).
+  - Configurable toast notifications (level, screen corner position, auto-hide duration, max visible count, and preview trigger).
+  - Full workspace `JSON` export/import backup (folders, connections, topic folders, subscriptions, and publish templates), copyable support diagnostics, and Developer Mode (`F12` / `Ctrl+Shift+I`).
 
 ## Tech Stack
 
 | Layer | Technology | Role |
 | --- | --- | --- |
-| Desktop Host & Shell | Go + [MyGo](https://github.com/egoist/mygo) | Native OS window, WebView container, DevTools & context-menu integration, TypeScript RPC codegen |
-| MQTT Protocol | Eclipse Paho (`paho.golang` / `paho.mqtt.golang`) | Live MQTT 5.0 and MQTT 3.1.1 sessions, subscriptions, publishing, and connection testing |
+| Desktop Host & Shell | Go + [MyGo](https://github.com/egoist/mygo) | Native window lifecycle, OS WebView container, native file dialogs/menus, and TypeScript RPC binding generation |
+| MQTT Protocol | Eclipse Paho (`paho.golang` / `paho.mqtt.golang`) | MQTT 5.0 / 3.1.1 sessions, subscription syncing, publishing, and connection testing |
 | Storage | SQLite (`modernc.org/sqlite`) + Goose | Pure-Go embedded SQLite persistence with versioned SQL migrations |
-| Frontend UI | React 19 + TypeScript + Astryx UI (`@astryxdesign/core`) | Workbench layout, trees, dialogs, menus, theme tokens, and i18n |
-| Editor & Icons | CodeMirror 6 + Lucide React | JSON/Plaintext payload editing with lint support and crisp iconography |
-| Tooling | Bun + Vite | Fast TypeScript checking, frontend bundling, and unit test execution |
+| Frontend UI | React 19 + TypeScript + Astryx UI (`@astryxdesign/core`) | Workbench layout, trees, dialogs, menus, themes, toast notifications, and i18n |
+| Editor & Icons | CodeMirror 6 + Lucide React | JSON/Plaintext payload editing with lint support and vector icons |
+| Tooling | Bun + Vite | Dependency management, TypeScript checking, unit testing, and frontend bundling |
 
 ## Project Structure
 
 ```text
 mqtt-pilot/
-├── main.go                       # MyGo desktop window entry point, service binding & native context menus
+├── main.go                       # MyGo desktop window entry point, service bindings & native menus
 ├── mygo.config.ts                # MyGo build & binding generation config
 ├── internal/
-│   ├── mqttclient/               # Paho MQTT 5.0 / 3.1.1 sessions, TLS builder, & connection tester
+│   ├── mqttclient/               # Paho MQTT 5.0 / 3.1.1 sessions, TLS builder & connection tester
 │   ├── storage/migrations/       # Embedded Goose SQLite schema migrations
-│   └── workspace/                # Connections, subscriptions, live runtime, system fonts & backup services
+│   └── workspace/                # Connections, subscriptions, templates, live runtime, fonts & backup services
 ├── src/
-│   ├── components/               # UI components (ExplorerTree, MessagePane, VirtualMessageList, MessageCard, SettingsDialog, etc.)
-│   ├── lib/                      # Topic matching, JSON highlighter, settings store, i18n & unit tests
-│   ├── main.tsx                  # Theme, i18n, global font variables & Developer Mode shortcuts
-│   ├── App.tsx                   # Workbench state & Go RPC integration
+│   ├── components/               # UI components (ExplorerTree, MessagePane, VirtualMessageList, MessageCard, PublishTemplateDialog, SettingsDialog, etc.)
+│   ├── lib/                      # Topic matching, query engine, field diff, export, publish variables, settings & i18n
+│   ├── main.tsx                  # Theme, i18n, global font variables, toast viewport & Developer Mode shortcuts
+│   ├── App.tsx                   # Workbench state, per-connection background schedulers & Go RPC integration
 │   ├── mygo.ts                   # Auto-generated Go service bindings (`bun run generate`)
 │   └── style.css                 # Workbench layout & component styles
-└── docs/                         # Project roadmap & release notes
+└── docs/                         # Release notes and related documentation
 ```
 
 ## Getting Started
@@ -122,7 +130,14 @@ bun run build:web
 
 ## Roadmap
 
-Planned features (MQTT 5.0 properties, Last Will & Testament, publish templates & scheduled sending, Protobuf/script codecs, real-time telemetry charts, and cross-platform packaging) are tracked in **[docs/ROADMAP.md](./docs/ROADMAP.md)**.
+- [ ] **MQTT 5.0 Extended Properties**: Support Message Expiry Interval, Response Topic, Correlation Data, User Properties, and Topic Alias
+- [ ] **Session & Will Configuration**: Add Last Will and Testament (LWT), Clean Start / Clean Session, and Session Expiry Interval options
+- [ ] **Custom Payload Codecs**: Support Protobuf / Avro schema decoding and user-defined transform scripts
+- [ ] **Payload Time-Series Visualization**: Plot numeric payload fields over time per topic
+- [ ] **Multi-Connection Tabs & Split View**: Keep multiple connection panes open side by side or in tabs
+- [ ] **Broker `$SYS` Monitor**: Dedicated view for parsing and displaying `$SYS/#` broker metrics
+- [ ] **Cross-Connection Template Management**: Copy, group, and import/export publish templates across connections
+- [ ] **Cross-Platform Packaging & Auto-Update**: Installer and bundle workflows for Windows, macOS (`.dmg`), and Linux (`AppImage` / `.deb`)
 
 ## Contributing
 
