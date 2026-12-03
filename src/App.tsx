@@ -1,8 +1,9 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { PanelLeftOpen, Settings } from "lucide-react";
+import { PanelLeftOpen, Settings, X } from "lucide-react";
 import { isMyGo, runtime } from "mygo-runtime";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppIcon } from "./components/AppIcon";
@@ -10,6 +11,7 @@ import type { ConnectionDialogRequest } from "./components/ConnectionDialog";
 import { ConnectionSidebar, type CatalogNode } from "./components/ConnectionSidebar";
 import type { ExplorerSelection } from "./components/ExplorerTree";
 import { MessagePane } from "./components/MessagePane";
+import { SessionTabBar } from "./components/SessionTabBar";
 import type { SubscriptionDialogRequest } from "./components/SubscriptionDialog";
 import { SubscriptionSidebar } from "./components/SubscriptionSidebar";
 import { WindowControls } from "./components/WindowControls";
@@ -41,6 +43,23 @@ import type { AppSettings } from "./lib/settings";
 import { useAppToast } from "./lib/toast";
 import { normalizeTopicColor, type TopicColor } from "./lib/topicColors";
 import { applyLocalTreeReorder, type TreeReorderPlan } from "./lib/treeOrder";
+import {
+  closeAllTabs,
+  closeConnectionTab,
+  closeOtherTabs,
+  closeSplitView,
+  getFocusedConnectionId,
+  loadWorkspaceTabsState,
+  openConnectionTab,
+  openSplitView,
+  pruneDeletedConnections,
+  saveWorkspaceTabsState,
+  selectTabFromBar,
+  swapSplitPanes,
+  toggleSplitOrientation,
+  type PaneSlot,
+  type WorkspaceTabsState,
+} from "./lib/workspaceTabs";
 import type {
   ConnectionStatus,
   MqttMessage,
@@ -167,6 +186,28 @@ export function App({
     defaultIsCollapsed: true,
   });
 
+  const secondaryPublishPanel = useResizable({
+    autoSaveId: "mqtt-pilot.panel.publish.secondary",
+    defaultSize: 288,
+    minSize: 224,
+    maxSize: 520,
+    direction: "vertical",
+    collapsible: true,
+    collapsedSize: 40,
+    defaultIsCollapsed: true,
+  });
+
+  // Workspace parallel session tabs & split view state
+  const [tabsState, setTabsState] = useState<WorkspaceTabsState>(() =>
+    loadWorkspaceTabsState(hasRuntime ? null : 101),
+  );
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const panesContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    saveWorkspaceTabsState(tabsState);
+  }, [tabsState]);
+
   // Connection catalog state
   const [catalog, setCatalog] = useState<ConnectionCatalog>(() =>
     hasRuntime ? emptyCatalog : PREVIEW_CONNECTIONS,
@@ -175,9 +216,10 @@ export function App({
     hasRuntime ? "loading" : "ready",
   );
   const [connRevision, setConnRevision] = useState(0);
-  const [selection, setSelection] = useState<ExplorerSelection | null>(() =>
-    hasRuntime ? null : { kind: "entry", id: 101 },
-  );
+  const [selection, setSelection] = useState<ExplorerSelection | null>(() => {
+    const initialId = getFocusedConnectionId(loadWorkspaceTabsState(hasRuntime ? null : 101));
+    return initialId !== null ? { kind: "entry", id: initialId } : null;
+  });
   const [connDialog, setConnDialog] = useState<ConnectionDialogRequest | null>(null);
 
   // Per-connection session state, receive pause state & messages
@@ -195,12 +237,14 @@ export function App({
   const [sysMonitorBusyByConn, setSysMonitorBusyByConn] = useState<Record<number, boolean>>({});
   const [sysErrorByConn, setSysErrorByConn] = useState<Record<number, string | null>>({});
 
-  // Subscription catalog state
+  // Per-connection subscription catalog cache
   const [previewSubsByConn, setPreviewSubsByConn] = useState<Record<number, SubscriptionCatalog>>(
     () => (hasRuntime ? {} : PREVIEW_SUBSCRIPTIONS),
   );
-  const [topicCatalog, setTopicCatalog] = useState<SubscriptionCatalog>(emptySubscriptionCatalog);
-  const [topicStatus, setTopicStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [subsByConn, setSubsByConn] = useState<Record<number, SubscriptionCatalog>>({});
+  const [topicStatusByConn, setTopicStatusByConn] = useState<
+    Record<number, "idle" | "loading" | "ready" | "error">
+  >({});
   const [topicRevision, setTopicRevision] = useState(0);
   const [viewStatesByConn, setViewStatesByConn] = useState<Record<number, ConnectionViewState>>(() =>
     loadAllConnectionViewStates(),
@@ -406,12 +450,50 @@ export function App({
     };
   }, [hasRuntime, showToast]);
 
+  const focusedTabConnId = getFocusedConnectionId(tabsState);
+
+  useEffect(() => {
+    if (focusedTabConnId === null) {
+      setSelection((cur) => (cur === null ? cur : null));
+    } else {
+      setSelection((cur) =>
+        cur?.kind === "entry" && cur.id === focusedTabConnId
+          ? cur
+          : { kind: "entry", id: focusedTabConnId },
+      );
+    }
+  }, [focusedTabConnId]);
+
   const selectedConnection = useMemo(() => {
     if (selection?.kind !== "entry") return undefined;
     return catalog.connections.find((c) => c.id === selection.id);
   }, [catalog.connections, selection]);
 
   const selectedConnectionId = selectedConnection?.id;
+
+  const visibleConnIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (tabsState.primaryTabId !== null) ids.add(tabsState.primaryTabId);
+    if (tabsState.splitOpen && tabsState.secondaryTabId !== null) ids.add(tabsState.secondaryTabId);
+    if (selectedConnectionId !== undefined) ids.add(selectedConnectionId);
+    return Array.from(ids);
+  }, [
+    selectedConnectionId,
+    tabsState.primaryTabId,
+    tabsState.secondaryTabId,
+    tabsState.splitOpen,
+  ]);
+
+  const topicCatalog = useMemo(
+    () =>
+      selectedConnectionId !== undefined
+        ? (subsByConn[selectedConnectionId] ?? emptySubscriptionCatalog)
+        : emptySubscriptionCatalog,
+    [selectedConnectionId, subsByConn],
+  );
+
+  const topicStatus =
+    selectedConnectionId !== undefined ? (topicStatusByConn[selectedConnectionId] ?? "idle") : "idle";
 
   const activeViewState = useMemo(
     () =>
@@ -423,6 +505,23 @@ export function App({
 
   const topicSelection = activeViewState.topicSelection;
 
+  const updateViewStateForConn = useCallback(
+    (
+      connId: number,
+      updater:
+        | Partial<ConnectionViewState>
+        | ((prev: ConnectionViewState) => ConnectionViewState),
+    ) => {
+      setViewStatesByConn((prev) => {
+        const current = prev[connId] ?? DEFAULT_CONNECTION_VIEW_STATE;
+        const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
+        if (next === current) return prev;
+        return { ...prev, [connId]: next };
+      });
+    },
+    [],
+  );
+
   const updateActiveViewState = useCallback(
     (
       updater:
@@ -430,14 +529,9 @@ export function App({
         | ((prev: ConnectionViewState) => ConnectionViewState),
     ) => {
       if (selectedConnectionId === undefined) return;
-      setViewStatesByConn((prev) => {
-        const current = prev[selectedConnectionId] ?? DEFAULT_CONNECTION_VIEW_STATE;
-        const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
-        if (next === current) return prev;
-        return { ...prev, [selectedConnectionId]: next };
-      });
+      updateViewStateForConn(selectedConnectionId, updater);
     },
-    [selectedConnectionId],
+    [selectedConnectionId, updateViewStateForConn],
   );
 
   const activeSubscriptionDisplayMode =
@@ -510,19 +604,21 @@ export function App({
     [updateActiveViewState],
   );
 
-  // Load persisted publish templates when switching connections in desktop runtime
+  // Load persisted publish templates for all visible panes in desktop runtime
   useEffect(() => {
-    if (!hasRuntime || selectedConnectionId === undefined) return;
+    if (!hasRuntime || visibleConnIds.length === 0) return;
     const request = new AbortController();
-    void Templates.list.with({ signal: request.signal })(selectedConnectionId).then(
-      (items) => {
-        if (request.signal.aborted) return;
-        setTemplatesByConn((prev) => ({ ...prev, [selectedConnectionId]: items }));
-      },
-      () => {},
-    );
+    for (const connId of visibleConnIds) {
+      void Templates.list.with({ signal: request.signal })(connId).then(
+        (items) => {
+          if (request.signal.aborted) return;
+          setTemplatesByConn((prev) => ({ ...prev, [connId]: items }));
+        },
+        () => {},
+      );
+    }
     return () => request.abort();
-  }, [hasRuntime, selectedConnectionId, templateRevision]);
+  }, [hasRuntime, visibleConnIds, templateRevision]);
 
   const publishDraft =
     selectedConnectionId !== undefined
@@ -561,15 +657,17 @@ export function App({
     [],
   );
 
-  // Prune stale collapsed connection folder IDs once the connection catalog is ready.
+  // Prune stale collapsed connection folder IDs and deleted open tabs once the connection catalog is ready.
   useEffect(() => {
     if (connStatus !== "ready") return;
-    const validIds = new Set(catalog.folders.map((folder) => folder.id));
+    const validFolderIds = new Set(catalog.folders.map((folder) => folder.id));
     setCollapsedConnFolderIds((prev) => {
-      const next = prev.filter((id) => validIds.has(id));
+      const next = prev.filter((id) => validFolderIds.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [connStatus, catalog.folders]);
+    const validConnIds = new Set(catalog.connections.map((conn) => conn.id));
+    setTabsState((prev) => pruneDeletedConnections(prev, validConnIds));
+  }, [connStatus, catalog.folders, catalog.connections]);
 
   // Prune stale topic selection and collapsed topic folders once the subscription catalog is ready.
   useEffect(() => {
@@ -613,78 +711,98 @@ export function App({
     });
   }, [selectedConnectionId, topicStatus, topicCatalog.folders, topicCatalog.subscriptions]);
 
-  // Load persisted messages when switching connections in desktop runtime
+  // Load persisted messages for all visible connection panes in desktop runtime
   useEffect(() => {
-    if (!hasRuntime || selectedConnectionId === undefined) return;
+    if (!hasRuntime || visibleConnIds.length === 0) return;
     const request = new AbortController();
     const fetchLimit = Number.isFinite(messageRetentionLimit)
       ? Math.min(2000, Math.max(50, messageRetentionLimit))
       : 2000;
-    void MQTT.listMessages.with({ signal: request.signal })(selectedConnectionId, fetchLimit).then(
-      (items) => {
-        if (request.signal.aborted) return;
-        const converted = items.map(toFrontendMessage);
-        const limit = messageLimitRef.current;
-        setMessagesByConn((prev) => {
-          const existing = prev[selectedConnectionId] ?? [];
-          if (existing.length === 0) {
-            return { ...prev, [selectedConnectionId]: capMessageList(converted, limit) };
-          }
-          const seen = new Set(converted.map((item) => item.id));
-          const merged = [...converted];
-          for (const item of existing) {
-            if (!seen.has(item.id)) {
-              merged.push(item);
+    for (const connId of visibleConnIds) {
+      void MQTT.listMessages.with({ signal: request.signal })(connId, fetchLimit).then(
+        (items) => {
+          if (request.signal.aborted) return;
+          const converted = items.map(toFrontendMessage);
+          const limit = messageLimitRef.current;
+          setMessagesByConn((prev) => {
+            const existing = prev[connId] ?? [];
+            if (existing.length === 0) {
+              return { ...prev, [connId]: capMessageList(converted, limit) };
             }
+            const seen = new Set(converted.map((item) => item.id));
+            const merged = [...converted];
+            for (const item of existing) {
+              if (!seen.has(item.id)) {
+                merged.push(item);
+              }
+            }
+            merged.sort((a, b) => b.timestampMs - a.timestampMs);
+            return { ...prev, [connId]: capMessageList(merged, limit) };
+          });
+
+          const persistedSys = converted.filter((item) => isSysTopic(item.topic));
+          if (persistedSys.length > 0) {
+            setSysEntriesByConn((prev) => ({
+              ...prev,
+              [connId]: applySysMessages(prev[connId] ?? new Map(), persistedSys),
+            }));
           }
-          merged.sort((a, b) => b.timestampMs - a.timestampMs);
-          return { ...prev, [selectedConnectionId]: capMessageList(merged, limit) };
-        });
-
-        const persistedSys = converted.filter((item) => isSysTopic(item.topic));
-        if (persistedSys.length > 0) {
-          setSysEntriesByConn((prev) => ({
-            ...prev,
-            [selectedConnectionId]: applySysMessages(
-              prev[selectedConnectionId] ?? new Map(),
-              persistedSys,
-            ),
-          }));
-        }
-      },
-      () => {},
-    );
-    return () => request.abort();
-  }, [hasRuntime, selectedConnectionId, messageRetentionLimit]);
-
-  // Load subscription catalog for the active connection
-  useEffect(() => {
-    if (selectedConnectionId === undefined) {
-      setTopicCatalog(emptySubscriptionCatalog);
-      setTopicStatus("idle");
-      return;
+        },
+        () => {},
+      );
     }
+    return () => request.abort();
+  }, [hasRuntime, visibleConnIds, messageRetentionLimit]);
+
+  // Load subscription catalogs for all visible connection panes
+  useEffect(() => {
+    if (visibleConnIds.length === 0) return;
 
     if (!hasRuntime) {
-      setTopicCatalog(previewSubsByConn[selectedConnectionId] ?? emptySubscriptionCatalog);
-      setTopicStatus("ready");
+      setSubsByConn((prev) => {
+        const next = { ...prev };
+        for (const connId of visibleConnIds) {
+          next[connId] = previewSubsByConn[connId] ?? emptySubscriptionCatalog;
+        }
+        return next;
+      });
+      setTopicStatusByConn((prev) => {
+        const next = { ...prev };
+        for (const connId of visibleConnIds) {
+          next[connId] = "ready";
+        }
+        return next;
+      });
       return;
     }
 
-    setTopicStatus("loading");
+    setTopicStatusByConn((prev) => {
+      const next = { ...prev };
+      for (const connId of visibleConnIds) {
+        if (!subsByConn[connId]) {
+          next[connId] = "loading";
+        }
+      }
+      return next;
+    });
+
     const request = new AbortController();
-    void Subscriptions.list.with({ signal: request.signal })(selectedConnectionId).then(
-      (value) => {
-        if (request.signal.aborted) return;
-        setTopicCatalog(value);
-        setTopicStatus("ready");
-      },
-      () => {
-        if (!request.signal.aborted) setTopicStatus("error");
-      },
-    );
+    for (const connId of visibleConnIds) {
+      void Subscriptions.list.with({ signal: request.signal })(connId).then(
+        (value) => {
+          if (request.signal.aborted) return;
+          setSubsByConn((prev) => ({ ...prev, [connId]: value }));
+          setTopicStatusByConn((prev) => ({ ...prev, [connId]: "ready" }));
+        },
+        () => {
+          if (!request.signal.aborted) {
+            setTopicStatusByConn((prev) => ({ ...prev, [connId]: "error" }));
+          }
+        },
+      );
+    }
     return () => request.abort();
-  }, [hasRuntime, selectedConnectionId, topicRevision, previewSubsByConn]);
+  }, [hasRuntime, visibleConnIds, topicRevision, previewSubsByConn]);
 
   const currentConnFolder =
     selection?.kind === "folder" ? selection.id : selectedConnection?.folderId ?? 0;
@@ -715,21 +833,23 @@ export function App({
   const activeSysError =
     selectedConnectionId !== undefined ? (sysErrorByConn[selectedConnectionId] ?? null) : null;
 
-  // Sync persisted $SYS monitor status when switching to a connected session in desktop runtime.
+  // Sync persisted $SYS monitor status across all visible panes in desktop runtime.
   useEffect(() => {
-    if (!hasRuntime || selectedConnectionId === undefined) return;
+    if (!hasRuntime || visibleConnIds.length === 0) return;
     const request = new AbortController();
-    void MQTT.sysMonitorStatus.with({ signal: request.signal })(selectedConnectionId).then(
-      (enabled) => {
-        if (request.signal.aborted) return;
-        setSysMonitorByConn((prev) =>
-          prev[selectedConnectionId] === enabled ? prev : { ...prev, [selectedConnectionId]: enabled },
-        );
-      },
-      () => {},
-    );
+    for (const connId of visibleConnIds) {
+      void MQTT.sysMonitorStatus.with({ signal: request.signal })(connId).then(
+        (enabled) => {
+          if (request.signal.aborted) return;
+          setSysMonitorByConn((prev) =>
+            prev[connId] === enabled ? prev : { ...prev, [connId]: enabled },
+          );
+        },
+        () => {},
+      );
+    }
     return () => request.abort();
-  }, [hasRuntime, selectedConnectionId]);
+  }, [hasRuntime, visibleConnIds]);
 
   const refreshConnections = useCallback(() => {
     if (!hasRuntime) return;
@@ -739,9 +859,11 @@ export function App({
 
   const refreshSubscriptions = useCallback(() => {
     if (!hasRuntime) return;
-    setTopicStatus("loading");
+    if (selectedConnectionId !== undefined) {
+      setTopicStatusByConn((prev) => ({ ...prev, [selectedConnectionId]: "loading" }));
+    }
     setTopicRevision((v) => v + 1);
-  }, [hasRuntime]);
+  }, [hasRuntime, selectedConnectionId]);
 
   const openConnEdit = useCallback(
     (node: CatalogNode) => {
@@ -866,6 +988,7 @@ export function App({
                 ? [...prev.connections, saved]
                 : prev.connections.map((c) => (c.id === saved.id ? saved : c)),
           }));
+          setTabsState((prev) => openConnectionTab(prev, saved.id));
           setSelection({ kind: "entry", id: saved.id });
         }
       } else {
@@ -884,6 +1007,7 @@ export function App({
             ...prev,
             connections: prev.connections.filter((c) => c.id !== node.item.id),
           }));
+          setTabsState((prev) => closeConnectionTab(prev, node.item.id));
         }
         setSelection((current) => {
           if (current?.kind !== node.kind || current.id !== node.item.id) return current;
@@ -902,11 +1026,15 @@ export function App({
           ? await Connections.saveFolder(node.item)
           : await Connections.saveConnection(node.item);
       if (node.kind === "entry") {
+        setTabsState((prev) => openConnectionTab(prev, saved.id));
         setSelection({ kind: "entry", id: saved.id });
       }
     } else {
       if (node.kind === "folder") await Connections.deleteFolder(node.item.id);
-      else await Connections.deleteConnection(node.item.id);
+      else {
+        await Connections.deleteConnection(node.item.id);
+        setTabsState((prev) => closeConnectionTab(prev, node.item.id));
+      }
 
       setSelection((current) => {
         if (current?.kind !== node.kind || current.id !== node.item.id) return current;
@@ -1116,14 +1244,15 @@ export function App({
   const handleChangeSubscriptionColor = useCallback(
     async (sub: Subscription, color: TopicColor) => {
       const normalized = normalizeTopicColor(color);
-      const previousTopicCatalog = topicCatalog;
+      const connId = sub.connectionId;
+      const previousSubCatalog = subsByConn[connId] ?? emptySubscriptionCatalog;
 
       if (!hasRuntime) {
         setPreviewSubsByConn((prev) => {
-          const current = prev[sub.connectionId] ?? emptySubscriptionCatalog;
+          const current = prev[connId] ?? emptySubscriptionCatalog;
           return {
             ...prev,
-            [sub.connectionId]: {
+            [connId]: {
               ...current,
               subscriptions: current.subscriptions.map((item) =>
                 item.id === sub.id ? { ...item, color: normalized } : item,
@@ -1134,17 +1263,23 @@ export function App({
         return;
       }
 
-      setTopicCatalog((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.map((item) =>
-          item.id === sub.id ? { ...item, color: normalized } : item,
-        ),
-      }));
+      setSubsByConn((prev) => {
+        const current = prev[connId] ?? emptySubscriptionCatalog;
+        return {
+          ...prev,
+          [connId]: {
+            ...current,
+            subscriptions: current.subscriptions.map((item) =>
+              item.id === sub.id ? { ...item, color: normalized } : item,
+            ),
+          },
+        };
+      });
 
       try {
-        await Subscriptions.setSubscriptionColor(sub.connectionId, sub.id, normalized);
+        await Subscriptions.setSubscriptionColor(connId, sub.id, normalized);
       } catch (err) {
-        setTopicCatalog(previousTopicCatalog);
+        setSubsByConn((prev) => ({ ...prev, [connId]: previousSubCatalog }));
         showToast({
           body: err instanceof Error ? err.message : t("app.colorUpdateFailed"),
           type: "error",
@@ -1152,7 +1287,7 @@ export function App({
         });
       }
     },
-    [hasRuntime, showToast, t, topicCatalog],
+    [hasRuntime, showToast, subsByConn, t],
   );
 
   const handleReorderConnections = useCallback(
@@ -1188,10 +1323,10 @@ export function App({
     async (plan: TreeReorderPlan) => {
       if (selectedConnectionId === undefined) return;
       const connId = selectedConnectionId;
-      const previousTopicCatalog = topicCatalog;
+      const previousSubCatalog = subsByConn[connId] ?? emptySubscriptionCatalog;
       const reordered = applyLocalTreeReorder(
-        topicCatalog.folders,
-        topicCatalog.subscriptions,
+        previousSubCatalog.folders,
+        previousSubCatalog.subscriptions,
         plan,
       );
       const nextSubCatalog: SubscriptionCatalog = {
@@ -1199,7 +1334,7 @@ export function App({
         subscriptions: reordered.entries,
       };
 
-      setTopicCatalog(nextSubCatalog);
+      setSubsByConn((prev) => ({ ...prev, [connId]: nextSubCatalog }));
       if (!hasRuntime) {
         setPreviewSubsByConn((prev) => ({
           ...prev,
@@ -1227,7 +1362,7 @@ export function App({
       try {
         await Subscriptions.reorder(connId, plan);
       } catch (err) {
-        setTopicCatalog(previousTopicCatalog);
+        setSubsByConn((prev) => ({ ...prev, [connId]: previousSubCatalog }));
         showToast({
           body: err instanceof Error ? err.message : t("app.topicReorderFailed"),
           type: "error",
@@ -1235,7 +1370,7 @@ export function App({
         });
       }
     },
-    [hasRuntime, selectedConnectionId, showToast, t, topicCatalog],
+    [hasRuntime, selectedConnectionId, showToast, subsByConn, t],
   );
 
   const handleToggleConnect = useCallback(
@@ -1352,17 +1487,19 @@ export function App({
     setSysErrorByConn((prev) => ({ ...prev, [connId]: null }));
   }, []);
 
-  function handleToggleReceivePaused(paused: boolean) {
-    if (selectedConnectionId === undefined) return;
-    setPausedByConn((prev) => ({ ...prev, [selectedConnectionId]: paused }));
-    if (hasRuntime) {
-      void MQTT.setReceivePaused(selectedConnectionId, paused).catch(() => {});
-    }
-    showToast({
-      body: paused ? t("app.receivePaused") : t("app.receiveResumed"),
-      uniqueID: `pause-state-${selectedConnectionId}`,
-    });
-  }
+  const handleToggleReceivePausedForConn = useCallback(
+    (connId: number, paused: boolean) => {
+      setPausedByConn((prev) => ({ ...prev, [connId]: paused }));
+      if (hasRuntime) {
+        void MQTT.setReceivePaused(connId, paused).catch(() => {});
+      }
+      showToast({
+        body: paused ? t("app.receivePaused") : t("app.receiveResumed"),
+        uniqueID: `pause-state-${connId}`,
+      });
+    },
+    [hasRuntime, showToast, t],
+  );
 
   const handleCopyText = useCallback(
     (text: string, label: string) => {
@@ -1395,37 +1532,53 @@ export function App({
     ],
   );
 
-  const handleFillPublish = useCallback(
-    (topic: string, payload: string, qos: 0 | 1 | 2) => {
-      if (selectedConnectionId === undefined) return;
+  const handleFillPublishForConn = useCallback(
+    (connId: number, pane: PaneSlot, topic: string, payload: string, qos: 0 | 1 | 2) => {
       const jsonCheck = formatJsonPayload(payload);
-      updatePublishDraftForConn(selectedConnectionId, {
+      updatePublishDraftForConn(connId, {
         topic,
         payload: jsonCheck.valid ? jsonCheck.formatted : payload,
         qos,
         format: jsonCheck.valid ? "json" : "plaintext",
       });
-      publishPanel.expand();
+      if (pane === "secondary" && tabsState.splitOpen) {
+        secondaryPublishPanel.expand();
+      } else {
+        publishPanel.expand();
+      }
     },
-    [selectedConnectionId, updatePublishDraftForConn, publishPanel],
+    [updatePublishDraftForConn, publishPanel, secondaryPublishPanel, tabsState.splitOpen],
   );
 
   const handleFillPublishTopic = useCallback(
     (topic: string) => {
       if (selectedConnectionId === undefined) return;
       updatePublishDraftForConn(selectedConnectionId, { topic });
-      publishPanel.expand();
+      if (tabsState.splitOpen && tabsState.focusedPane === "secondary") {
+        secondaryPublishPanel.expand();
+      } else {
+        publishPanel.expand();
+      }
     },
-    [selectedConnectionId, updatePublishDraftForConn, publishPanel],
+    [
+      selectedConnectionId,
+      updatePublishDraftForConn,
+      publishPanel,
+      secondaryPublishPanel,
+      tabsState.splitOpen,
+      tabsState.focusedPane,
+    ],
   );
 
-  function handleClearPublish() {
-    if (selectedConnectionId === undefined) return;
-    updatePublishDraftForConn(selectedConnectionId, {
-      topic: "",
-      payload: "",
-    });
-  }
+  const handleClearPublishForConn = useCallback(
+    (connId: number) => {
+      updatePublishDraftForConn(connId, {
+        topic: "",
+        payload: "",
+      });
+    },
+    [updatePublishDraftForConn],
+  );
 
   const publishSingleMessage = useCallback(
     async (connId: number, draft: PublishDraft, seq: number, silent: boolean): Promise<boolean> => {
@@ -1494,13 +1647,16 @@ export function App({
     [hasRuntime, showToast, t],
   );
 
-  async function handlePublish() {
-    if (!selectedConnection) return;
-    if (!publishDraft.topic.trim()) return;
-    const nextSeq = (manualSeqByConnRef.current.get(selectedConnection.id) ?? 0) + 1;
-    manualSeqByConnRef.current.set(selectedConnection.id, nextSeq);
-    await publishSingleMessage(selectedConnection.id, publishDraft, nextSeq, false);
-  }
+  const handlePublishForConn = useCallback(
+    async (connId: number) => {
+      const draft = publishDraftsByConn[connId] ?? defaultPublishDraft;
+      if (!draft.topic.trim()) return;
+      const nextSeq = (manualSeqByConnRef.current.get(connId) ?? 0) + 1;
+      manualSeqByConnRef.current.set(connId, nextSeq);
+      await publishSingleMessage(connId, draft, nextSeq, false);
+    },
+    [publishDraftsByConn, publishSingleMessage],
+  );
 
   const stopScheduledPublishForConn = useCallback(
     (connId: number, notice?: string) => {
@@ -1647,10 +1803,8 @@ export function App({
     };
   }, []);
 
-  const handleSavePublishTemplate = useCallback(
-    async (tplInput: PublishTemplateSaveInput) => {
-      if (selectedConnectionId === undefined) return;
-      const connId = selectedConnectionId;
+  const handleSavePublishTemplateForConn = useCallback(
+    async (connId: number, tplInput: PublishTemplateSaveInput) => {
       const name = tplInput.name.trim();
       const topic = tplInput.topic.trim();
       if (!name) throw new Error(t("app.errTemplateName"));
@@ -1704,7 +1858,7 @@ export function App({
       showToast({ body: t("app.templateSaved", { name: saved.name }), uniqueID: `tpl-save-${saved.id}` });
       return saved;
     },
-    [hasRuntime, selectedConnectionId, showToast, t],
+    [hasRuntime, showToast, t],
   );
 
   const handleDeletePublishTemplate = useCallback(
@@ -1731,74 +1885,120 @@ export function App({
     [hasRuntime, showToast, t],
   );
 
-  async function handleClearMessages() {
-    if (!selectedConnection) return;
-    const connId = selectedConnection.id;
+  const handleClearMessagesForConn = useCallback(
+    async (connId: number) => {
+      const subCat = subsByConn[connId] ?? emptySubscriptionCatalog;
+      const scopeSel = (viewStatesByConn[connId] ?? DEFAULT_CONNECTION_VIEW_STATE).topicSelection;
 
-    let scopeFilters: string[] | null = null;
-    let successText = t("app.clearedAll");
+      let scopeFilters: string[] | null = null;
+      let successText = t("app.clearedAll");
 
-    if (topicSelection?.kind === "entry") {
-      const sub = topicCatalog.subscriptions.find((item) => item.id === topicSelection.id);
-      if (!sub) return;
-      scopeFilters = [sub.topicFilter];
-      successText = t("app.clearedTopic");
-    } else if (topicSelection?.kind === "folder") {
-      const subs = collectFolderSubscriptions(
-        topicSelection.id,
-        topicCatalog.folders,
-        topicCatalog.subscriptions,
-      );
-      scopeFilters = subs.map((item) => item.topicFilter);
-      successText = t("app.clearedFolder");
-    }
+      if (scopeSel?.kind === "entry") {
+        const sub = subCat.subscriptions.find((item) => item.id === scopeSel.id);
+        if (!sub) return;
+        scopeFilters = [sub.topicFilter];
+        successText = t("app.clearedTopic");
+      } else if (scopeSel?.kind === "folder") {
+        const subs = collectFolderSubscriptions(
+          scopeSel.id,
+          subCat.folders,
+          subCat.subscriptions,
+        );
+        scopeFilters = subs.map((item) => item.topicFilter);
+        successText = t("app.clearedFolder");
+      }
 
-    if (scopeFilters !== null && scopeFilters.length === 0) {
-      showToast({ body: t("app.clearFolderEmpty"), uniqueID: "clear-messages-empty" });
-      return;
-    }
-
-    if (hasRuntime) {
-      try {
-        if (scopeFilters === null) {
-          await MQTT.clearMessages(connId);
-        } else {
-          await MQTT.clearMessagesByTopicFilters(connId, scopeFilters);
-        }
-      } catch (err) {
-        showToast({
-          body: err instanceof Error ? err.message : t("app.clearMessagesFailed"),
-          type: "error",
-          uniqueID: "clear-err",
-        });
+      if (scopeFilters !== null && scopeFilters.length === 0) {
+        showToast({ body: t("app.clearFolderEmpty"), uniqueID: "clear-messages-empty" });
         return;
       }
-    }
 
-    if (scopeFilters === null) {
-      setMessagesByConn((prev) => ({ ...prev, [connId]: [] }));
-    } else {
-      const filtersToRemove = scopeFilters;
-      setMessagesByConn((prev) => ({
-        ...prev,
-        [connId]: (prev[connId] ?? []).filter(
-          (msg) => !filtersToRemove.some((filter) => matchesTopicFilter(msg.topic, filter)),
-        ),
-      }));
-    }
-    showToast({ body: successText, uniqueID: "clear-messages" });
-  }
+      if (hasRuntime) {
+        try {
+          if (scopeFilters === null) {
+            await MQTT.clearMessages(connId);
+          } else {
+            await MQTT.clearMessagesByTopicFilters(connId, scopeFilters);
+          }
+        } catch (err) {
+          showToast({
+            body: err instanceof Error ? err.message : t("app.clearMessagesFailed"),
+            type: "error",
+            uniqueID: "clear-err",
+          });
+          return;
+        }
+      }
 
-  const handleFilterByTopic = useCallback(
-    (topic: string): boolean => {
-      const exactSub = topicCatalog.subscriptions.find((sub) => sub.topicFilter === topic);
+      if (scopeFilters === null) {
+        setMessagesByConn((prev) => ({ ...prev, [connId]: [] }));
+      } else {
+        const filtersToRemove = scopeFilters;
+        setMessagesByConn((prev) => ({
+          ...prev,
+          [connId]: (prev[connId] ?? []).filter(
+            (msg) => !filtersToRemove.some((filter) => matchesTopicFilter(msg.topic, filter)),
+          ),
+        }));
+      }
+      showToast({ body: successText, uniqueID: "clear-messages" });
+    },
+    [hasRuntime, showToast, subsByConn, t, viewStatesByConn],
+  );
+
+  const handleFilterByTopicForConn = useCallback(
+    (connId: number, slot: PaneSlot, topic: string): boolean => {
+      const subCat = subsByConn[connId] ?? emptySubscriptionCatalog;
+      const exactSub = subCat.subscriptions.find((sub) => sub.topicFilter === topic);
       if (exactSub) {
-        updateActiveViewState({ topicSelection: { kind: "entry", id: exactSub.id } });
+        updateViewStateForConn(connId, {
+          topicSelection: { kind: "entry", id: exactSub.id },
+        });
+        setTabsState((prev) => (prev.focusedPane === slot ? prev : { ...prev, focusedPane: slot }));
         return true;
       }
       return false;
     },
-    [topicCatalog.subscriptions, updateActiveViewState],
+    [subsByConn, updateViewStateForConn],
+  );
+
+  const handleSplitDividerPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const container = panesContainerRef.current;
+      if (!container) return;
+      event.preventDefault();
+      const target = event.currentTarget;
+      try {
+        target.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported.
+      }
+      const isVertical = tabsState.splitOrientation === "vertical";
+
+      const onMove = (moveEv: PointerEvent) => {
+        const rect = container.getBoundingClientRect();
+        if (isVertical) {
+          if (rect.height <= 0) return;
+          const nextRatio = (moveEv.clientY - rect.top) / rect.height;
+          setSplitRatio(Math.min(0.75, Math.max(0.25, nextRatio)));
+        } else {
+          if (rect.width <= 0) return;
+          const nextRatio = (moveEv.clientX - rect.left) / rect.width;
+          setSplitRatio(Math.min(0.75, Math.max(0.25, nextRatio)));
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [tabsState.splitOrientation],
   );
 
   function handlePreviewExport(): string {
@@ -1924,6 +2124,233 @@ export function App({
     };
   }
 
+  const connectionByIdMap = useMemo(() => {
+    const map = new Map<number, Connection>();
+    for (const c of catalog.connections) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, [catalog.connections]);
+
+  const paneSelectorOptions = useMemo(
+    () =>
+      catalog.connections.map((c) => ({
+        value: String(c.id),
+        label: c.name,
+      })),
+    [catalog.connections],
+  );
+
+  function renderWorkspacePane(slot: PaneSlot, connId: number | null) {
+    const paneConn = connId !== null ? connectionByIdMap.get(connId) : undefined;
+    const resolvedConnId = paneConn?.id;
+    const panePublish = slot === "secondary" ? secondaryPublishPanel : publishPanel;
+    const paneViewState =
+      resolvedConnId !== undefined
+        ? (viewStatesByConn[resolvedConnId] ?? DEFAULT_CONNECTION_VIEW_STATE)
+        : DEFAULT_CONNECTION_VIEW_STATE;
+    const paneSubs =
+      resolvedConnId !== undefined
+        ? (subsByConn[resolvedConnId] ?? emptySubscriptionCatalog)
+        : emptySubscriptionCatalog;
+    const paneMessages =
+      resolvedConnId !== undefined ? (messagesByConn[resolvedConnId] ?? []) : [];
+    const panePaused = resolvedConnId !== undefined && Boolean(pausedByConn[resolvedConnId]);
+    const paneSysEntries =
+      resolvedConnId !== undefined ? (sysEntriesByConn[resolvedConnId] ?? emptySysEntries) : emptySysEntries;
+    const paneSysMonitoring =
+      resolvedConnId !== undefined && Boolean(sysMonitorByConn[resolvedConnId]);
+    const paneSysMonitorBusy =
+      resolvedConnId !== undefined && Boolean(sysMonitorBusyByConn[resolvedConnId]);
+    const paneSysError =
+      resolvedConnId !== undefined ? (sysErrorByConn[resolvedConnId] ?? null) : null;
+    const paneDraft =
+      resolvedConnId !== undefined
+        ? (publishDraftsByConn[resolvedConnId] ?? defaultPublishDraft)
+        : defaultPublishDraft;
+    const paneTemplates =
+      resolvedConnId !== undefined ? (templatesByConn[resolvedConnId] ?? []) : [];
+    const paneScheduleConfig =
+      resolvedConnId !== undefined
+        ? (scheduleConfigByConn[resolvedConnId] ?? DEFAULT_SCHEDULE_CONFIG)
+        : DEFAULT_SCHEDULE_CONFIG;
+    const paneScheduleStatus =
+      resolvedConnId !== undefined
+        ? (scheduledStatusByConn[resolvedConnId] ?? IDLE_SCHEDULE_STATUS)
+        : IDLE_SCHEDULE_STATUS;
+
+    const isFocused = tabsState.splitOpen && tabsState.focusedPane === slot;
+    const paneStyle = tabsState.splitOpen
+      ? { flex: `${slot === "primary" ? splitRatio : 1 - splitRatio} 1 0%` }
+      : undefined;
+
+    return (
+      <div
+        className={`workspace-pane${isFocused ? " is-focused" : ""}`}
+        style={paneStyle}
+        onMouseDownCapture={() => {
+          if (tabsState.splitOpen && tabsState.focusedPane !== slot) {
+            setTabsState((prev) => ({ ...prev, focusedPane: slot }));
+          }
+        }}
+      >
+        {tabsState.splitOpen ? (
+          <div className="split-pane-header">
+            <span className="split-pane-badge">
+              {t("tabs.paneLabel", { index: slot === "primary" ? 1 : 2 })}
+            </span>
+            {paneSelectorOptions.length > 0 ? (
+              <Selector
+                label={t("tabs.paneSelectLabel")}
+                isLabelHidden
+                size="sm"
+                width={180}
+                options={paneSelectorOptions}
+                value={resolvedConnId !== undefined ? String(resolvedConnId) : undefined}
+                onChange={(val) => {
+                  const id = Number(val);
+                  if (Number.isFinite(id) && id > 0) {
+                    setTabsState((prev) => openConnectionTab(prev, id, slot));
+                  }
+                }}
+              />
+            ) : null}
+            <div className="split-pane-header-spacer" />
+            <Tooltip content={t("tabs.paneClose")} placement="below">
+              <Button
+                label={t("tabs.paneClose")}
+                icon={<X size={13} strokeWidth={1.8} aria-hidden="true" />}
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                onClick={() =>
+                  setTabsState((prev) =>
+                    closeSplitView(prev, slot === "primary" ? "secondary" : "primary"),
+                  )
+                }
+              />
+            </Tooltip>
+          </div>
+        ) : null}
+
+        <MessagePane
+          key={`${slot}-${resolvedConnId ?? "empty"}`}
+          connection={paneConn}
+          connectionStatus={
+            paneConn ? (connectionStates[paneConn.id] ?? "disconnected") : "disconnected"
+          }
+          onToggleConnect={() => {
+            if (paneConn) void handleToggleConnect(paneConn);
+          }}
+          onCreateConnection={() => createConnection(0)}
+          topicCatalog={paneSubs}
+          topicSelection={paneViewState.topicSelection}
+          onClearTopicSelection={() => {
+            if (resolvedConnId !== undefined) {
+              updateViewStateForConn(resolvedConnId, { topicSelection: null });
+            }
+          }}
+          viewState={paneViewState}
+          onViewStateChange={(updater) => {
+            if (resolvedConnId !== undefined) {
+              updateViewStateForConn(resolvedConnId, updater);
+            }
+          }}
+          messages={paneMessages}
+          onClearMessages={() => {
+            if (resolvedConnId !== undefined) {
+              void handleClearMessagesForConn(resolvedConnId);
+            }
+          }}
+          isReceivePaused={panePaused}
+          onToggleReceivePaused={(paused) => {
+            if (resolvedConnId !== undefined) {
+              handleToggleReceivePausedForConn(resolvedConnId, paused);
+            }
+          }}
+          onFilterByTopic={
+            resolvedConnId !== undefined
+              ? (topic) => handleFilterByTopicForConn(resolvedConnId, slot, topic)
+              : undefined
+          }
+          sysEntries={paneSysEntries}
+          isSysMonitoring={paneSysMonitoring}
+          isSysMonitorBusy={paneSysMonitorBusy}
+          sysMonitorError={paneSysError}
+          onToggleSysMonitor={(enabled) => {
+            if (resolvedConnId !== undefined) {
+              void handleToggleSysMonitor(resolvedConnId, enabled);
+            }
+          }}
+          onClearSysEntries={() => {
+            if (resolvedConnId !== undefined) {
+              handleClearSysEntries(resolvedConnId);
+            }
+          }}
+          onDismissSysError={() => {
+            if (resolvedConnId !== undefined) {
+              handleDismissSysError(resolvedConnId);
+            }
+          }}
+          defaultMessageDisplay={settings.defaultMessageDisplay}
+          publishOpen={!panePublish.isCollapsed}
+          onTogglePublish={(open) => (open ? panePublish.expand() : panePublish.collapse())}
+          publishPanel={panePublish}
+          publishDraft={paneDraft}
+          onPublishDraftChange={(patch) => {
+            if (resolvedConnId !== undefined) {
+              updatePublishDraftForConn(resolvedConnId, patch);
+            }
+          }}
+          onClearPublish={() => {
+            if (resolvedConnId !== undefined) {
+              handleClearPublishForConn(resolvedConnId);
+            }
+          }}
+          onPublish={() => {
+            if (resolvedConnId !== undefined) {
+              void handlePublishForConn(resolvedConnId);
+            }
+          }}
+          onFillPublish={(topic, payload, qos) => {
+            if (resolvedConnId !== undefined) {
+              handleFillPublishForConn(resolvedConnId, slot, topic, payload, qos);
+            }
+          }}
+          publishTemplates={paneTemplates}
+          onSavePublishTemplate={(tplInput) =>
+            resolvedConnId !== undefined
+              ? handleSavePublishTemplateForConn(resolvedConnId, tplInput)
+              : Promise.resolve(undefined)
+          }
+          onDeletePublishTemplate={(tpl) => void handleDeletePublishTemplate(tpl)}
+          scheduleConfig={paneScheduleConfig}
+          onScheduleConfigChange={(patch) => {
+            if (resolvedConnId === undefined) return;
+            setScheduleConfigByConn((prev) => ({
+              ...prev,
+              [resolvedConnId]: {
+                ...(prev[resolvedConnId] ?? DEFAULT_SCHEDULE_CONFIG),
+                ...patch,
+              },
+            }));
+          }}
+          scheduleStatus={paneScheduleStatus}
+          onStartSchedule={() => {
+            if (resolvedConnId !== undefined) {
+              startScheduledPublishForConn(resolvedConnId);
+            }
+          }}
+          onStopSchedule={() => {
+            if (resolvedConnId !== undefined) {
+              stopScheduledPublishForConn(resolvedConnId, t("app.scheduleStoppedManual"));
+            }
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="workbench-shell">
       <header className="workbench-titlebar">
@@ -1965,12 +2392,20 @@ export function App({
                     scheduledConnIds={scheduledConnIds}
                     onSelect={(node) => {
                       if (node.kind !== "entry") return;
+                      setTabsState((prev) => openConnectionTab(prev, node.item.id));
                       setSelection({ kind: "entry", id: node.item.id });
                       if (topicsPanel.isCollapsed) {
                         topicsPanel.expand();
                       }
                     }}
                     onToggleConnect={(conn) => void handleToggleConnect(conn)}
+                    onOpenInSplit={(conn) => {
+                      setTabsState((prev) => openSplitView(prev, conn.id));
+                      setSelection({ kind: "entry", id: conn.id });
+                      if (topicsPanel.isCollapsed) {
+                        topicsPanel.expand();
+                      }
+                    }}
                     onEdit={openConnEdit}
                     onDelete={(node) => {
                       if (connStatus === "ready") setConnDialog({ mode: "delete", node });
@@ -2089,83 +2524,65 @@ export function App({
                 }
                 content={
                   <LayoutContent padding={0} isScrollable={false} className="workbench-panel-messages">
-                    <MessagePane
-                      connection={selectedConnection}
-                      connectionStatus={
-                        selectedConnection ? (connectionStates[selectedConnection.id] ?? "disconnected") : "disconnected"
-                      }
-                      onToggleConnect={() => {
-                        if (selectedConnection) void handleToggleConnect(selectedConnection);
-                      }}
-                      onCreateConnection={() => createConnection(0)}
-                      topicCatalog={topicCatalog}
-                      topicSelection={topicSelection}
-                      onClearTopicSelection={() => updateActiveViewState({ topicSelection: null })}
-                      viewState={activeViewState}
-                      onViewStateChange={updateActiveViewState}
-                      messages={activeMessages}
-                      onClearMessages={() => void handleClearMessages()}
-                      isReceivePaused={isReceivePaused}
-                      onToggleReceivePaused={handleToggleReceivePaused}
-                      onFilterByTopic={handleFilterByTopic}
-                      sysEntries={activeSysEntries}
-                      isSysMonitoring={isSysMonitoring}
-                      isSysMonitorBusy={isSysMonitorBusy}
-                      sysMonitorError={activeSysError}
-                      onToggleSysMonitor={(enabled) => {
-                        if (selectedConnectionId !== undefined) {
-                          void handleToggleSysMonitor(selectedConnectionId, enabled);
+                    {tabsState.openTabIds.length > 0 || catalog.connections.length > 0 ? (
+                      <SessionTabBar
+                        connections={catalog.connections}
+                        openTabIds={tabsState.openTabIds}
+                        primaryTabId={tabsState.primaryTabId}
+                        secondaryTabId={tabsState.secondaryTabId}
+                        splitOpen={tabsState.splitOpen}
+                        splitOrientation={tabsState.splitOrientation}
+                        focusedPane={tabsState.focusedPane}
+                        connectionStates={connectionStates}
+                        scheduledConnIds={scheduledConnIds}
+                        onSelectTab={(connId) =>
+                          setTabsState((prev) => selectTabFromBar(prev, connId))
                         }
-                      }}
-                      onClearSysEntries={() => {
-                        if (selectedConnectionId !== undefined) {
-                          handleClearSysEntries(selectedConnectionId);
+                        onCloseTab={(connId) =>
+                          setTabsState((prev) => closeConnectionTab(prev, connId))
                         }
-                      }}
-                      onDismissSysError={() => {
-                        if (selectedConnectionId !== undefined) {
-                          handleDismissSysError(selectedConnectionId);
+                        onCloseOtherTabs={(connId) =>
+                          setTabsState((prev) => closeOtherTabs(prev, connId))
                         }
-                      }}
-                      defaultMessageDisplay={settings.defaultMessageDisplay}
-                      publishOpen={!publishPanel.isCollapsed}
-                      onTogglePublish={(open) => (open ? publishPanel.expand() : publishPanel.collapse())}
-                      publishPanel={publishPanel}
-                      publishDraft={publishDraft}
-                      onPublishDraftChange={(patch) => {
-                        if (selectedConnectionId !== undefined) {
-                          updatePublishDraftForConn(selectedConnectionId, patch);
+                        onCloseAllTabs={() => setTabsState((prev) => closeAllTabs(prev))}
+                        onOpenInSplit={(connId) =>
+                          setTabsState((prev) => openSplitView(prev, connId))
                         }
-                      }}
-                      onClearPublish={handleClearPublish}
-                      onPublish={() => void handlePublish()}
-                      onFillPublish={handleFillPublish}
-                      publishTemplates={activeTemplates}
-                      onSavePublishTemplate={handleSavePublishTemplate}
-                      onDeletePublishTemplate={(tpl) => void handleDeletePublishTemplate(tpl)}
-                      scheduleConfig={activeScheduleConfig}
-                      onScheduleConfigChange={(patch) => {
-                        if (selectedConnectionId === undefined) return;
-                        setScheduleConfigByConn((prev) => ({
-                          ...prev,
-                          [selectedConnectionId]: {
-                            ...(prev[selectedConnectionId] ?? DEFAULT_SCHEDULE_CONFIG),
-                            ...patch,
-                          },
-                        }));
-                      }}
-                      scheduleStatus={activeScheduleStatus}
-                      onStartSchedule={() => {
-                        if (selectedConnectionId !== undefined) {
-                          startScheduledPublishForConn(selectedConnectionId);
+                        onToggleSplit={() =>
+                          setTabsState((prev) =>
+                            prev.splitOpen ? closeSplitView(prev) : openSplitView(prev),
+                          )
                         }
-                      }}
-                      onStopSchedule={() => {
-                        if (selectedConnectionId !== undefined) {
-                          stopScheduledPublishForConn(selectedConnectionId, t("app.scheduleStoppedManual"));
+                        onToggleSplitOrientation={() =>
+                          setTabsState((prev) => toggleSplitOrientation(prev))
                         }
-                      }}
-                    />
+                        onSwapPanes={() => setTabsState((prev) => swapSplitPanes(prev))}
+                      />
+                    ) : null}
+
+                    <div
+                      ref={panesContainerRef}
+                      className={`workbench-panes-container${
+                        tabsState.splitOpen ? ` is-split is-${tabsState.splitOrientation}` : ""
+                      }`}
+                    >
+                      {renderWorkspacePane("primary", tabsState.primaryTabId)}
+                      {tabsState.splitOpen ? (
+                        <>
+                          <div
+                            role="separator"
+                            aria-orientation={
+                              tabsState.splitOrientation === "vertical" ? "horizontal" : "vertical"
+                            }
+                            aria-label={t("tabs.resizeSplitHandle")}
+                            className={`split-divider is-${tabsState.splitOrientation}`}
+                            onPointerDown={handleSplitDividerPointerDown}
+                            onDoubleClick={() => setSplitRatio(0.5)}
+                          />
+                          {renderWorkspacePane("secondary", tabsState.secondaryTabId)}
+                        </>
+                      ) : null}
+                    </div>
                   </LayoutContent>
                 }
               />

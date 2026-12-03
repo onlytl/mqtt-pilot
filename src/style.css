@@ -3303,6 +3303,7 @@ input[type="password"]::-ms-clear {
   flex: 0 0 auto;
   height: 288px;
   min-height: 220px;
+  overflow: hidden;
   border-block-end: 1px solid var(--color-border);
   background: var(--color-background-surface);
 }
@@ -3362,6 +3363,7 @@ input[type="password"]::-ms-clear {
   place-items: center;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
   padding: 16px;
 }
 
@@ -3625,7 +3627,7 @@ input[type="password"]::-ms-clear {
 }
 
 .sys-error-banner {
-  margin: 8px 14px 0;
+  margin: 0;
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--color-text-red, #e11d48) 38%, var(--color-border));
   border-radius: 7px;
@@ -3680,4 +3682,253 @@ input[type="password"]::-ms-clear {
 
 .sys-error-hints li + li {
   margin-top: 2px;
+}
+
+/* Multi-Connection Session Tabs & Split Workspace */
+.workbench-panel-messages {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.session-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 32px;
+  padding: 0 8px;
+  border-block-end: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-background-muted) 35%, var(--color-background-elevated));
+}
+
+.session-tabbar-list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.session-tabbar-empty {
+  padding-inline: 6px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.session-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  max-width: 210px;
+  padding-inline: 2px 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  flex: none;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.session-tab:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.session-tab.is-split-visible {
+  border-color: color-mix(in srgb, var(--color-border-emphasized) 75%, transparent);
+  background: color-mix(in srgb, var(--color-background-surface) 72%, transparent);
+  color: var(--color-text-primary);
+}
+
+.session-tab.is-active {
+  border-color: var(--color-border-emphasized);
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000000 7%, transparent);
+}
+
+.session-tab-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.session-tab.is-active .session-tab-trigger {
+  font-weight: 600;
+}
+
+.session-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-tab-timer {
+  flex: none;
+  color: var(--color-action-primary-background, #2563eb);
+}
+
+.session-tab-pane-badge {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--color-neutral);
+  color: var(--color-text-secondary);
+  font-family: var(--app-message-font);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
+.session-tab.is-active .session-tab-pane-badge {
+  background: color-mix(in srgb, var(--color-action-primary-background, #2563eb) 16%, transparent);
+  color: var(--color-action-primary-background, #2563eb);
+}
+
+.session-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  opacity: 0.55;
+  flex: none;
+  transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+}
+
+.session-tab:hover .session-tab-close,
+.session-tab.is-active .session-tab-close {
+  opacity: 0.85;
+}
+
+.session-tab-close:hover {
+  opacity: 1 !important;
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.session-tabbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.workbench-panes-container {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workbench-panes-container.is-split.is-horizontal {
+  flex-direction: row;
+}
+
+.workbench-panes-container.is-split.is-vertical {
+  flex-direction: column;
+}
+
+.workspace-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 2px solid transparent;
+}
+
+.workspace-pane.is-focused {
+  border-top-color: var(--color-action-primary-background, #2563eb);
+}
+
+.split-pane-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 30px;
+  padding: 0 8px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  background: color-mix(in srgb, var(--color-background-muted) 26%, var(--color-background-surface));
+}
+
+.split-pane-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--color-neutral);
+  white-space: nowrap;
+}
+
+.workspace-pane.is-focused .split-pane-badge {
+  background: color-mix(in srgb, var(--color-action-primary-background, #2563eb) 14%, transparent);
+  color: var(--color-action-primary-background, #2563eb);
+}
+
+.split-pane-header-spacer {
+  flex: 1;
+}
+
+.split-divider {
+  flex: none;
+  background: var(--color-border);
+  position: relative;
+  transition: background-color 120ms ease;
+}
+
+.split-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.split-divider.is-horizontal {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.split-divider.is-horizontal::after {
+  inset-inline: -3px;
+}
+
+.split-divider.is-vertical {
+  height: 1px;
+  cursor: row-resize;
+}
+
+.split-divider.is-vertical::after {
+  inset-block: -3px;
+}
+
+.split-divider:hover {
+  background: var(--color-action-primary-background, #2563eb);
 }

@@ -163,6 +163,42 @@ export function BrokerSysPanel({
   const hasTrafficCard = overview.bytesReceived !== null || overview.bytesSent !== null;
   const hasMemoryCard = overview.heapCurrentBytes !== null || overview.heapMaxBytes !== null;
 
+  const errorBanner = monitorError ? (
+    <div className="sys-error-banner" role="alert">
+      <div className="sys-error-banner-head">
+        <div className="sys-error-banner-title">
+          <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+          <span>{t("sys.errorBannerTitle")}</span>
+        </div>
+        <div className="sys-error-banner-actions">
+          <Button
+            label={t("sys.retry")}
+            variant="secondary"
+            size="sm"
+            isDisabled={!isConnected}
+            isLoading={isTogglingMonitor}
+            onClick={() => onToggleMonitor(true)}
+          />
+          <Button
+            label={t("sys.dismissError")}
+            icon={<X size={13} strokeWidth={1.8} aria-hidden="true" />}
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            onClick={onDismissError}
+          />
+        </div>
+      </div>
+      <div className="sys-error-detail">{monitorError}</div>
+      <div className="sys-error-hints-title">{t("sys.errorHintsTitle")}</div>
+      <ul className="sys-error-hints">
+        <li>{t("sys.errorHintAcl")}</li>
+        <li>{t("sys.errorHintDisabled")}</li>
+        <li>{t("sys.errorHintAccount")}</li>
+      </ul>
+    </div>
+  ) : null;
+
   return (
     <section className={`sys-panel${isExpanded ? " is-expanded" : ""}`} aria-label={t("sys.title")}>
       <div className="sys-panel-header">
@@ -266,43 +302,7 @@ export function BrokerSysPanel({
         </div>
       </div>
 
-      {monitorError ? (
-        <div className="sys-error-banner" role="alert">
-          <div className="sys-error-banner-head">
-            <div className="sys-error-banner-title">
-              <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-              <span>{t("sys.errorBannerTitle")}</span>
-            </div>
-            <div className="sys-error-banner-actions">
-              <Button
-                label={t("sys.retry")}
-                variant="secondary"
-                size="sm"
-                isDisabled={!isConnected}
-                isLoading={isTogglingMonitor}
-                onClick={() => onToggleMonitor(true)}
-              />
-              <Button
-                label={t("sys.dismissError")}
-                icon={<X size={13} strokeWidth={1.8} aria-hidden="true" />}
-                variant="ghost"
-                size="sm"
-                isIconOnly
-                onClick={onDismissError}
-              />
-            </div>
-          </div>
-          <div className="sys-error-detail">{monitorError}</div>
-          <div className="sys-error-hints-title">{t("sys.errorHintsTitle")}</div>
-          <ul className="sys-error-hints">
-            <li>{t("sys.errorHintAcl")}</li>
-            <li>{t("sys.errorHintDisabled")}</li>
-            <li>{t("sys.errorHintAccount")}</li>
-          </ul>
-        </div>
-      ) : null}
-
-      {overview.totalTopics === 0 ? (
+      {overview.totalTopics === 0 && !monitorError ? (
         <div className="sys-empty">
           <EmptyState
             isCompact
@@ -334,8 +334,11 @@ export function BrokerSysPanel({
             }
           />
         </div>
+      ) : overview.totalTopics === 0 ? (
+        <div className="sys-panel-body">{errorBanner}</div>
       ) : (
         <div className="sys-panel-body">
+          {errorBanner}
           {/* Structured KPI Cards */}
           {(hasClientsCard ||
             hasSubsOrRetainedCard ||

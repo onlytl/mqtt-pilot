@@ -2,6 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Divider } from "@astryxdesign/core/Divider";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import {
+  Columns2,
   Copy,
   FolderPlus,
   LocateFixed,
@@ -42,6 +43,7 @@ interface ConnectionSidebarProps {
   onExpandFolders: (folderIds: number[]) => void;
   onReorder: (plan: TreeReorderPlan) => void;
   onToggleConnect: (connection: Connection) => void;
+  onOpenInSplit?: (connection: Connection) => void;
   onEdit: (node: CatalogNode) => void;
   onDelete: (node: CatalogNode) => void;
   onCreateFolder: (parentId?: number) => void;
@@ -64,6 +66,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
   onExpandFolders,
   onReorder,
   onToggleConnect,
+  onOpenInSplit,
   onEdit,
   onDelete,
   onCreateFolder,
@@ -294,6 +297,11 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
                         : t("connections.connectBroker"),
                   icon: isActive ? <Unplug size={14} aria-hidden="true" /> : <PlugZap size={14} aria-hidden="true" />,
                   onClick: () => onToggleConnect(node.item),
+                },
+                {
+                  label: t("connections.openInSplit"),
+                  icon: <Columns2 size={14} aria-hidden="true" />,
+                  onClick: () => onOpenInSplit?.(node.item),
                 },
                 {
                   label: t("connections.editConnection"),
