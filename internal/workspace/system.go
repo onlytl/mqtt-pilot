@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -36,20 +38,40 @@ type workspaceExportBundle struct {
 	Subscriptions     []Subscription     `json:"subscriptions"`
 }
 
-// DevToolsHooks provides native WebView inspector callbacks owned by the app window layer.
+// SaveFileRequest describes a text export payload written via a native save dialog.
+type SaveFileRequest struct {
+	Title       string `json:"title"`
+	DefaultName string `json:"defaultName"`
+	Extension   string `json:"extension"`
+	Content     string `json:"content"`
+}
+
+// SaveFileResult reports whether the user confirmed saving and the chosen file path.
+type SaveFileResult struct {
+	Saved bool   `json:"saved"`
+	Path  string `json:"path"`
+}
+
+// SaveFilePicker prompts the user to select a destination path for saving a file.
+// Returning an empty path with nil error indicates the user canceled the dialog.
+type SaveFilePicker func(ctx context.Context, title, defaultName, extension string) (string, error)
+
+// DevToolsHooks provides native WebView inspector and OS file dialog callbacks owned by the app window layer.
 type DevToolsHooks struct {
-	Open   func()
-	Close  func()
-	Toggle func()
-	IsOpen func() bool
+	Open     func()
+	Close    func()
+	Toggle   func()
+	IsOpen   func() bool
+	SaveFile SaveFilePicker
 }
 
 // System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls.
 type System struct {
-	db       *sql.DB
-	version  string
-	devMode  *atomic.Bool
-	devHooks *DevToolsHooks
+	db             *sql.DB
+	version        string
+	devMode        *atomic.Bool
+	devHooks       *DevToolsHooks
+	saveFilePicker SaveFilePicker
 }
 
 // NewSystem creates the system utility service bound to the SQLite database.
@@ -61,16 +83,21 @@ func NewSystem(db *sql.DB, version string) *System {
 	}
 }
 
-// NewSystemWithDevTools creates the system utility service wired to native DevTools controls.
+// NewSystemWithDevTools creates the system utility service wired to native DevTools and file dialog controls.
 func NewSystemWithDevTools(db *sql.DB, version string, devMode *atomic.Bool, hooks *DevToolsHooks) *System {
 	if devMode == nil {
 		devMode = &atomic.Bool{}
 	}
+	var savePicker SaveFilePicker
+	if hooks != nil {
+		savePicker = hooks.SaveFile
+	}
 	return &System{
-		db:       db,
-		version:  version,
-		devMode:  devMode,
-		devHooks: hooks,
+		db:             db,
+		version:        version,
+		devMode:        devMode,
+		devHooks:       hooks,
+		saveFilePicker: savePicker,
 	}
 }
 
@@ -190,6 +217,48 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("encode export json: %w", err)
 	}
 	return string(encoded), nil
+}
+
+// setSaveFilePicker registers the native save-file dialog callback used by SaveTextFile (unexported so mygo.Bind ignores it).
+func (s *System) setSaveFilePicker(picker SaveFilePicker) {
+	s.saveFilePicker = picker
+}
+
+// SaveTextFile prompts the user for a destination path and writes UTF-8 text content to disk.
+func (s *System) SaveTextFile(ctx context.Context, req SaveFileRequest) (SaveFileResult, error) {
+	if s.saveFilePicker == nil {
+		return SaveFileResult{}, errors.New("当前窗口不支持文件保存对话框")
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = "导出文件"
+	}
+	defaultName := strings.TrimSpace(req.DefaultName)
+	if defaultName == "" {
+		defaultName = "export.txt"
+	}
+	ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.Extension), "."))
+
+	chosenPath, err := s.saveFilePicker(ctx, title, defaultName, ext)
+	if err != nil {
+		return SaveFileResult{}, err
+	}
+	chosenPath = strings.TrimSpace(chosenPath)
+	if chosenPath == "" {
+		return SaveFileResult{Saved: false, Path: ""}, nil
+	}
+
+	if ext != "" && filepath.Ext(chosenPath) == "" {
+		chosenPath += "." + ext
+	}
+	if err := os.MkdirAll(filepath.Dir(chosenPath), 0o755); err != nil {
+		return SaveFileResult{}, fmt.Errorf("create export directory: %w", err)
+	}
+	if err := os.WriteFile(chosenPath, []byte(req.Content), 0o644); err != nil {
+		return SaveFileResult{}, fmt.Errorf("write export file: %w", err)
+	}
+	return SaveFileResult{Saved: true, Path: chosenPath}, nil
 }
 
 type importedSubscription struct {

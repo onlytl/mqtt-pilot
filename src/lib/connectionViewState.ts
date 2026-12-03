@@ -1,11 +1,19 @@
 import type { ExplorerSelection } from "../components/ExplorerTree";
-import type { MessageDirectionFilter, PayloadFormat } from "./types";
+import type {
+  MessageDirectionFilter,
+  MessageSearchMode,
+  MessageTimeRange,
+  MessageTimeRangePreset,
+  PayloadFormat,
+} from "./types";
 
 export interface ConnectionViewState {
   topicSelection: ExplorerSelection | null;
   topicSearch: string;
   collapsedTopicFolderIds: number[];
   messageSearch: string;
+  searchMode: MessageSearchMode;
+  timeRange: MessageTimeRange;
   directionFilter: MessageDirectionFilter;
   payloadFormat: PayloadFormat;
   defaultCollapsed: boolean | null;
@@ -19,11 +27,19 @@ const MAX_STORED_CONNECTIONS = 50;
 const MAX_COLLAPSE_OVERRIDES = 200;
 const MAX_EXPANDED_LONG_IDS = 100;
 
+export const DEFAULT_TIME_RANGE: MessageTimeRange = {
+  preset: "all",
+  startMs: null,
+  endMs: null,
+};
+
 export const DEFAULT_CONNECTION_VIEW_STATE: ConnectionViewState = {
   topicSelection: null,
   topicSearch: "",
   collapsedTopicFolderIds: [],
   messageSearch: "",
+  searchMode: "text",
+  timeRange: DEFAULT_TIME_RANGE,
   directionFilter: "all",
   payloadFormat: "json",
   defaultCollapsed: null,
@@ -76,6 +92,27 @@ export function sanitizeConnectionViewState(raw: unknown): ConnectionViewState {
       )
     : [];
 
+  const searchMode: MessageSearchMode =
+    src.searchMode === "regex" || src.searchMode === "jsonpath" ? src.searchMode : "text";
+
+  const rawRange = src.timeRange;
+  let timeRange: MessageTimeRange = DEFAULT_TIME_RANGE;
+  if (rawRange && typeof rawRange === "object" && !Array.isArray(rawRange)) {
+    const validPresets: readonly MessageTimeRangePreset[] = ["all", "5m", "15m", "1h", "24h", "custom"];
+    const preset: MessageTimeRangePreset = validPresets.includes(rawRange.preset as MessageTimeRangePreset)
+      ? (rawRange.preset as MessageTimeRangePreset)
+      : "all";
+    const startMs =
+      typeof rawRange.startMs === "number" && Number.isFinite(rawRange.startMs)
+        ? rawRange.startMs
+        : null;
+    const endMs =
+      typeof rawRange.endMs === "number" && Number.isFinite(rawRange.endMs)
+        ? rawRange.endMs
+        : null;
+    timeRange = { preset, startMs, endMs };
+  }
+
   const directionFilter: MessageDirectionFilter =
     src.directionFilter === "received" || src.directionFilter === "published"
       ? src.directionFilter
@@ -93,6 +130,8 @@ export function sanitizeConnectionViewState(raw: unknown): ConnectionViewState {
     topicSearch: typeof src.topicSearch === "string" ? src.topicSearch : "",
     collapsedTopicFolderIds,
     messageSearch: typeof src.messageSearch === "string" ? src.messageSearch : "",
+    searchMode,
+    timeRange,
     directionFilter,
     payloadFormat,
     defaultCollapsed: typeof src.defaultCollapsed === "boolean" ? src.defaultCollapsed : null,

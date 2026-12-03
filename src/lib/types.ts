@@ -6,6 +6,16 @@ export type MessageDirection = "received" | "published";
 
 export type MessageDirectionFilter = "all" | MessageDirection;
 
+export type MessageSearchMode = "text" | "regex" | "jsonpath";
+
+export type MessageTimeRangePreset = "all" | "5m" | "15m" | "1h" | "24h" | "custom";
+
+export interface MessageTimeRange {
+  preset: MessageTimeRangePreset;
+  startMs: number | null;
+  endMs: number | null;
+}
+
 export type ConnectionStatus = "disconnected" | "connecting" | "connected";
 
 export type ConnectionAuthType = "none" | "basic" | "cert";

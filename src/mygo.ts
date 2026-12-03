@@ -89,6 +89,20 @@ export interface ReorderNodeRequest {
   orderedIds: number[];
 }
 
+/** SaveFileRequest describes a text export payload written via a native save dialog. */
+export interface SaveFileRequest {
+  title: string;
+  defaultName: string;
+  extension: string;
+  content: string;
+}
+
+/** SaveFileResult reports whether the user confirmed saving and the chosen file path. */
+export interface SaveFileResult {
+  saved: boolean;
+  path: string;
+}
+
 /** Subscription stores a topic filter, QoS, alias, enabled state, color tag, and sort position. */
 export interface Subscription {
   id: number;
@@ -206,6 +220,8 @@ export const System = {
   listSystemFonts: bind<[], string[]>("System.ListSystemFonts", () => []),
   /** OpenDevTools opens the native WebView developer console when developer mode is enabled. */
   openDevTools: bind<[], void>("System.OpenDevTools", () => []),
+  /** SaveTextFile prompts the user for a destination path and writes UTF-8 text content to disk. */
+  saveTextFile: bind<[SaveFileRequest], SaveFileResult>("System.SaveTextFile", (req: SaveFileRequest) => [req]),
   /** SetDeveloperMode enables or disables developer tools access; disabling closes any open inspector. */
   setDeveloperMode: bind<[boolean], void>("System.SetDeveloperMode", (enabled: boolean) => [enabled]),
   /** SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy. */

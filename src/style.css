@@ -735,9 +735,106 @@ body.is-tree-dragging * {
   min-width: 0;
 }
 
+.message-search-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .message-search-box {
   width: 210px;
   max-width: 100%;
+}
+
+.message-subtoolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 5px 14px;
+  border-block-end: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-background-muted) 68%, var(--color-background-surface));
+  font-size: 11.5px;
+}
+
+.time-range-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--color-text-secondary);
+}
+
+.time-range-icon {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.time-range-label {
+  font-weight: 500;
+}
+
+.time-range-input {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-range-input:focus {
+  outline: none;
+  border-color: var(--color-background-accent, #2f80ed);
+}
+
+.time-range-sep {
+  color: var(--color-text-tertiary);
+}
+
+.query-error-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-red, #e2483d);
+  font-weight: 500;
+}
+
+.diff-baseline-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--color-text-blue, #2f80ed);
+}
+
+.diff-baseline-strip code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-background-blue, #2f80ed) 14%, transparent);
+  font-family: var(--app-message-font);
+  font-size: 11px;
+}
+
+.subtoolbar-link-btn {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-blue, #2f80ed);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.subtoolbar-link-btn:hover {
+  background: var(--color-overlay-hover);
 }
 
 /* Virtualized Message Stream */
@@ -929,6 +1026,12 @@ body.is-tree-dragging * {
   color: var(--color-text-yellow);
 }
 
+.message-meta-chip.is-diff-baseline {
+  background: var(--color-background-blue);
+  color: var(--color-text-blue);
+  font-weight: 600;
+}
+
 .message-inline-preview {
   flex: 1 1 auto;
   min-width: 0;
@@ -957,7 +1060,8 @@ body.is-tree-dragging * {
 }
 
 .message-card:hover .message-card-actions,
-.message-card:focus-within .message-card-actions {
+.message-card:focus-within .message-card-actions,
+.message-card-actions:has(.is-active) {
   opacity: 1;
 }
 
@@ -980,6 +1084,11 @@ body.is-tree-dragging * {
   color: var(--color-text-primary);
 }
 
+.message-icon-btn.is-active {
+  background: var(--color-background-blue);
+  color: var(--color-text-blue);
+}
+
 .message-size,
 .message-time {
   font-size: 11px;
@@ -994,6 +1103,208 @@ body.is-tree-dragging * {
 
 .message-chevron-icon.is-collapsed {
   transform: rotate(-90deg);
+}
+
+/* Message Two-Frame Field Diff Panel */
+.message-diff-panel {
+  display: flex;
+  flex-direction: column;
+  border-block-end: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-background-muted) 26%, var(--color-background-card));
+}
+
+.message-diff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px 6px 13px;
+  border-block-end: 1px solid var(--color-border);
+  font-size: 11.5px;
+}
+
+.message-diff-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.message-diff-ref-time {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.message-diff-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.message-diff-ctrl-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.message-diff-ctrl-btn:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.message-diff-empty,
+.message-diff-text-fallback {
+  padding: 8px 12px 8px 13px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.message-diff-text-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.message-diff-text-fallback code {
+  font-family: var(--app-message-font);
+  font-size: 11.5px;
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.diff-text-label {
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.message-diff-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 8px 6px 10px;
+  gap: 3px;
+}
+
+.message-diff-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-family: var(--app-message-font);
+  font-size: 11.5px;
+  line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.message-diff-row.is-changed {
+  background: color-mix(in srgb, var(--color-background-yellow, #d9a404) 16%, transparent);
+}
+
+.message-diff-row.is-added {
+  background: color-mix(in srgb, var(--color-background-green, #22a06b) 16%, transparent);
+}
+
+.message-diff-row.is-removed {
+  background: color-mix(in srgb, var(--color-background-red, #e2483d) 14%, transparent);
+}
+
+.diff-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.message-diff-row.is-changed .diff-kind-badge {
+  background: var(--color-background-orange);
+  color: var(--color-text-orange);
+}
+
+.message-diff-row.is-added .diff-kind-badge {
+  background: var(--color-background-green);
+  color: var(--color-text-green);
+}
+
+.message-diff-row.is-removed .diff-kind-badge {
+  background: color-mix(in srgb, #e2483d 18%, transparent);
+  color: #e2483d;
+}
+
+.diff-path {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.diff-path-parent {
+  color: var(--color-text-tertiary);
+}
+
+.diff-path-leaf {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.diff-values {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-inline-start: auto;
+}
+
+.diff-val-before {
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+  opacity: 0.82;
+}
+
+.diff-arrow {
+  color: var(--color-text-tertiary);
+}
+
+.diff-val-after {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.diff-delta {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-delta.is-pos {
+  background: var(--color-background-green);
+  color: var(--color-text-green);
+}
+
+.diff-delta.is-neg {
+  background: var(--color-background-orange);
+  color: var(--color-text-orange);
 }
 
 .message-card-body {

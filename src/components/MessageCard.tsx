@@ -1,6 +1,19 @@
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronDown, Copy, Send } from "lucide-react";
-import { memo, useMemo } from "react";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Copy,
+  GitCompareArrows,
+  Send,
+} from "lucide-react";
+import { memo, useMemo, useState } from "react";
 import { extractInlinePreview, sliceLines, tokenizeJson, type JsonToken } from "../lib/jsonHighlight";
+import {
+  computeMessageFieldDiff,
+  formatDiffValue,
+  formatNumericDelta,
+} from "../lib/messageDiff";
 import {
   encodePayloadBase64,
   encodePayloadHex,
@@ -164,6 +177,12 @@ interface MessageCardProps {
   isCollapsed: boolean;
   isLongExpanded: boolean;
   isCopied: boolean;
+  diffBaseline?: MqttMessage;
+  isDiffPinnedBaseline?: boolean;
+  isDiffUsingPinned?: boolean;
+  isDiffOpen?: boolean;
+  onToggleDiff?: (id: string) => void;
+  onClearPinnedBaseline?: () => void;
   onToggleCollapse: (id: string) => void;
   onToggleLongExpand: (id: string) => void;
   onCopy: (id: string, formattedText: string) => void;
@@ -177,26 +196,48 @@ export const MessageCard = memo(function MessageCard({
   isCollapsed,
   isLongExpanded,
   isCopied,
+  diffBaseline,
+  isDiffPinnedBaseline = false,
+  isDiffUsingPinned = false,
+  isDiffOpen = false,
+  onToggleDiff,
+  onClearPinnedBaseline,
   onToggleCollapse,
   onToggleLongExpand,
   onCopy,
   onFillPublish,
 }: MessageCardProps) {
   const isReceived = msg.direction === "received";
+  const [showRawWithDiff, setShowRawWithDiff] = useState(false);
 
   const sizeLabel = useMemo(() => formatByteSize(msg.payload), [msg.payload]);
   const timeLabel = useMemo(() => formatTimestamp(msg.timestampMs), [msg.timestampMs]);
+  const baselineTimeLabel = useMemo(
+    () => (diffBaseline ? formatTimestamp(diffBaseline.timestampMs) : ""),
+    [diffBaseline],
+  );
   const inlinePreview = useMemo(
     () => (isCollapsed ? extractInlinePreview(msg.payload, 140) : ""),
     [isCollapsed, msg.payload],
   );
 
-  const display = isCollapsed
-    ? null
-    : getFormattedPayload(msg, payloadFormat, isLongExpanded);
+  const diffVisible = !isCollapsed && isDiffOpen && Boolean(diffBaseline);
+  const showPayloadBody = !isCollapsed && (!diffVisible || showRawWithDiff);
+
+  const display = showPayloadBody ? getFormattedPayload(msg, payloadFormat, isLongExpanded) : null;
+
+  const diffResult = useMemo(() => {
+    if (!diffVisible || !diffBaseline) return null;
+    return computeMessageFieldDiff(diffBaseline.payload, msg.payload);
+  }, [diffBaseline, diffVisible, msg.payload]);
 
   const isExpandedScroll =
     Boolean(isLongExpanded && display && (display.totalLines > 24 || display.text.length > 2400));
+
+  function handleDiffClick(e: React.MouseEvent) {
+    e.stopPropagation();
+    onToggleDiff?.(msg.id);
+  }
 
   function handleCopyClick(e: React.MouseEvent) {
     e.stopPropagation();
@@ -241,6 +282,9 @@ export const MessageCard = memo(function MessageCard({
 
           <span className="message-meta-chip">QoS {msg.qos}</span>
           {msg.retained ? <span className="message-meta-chip is-retain">Retain</span> : null}
+          {isDiffPinnedBaseline ? (
+            <span className="message-meta-chip is-diff-baseline">对比基准帧</span>
+          ) : null}
 
           {!isCollapsed &&
           payloadFormat === "json" &&
@@ -263,6 +307,25 @@ export const MessageCard = memo(function MessageCard({
 
         <div className="message-card-right">
           <div className="message-card-actions">
+            {diffBaseline && onToggleDiff ? (
+              <button
+                type="button"
+                className={`message-icon-btn${isDiffOpen ? " is-active" : ""}`}
+                title={
+                  isDiffOpen
+                    ? "关闭字段 Diff 对比"
+                    : isDiffUsingPinned
+                      ? "与固定基准帧字段对比"
+                      : "与上一帧同主题对比"
+                }
+                aria-label={isDiffOpen ? "关闭字段 Diff 对比" : "字段 Diff 对比"}
+                aria-pressed={isDiffOpen}
+                onClick={handleDiffClick}
+              >
+                <GitCompareArrows size={12} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            ) : null}
+
             <button
               type="button"
               className="message-icon-btn"
@@ -309,7 +372,102 @@ export const MessageCard = memo(function MessageCard({
         </div>
       </div>
 
-      {!isCollapsed && display ? (
+      {diffVisible && diffResult ? (
+        <div className="message-diff-panel">
+          <div className="message-diff-header">
+            <div className="message-diff-summary">
+              {diffResult.mode === "json" ? (
+                <span>
+                  {diffResult.entries.length > 0
+                    ? `${diffResult.entries.length} 处字段变化 · ${diffResult.unchangedCount} 项未变`
+                    : `全部 ${diffResult.unchangedCount} 个字段均无变化`}
+                </span>
+              ) : (
+                <span>{diffResult.changed ? "文本负载存在差异" : "文本负载完全一致"}</span>
+              )}
+              <span className="message-diff-ref-time">
+                {isDiffUsingPinned ? "基准帧" : "上一帧"} {baselineTimeLabel}
+              </span>
+            </div>
+
+            <div className="message-diff-controls">
+              {isDiffUsingPinned && onClearPinnedBaseline ? (
+                <button
+                  type="button"
+                  className="message-diff-ctrl-btn"
+                  onClick={onClearPinnedBaseline}
+                >
+                  切回上一帧
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="message-diff-ctrl-btn"
+                onClick={() => setShowRawWithDiff((v) => !v)}
+              >
+                {showRawWithDiff ? "仅看 Diff" : "显示完整负载"}
+              </button>
+            </div>
+          </div>
+
+          {diffResult.mode === "json" ? (
+            diffResult.entries.length === 0 ? (
+              <div className="message-diff-empty">两帧消息的所有 JSON 字段值完全一致。</div>
+            ) : (
+              <div className="message-diff-list">
+                {diffResult.entries.map((entry) => (
+                  <div key={`${entry.kind}:${entry.path}`} className={`message-diff-row is-${entry.kind}`}>
+                    <span className="diff-kind-badge">
+                      {entry.kind === "changed" ? "~" : entry.kind === "added" ? "+" : "-"}
+                    </span>
+                    <span className="diff-path" title={entry.path}>
+                      {entry.parentPath ? (
+                        <span className="diff-path-parent">{entry.parentPath}</span>
+                      ) : null}
+                      <span className="diff-path-leaf">{entry.leafKey}</span>
+                    </span>
+                    <span className="diff-values">
+                      {entry.kind === "changed" ? (
+                        <>
+                          <span className="diff-val-before">{formatDiffValue(entry.before)}</span>
+                          <span className="diff-arrow" aria-hidden="true">→</span>
+                          <span className="diff-val-after">{formatDiffValue(entry.after)}</span>
+                          {entry.numericDelta !== undefined && entry.numericDelta !== 0 ? (
+                            <span
+                              className={`diff-delta ${
+                                entry.numericDelta > 0 ? "is-pos" : "is-neg"
+                              }`}
+                            >
+                              {formatNumericDelta(entry.numericDelta)}
+                            </span>
+                          ) : null}
+                        </>
+                      ) : entry.kind === "added" ? (
+                        <span className="diff-val-after">{formatDiffValue(entry.after)}</span>
+                      ) : (
+                        <span className="diff-val-before">{formatDiffValue(entry.before)}</span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="message-diff-text-fallback">
+              <div>
+                <span className="diff-text-label">对比基准：</span>
+                <code>{diffResult.beforeText.slice(0, 200)}</code>
+              </div>
+              <div>
+                <span className="diff-text-label">当前消息：</span>
+                <code>{diffResult.afterText.slice(0, 200)}</code>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {showPayloadBody && display ? (
         <>
           <div className={`message-card-body${isExpandedScroll ? " is-expanded-scroll" : ""}`}>
             {display.tokens ? (

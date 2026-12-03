@@ -144,6 +144,8 @@ describe("sanitizeConnectionViewState", () => {
       topicSearch: "temp",
       collapsedTopicFolderIds: [3, 7],
       messageSearch: "alarm",
+      searchMode: "text",
+      timeRange: { preset: "all", startMs: null, endMs: null },
       directionFilter: "received",
       payloadFormat: "hex",
       defaultCollapsed: true,

@@ -1,6 +1,7 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ContextMenu, type ContextMenuOption } from "@astryxdesign/core/ContextMenu";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { ResizeHandle, type ResizableRegion } from "@astryxdesign/core/Resizable";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -14,12 +15,17 @@ import {
   ArrowUp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Copy,
+  Download,
+  FileText,
   Folder,
+  GitCompareArrows,
   Hash,
   Layers,
   MessageSquare,
   Pause,
+  Pin,
   Play,
   Radio,
   Search,
@@ -28,10 +34,23 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { ConnectionViewState } from "../lib/connectionViewState";
+import { DEFAULT_TIME_RANGE, type ConnectionViewState } from "../lib/connectionViewState";
+import {
+  buildMessageExportFilename,
+  saveTextFileWithPicker,
+  serializeMessagesToCsv,
+  serializeMessagesToJson,
+} from "../lib/messageExport";
+import {
+  compileMessageQuery,
+  formatDateTimeLocalValue,
+  matchesTimeRange,
+  parseDateTimeLocalValue,
+} from "../lib/messageQuery";
 import {
   collectFolderSubscriptions,
   formatBrokerEndpoint,
+  formatTimestamp,
   getFolderPath,
   matchesTopicFilter,
 } from "../lib/mqttTopic";
@@ -40,6 +59,8 @@ import { normalizeTopicColor, resolveMessageTopicColor } from "../lib/topicColor
 import type {
   ConnectionStatus,
   MessageDirectionFilter,
+  MessageSearchMode,
+  MessageTimeRangePreset,
   MqttMessage,
   PayloadFormat,
   PublishDraft,
@@ -87,6 +108,27 @@ const payloadFormatOptions: { value: PayloadFormat; label: string }[] = [
   { value: "hex", label: "Hex" },
 ];
 
+const searchModeOptions: { value: MessageSearchMode; label: string }[] = [
+  { value: "text", label: "文本" },
+  { value: "regex", label: "正则" },
+  { value: "jsonpath", label: "JSONPath" },
+];
+
+const timeRangeOptions: { value: MessageTimeRangePreset; label: string }[] = [
+  { value: "all", label: "全部时间" },
+  { value: "5m", label: "近 5 分钟" },
+  { value: "15m", label: "近 15 分钟" },
+  { value: "1h", label: "近 1 小时" },
+  { value: "24h", label: "近 24 小时" },
+  { value: "custom", label: "自定义范围" },
+];
+
+const searchPlaceholderMap: Record<MessageSearchMode, string> = {
+  text: "搜索主题或消息内容…",
+  regex: "输入正则，例如 VW40(12|14) 或 /err/i",
+  jsonpath: "JSONPath，如 $..VW4012 > 500",
+};
+
 export function MessagePane({
   connection,
   connectionStatus,
@@ -114,6 +156,8 @@ export function MessagePane({
 }: MessagePaneProps) {
   const showToast = useToast();
   const search = viewState.messageSearch;
+  const searchMode = viewState.searchMode;
+  const timeRange = viewState.timeRange;
   const deferredSearch = useDeferredValue(search);
   const directionFilter = viewState.directionFilter;
   const payloadFormat = viewState.payloadFormat;
@@ -124,10 +168,20 @@ export function MessagePane({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isScrolledAway, setIsScrolledAway] = useState(false);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
+  const [diffOpenIds, setDiffOpenIds] = useState<Record<string, boolean>>({});
+  const [pinnedBaselineId, setPinnedBaselineId] = useState<string | null>(null);
+  const [clockTick, setClockTick] = useState(0);
   const [streamMenuTarget, setStreamMenuTarget] = useState<{
     messageId: string | null;
     selectedText: string;
   }>({ messageId: null, selectedText: "" });
+
+  // Periodically advance the relative time window reference when a preset range is active.
+  useEffect(() => {
+    if (timeRange.preset === "all" || timeRange.preset === "custom") return;
+    const id = window.setInterval(() => setClockTick((v) => v + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [timeRange.preset]);
 
   // Sync only when the user explicitly changes the global default message display setting.
   const prevDefaultDisplayRef = useRef(defaultMessageDisplay);
@@ -140,9 +194,11 @@ export function MessagePane({
     });
   }, [defaultMessageDisplay, onViewStateChange]);
 
-  // Reset transient scroll banner when switching connections while preserving remembered view state.
+  // Reset transient UI state when switching connections while preserving remembered view state.
   useEffect(() => {
     setIsScrolledAway(false);
+    setDiffOpenIds({});
+    setPinnedBaselineId(null);
   }, [connection?.id]);
 
   const activeSubscription = useMemo(() => {
@@ -178,30 +234,71 @@ export function MessagePane({
     });
   }, [messages, activeSubscription, activeFolder, activeFolderSubs]);
 
+  const filterNowMs = useMemo(() => Date.now(), [messages, timeRange, clockTick]);
+
+  const timeFilteredMessages = useMemo(() => {
+    if (timeRange.preset === "all") return scopedMessages;
+    return scopedMessages.filter((msg) =>
+      matchesTimeRange(msg.timestampMs, timeRange, filterNowMs),
+    );
+  }, [scopedMessages, timeRange, filterNowMs]);
+
   const directionCounts = useMemo(() => {
     let received = 0;
     let published = 0;
-    for (const msg of scopedMessages) {
+    for (const msg of timeFilteredMessages) {
       if (msg.direction === "received") received += 1;
       else published += 1;
     }
-    return { all: scopedMessages.length, received, published };
-  }, [scopedMessages]);
+    return { all: timeFilteredMessages.length, received, published };
+  }, [timeFilteredMessages]);
+
+  const compiledQuery = useMemo(
+    () => compileMessageQuery(deferredSearch, searchMode),
+    [deferredSearch, searchMode],
+  );
 
   const filteredMessages = useMemo(() => {
-    const query = deferredSearch.trim().toLowerCase();
-    return scopedMessages.filter((msg) => {
+    return timeFilteredMessages.filter((msg) => {
       if (directionFilter !== "all" && msg.direction !== directionFilter) {
         return false;
       }
-      if (query) {
-        const matchTopic = msg.topic.toLowerCase().includes(query);
-        const matchPayload = msg.payload.toLowerCase().includes(query);
-        if (!matchTopic && !matchPayload) return false;
+      if (compiledQuery.isActive && compiledQuery.ok) {
+        return compiledQuery.match(msg);
       }
       return true;
     });
-  }, [scopedMessages, directionFilter, deferredSearch]);
+  }, [timeFilteredMessages, directionFilter, compiledQuery]);
+
+  // Precompute immediate previous frame with the same topic (messages array is newest-first).
+  const previousSameTopicMap = useMemo(() => {
+    const prevMap = new Map<string, MqttMessage>();
+    const lastByTopic = new Map<string, MqttMessage>();
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const msg = messages[i]!;
+      const prior = lastByTopic.get(msg.topic);
+      if (prior) {
+        prevMap.set(msg.id, prior);
+      }
+      lastByTopic.set(msg.topic, msg);
+    }
+    return prevMap;
+  }, [messages]);
+
+  const pinnedBaselineMsg = useMemo(() => {
+    if (!pinnedBaselineId) return undefined;
+    return messages.find((m) => m.id === pinnedBaselineId);
+  }, [messages, pinnedBaselineId]);
+
+  const getDiffBaselineFor = useCallback(
+    (msg: MqttMessage): { baseline?: MqttMessage; usingPinned: boolean } => {
+      if (pinnedBaselineMsg && pinnedBaselineMsg.id !== msg.id) {
+        return { baseline: pinnedBaselineMsg, usingPinned: true };
+      }
+      return { baseline: previousSameTopicMap.get(msg.id), usingPinned: false };
+    },
+    [pinnedBaselineMsg, previousSameTopicMap],
+  );
 
   const allCollapsed =
     filteredMessages.length > 0
@@ -261,6 +358,36 @@ export function MessagePane({
     [onViewStateChange],
   );
 
+  const handleToggleDiff = useCallback(
+    (id: string) => {
+      setDiffOpenIds((prev) => {
+        const nextOpen = !prev[id];
+        if (nextOpen) {
+          onViewStateChange((state) => {
+            const curDefault = state.defaultCollapsed ?? defaultMessageDisplay === "collapsed";
+            const isCurrentlyCollapsed = state.collapseOverrides[id] ?? curDefault;
+            if (!isCurrentlyCollapsed) return state;
+            if (curDefault === false) {
+              const copy = { ...state.collapseOverrides };
+              delete copy[id];
+              return { ...state, collapseOverrides: copy };
+            }
+            return {
+              ...state,
+              collapseOverrides: { ...state.collapseOverrides, [id]: false },
+            };
+          });
+        }
+        return { ...prev, [id]: nextOpen };
+      });
+    },
+    [defaultMessageDisplay, onViewStateChange],
+  );
+
+  const handleClearPinnedBaseline = useCallback(() => {
+    setPinnedBaselineId(null);
+  }, []);
+
   const handleToggleCollapseAll = useCallback(() => {
     const nextDefault = !allCollapsed;
     onViewStateChange({
@@ -269,8 +396,57 @@ export function MessagePane({
     });
   }, [allCollapsed, onViewStateChange]);
 
+  const handleExportMessages = useCallback(
+    async (format: "json" | "csv") => {
+      if (filteredMessages.length === 0) return;
+      const scopeLabel = activeSubscription
+        ? activeSubscription.topicFilter
+        : activeFolder
+          ? folderBreadcrumb
+          : "全部主题";
+      const content =
+        format === "json"
+          ? serializeMessagesToJson(filteredMessages, {
+              connectionName: connection?.name,
+              scopeLabel,
+            })
+          : serializeMessagesToCsv(filteredMessages);
+      const filename = buildMessageExportFilename(connection?.name, format);
+      const mimeType =
+        format === "json" ? "application/json;charset=utf-8" : "text/csv;charset=utf-8";
+      try {
+        const result = await saveTextFileWithPicker({
+          title: `导出筛选消息 (${format.toUpperCase()})`,
+          defaultName: filename,
+          extension: format,
+          content,
+          mimeType,
+        });
+        if (!result.saved) return;
+        showToast({
+          body: result.path
+            ? `已导出 ${filteredMessages.length} 条消息至 ${result.path}`
+            : `已导出 ${filteredMessages.length} 条筛选消息 (${format.toUpperCase()})`,
+          uniqueID: `export-msgs-${format}`,
+        });
+      } catch (err) {
+        showToast({
+          body: err instanceof Error ? err.message : "导出消息失败",
+          type: "error",
+          uniqueID: `export-msgs-err-${format}`,
+        });
+      }
+    },
+    [activeFolder, activeSubscription, connection?.name, filteredMessages, folderBreadcrumb, showToast],
+  );
+
   function resetFilters() {
-    onViewStateChange({ messageSearch: "", directionFilter: "all" });
+    onViewStateChange({
+      messageSearch: "",
+      searchMode: "text",
+      timeRange: DEFAULT_TIME_RANGE,
+      directionFilter: "all",
+    });
     onClearTopicSelection();
   }
 
@@ -278,19 +454,22 @@ export function MessagePane({
     (msg: MqttMessage) => {
       const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
       const mode = isCollapsed ? "c" : expandedLongIds[msg.id] ? "f" : "e";
-      return `${msg.id}|${mode}|${payloadFormat}`;
+      const isDiff = !isCollapsed && Boolean(diffOpenIds[msg.id]);
+      const diffKey = isDiff ? `d:${getDiffBaselineFor(msg).baseline?.id ?? ""}` : "";
+      return `${msg.id}|${mode}|${payloadFormat}|${diffKey}`;
     },
-    [collapseOverrides, defaultCollapsed, expandedLongIds, payloadFormat],
+    [collapseOverrides, defaultCollapsed, diffOpenIds, expandedLongIds, getDiffBaselineFor, payloadFormat],
   );
 
   const estimateMessageHeight = useCallback(
     (msg: MqttMessage) => {
       const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
       if (isCollapsed) return 36;
+      if (diffOpenIds[msg.id]) return 220;
       const estLines = Math.min(14, Math.max(2, Math.ceil(msg.payload.length / 44)));
       return 36 + 16 + Math.min(220, estLines * 18);
     },
-    [collapseOverrides, defaultCollapsed],
+    [collapseOverrides, defaultCollapsed, diffOpenIds],
   );
 
   const renderMessageItem = useCallback(
@@ -298,6 +477,7 @@ export function MessagePane({
       const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
       const isLongExpanded = Boolean(expandedLongIds[msg.id]);
       const topicColor = resolveMessageTopicColor(msg.topic, topicCatalog.subscriptions);
+      const { baseline, usingPinned } = getDiffBaselineFor(msg);
       return (
         <MessageCard
           msg={msg}
@@ -306,6 +486,12 @@ export function MessagePane({
           isCollapsed={isCollapsed}
           isLongExpanded={isLongExpanded}
           isCopied={copiedId === msg.id}
+          diffBaseline={baseline}
+          isDiffPinnedBaseline={pinnedBaselineMsg?.id === msg.id}
+          isDiffUsingPinned={usingPinned}
+          isDiffOpen={Boolean(diffOpenIds[msg.id])}
+          onToggleDiff={handleToggleDiff}
+          onClearPinnedBaseline={handleClearPinnedBaseline}
           onToggleCollapse={handleToggleCollapseOne}
           onToggleLongExpand={handleToggleLongExpand}
           onCopy={handleCopyPayload}
@@ -318,6 +504,11 @@ export function MessagePane({
       defaultCollapsed,
       expandedLongIds,
       topicCatalog.subscriptions,
+      getDiffBaselineFor,
+      pinnedBaselineMsg?.id,
+      diffOpenIds,
+      handleToggleDiff,
+      handleClearPinnedBaseline,
       payloadFormat,
       copiedId,
       handleToggleCollapseOne,
@@ -356,6 +547,10 @@ export function MessagePane({
     if (targetMsg) {
       if (items.length > 0) items.push({ type: "divider" });
       const msgCollapsed = collapseOverrides[targetMsg.id] ?? defaultCollapsed;
+      const { baseline, usingPinned } = getDiffBaselineFor(targetMsg);
+      const isDiffOpen = Boolean(diffOpenIds[targetMsg.id]);
+      const isPinnedTarget = pinnedBaselineId === targetMsg.id;
+
       items.push(
         {
           label: msgCollapsed ? "展开消息" : "收起消息",
@@ -366,6 +561,32 @@ export function MessagePane({
           ),
           onClick: () => handleToggleCollapseOne(targetMsg.id),
         },
+        {
+          label: isDiffOpen
+            ? "关闭字段 Diff 对比"
+            : usingPinned
+              ? "与固定基准帧对比"
+              : "与上一帧同主题对比",
+          icon: <GitCompareArrows size={14} aria-hidden="true" />,
+          isDisabled: !baseline,
+          onClick: () => handleToggleDiff(targetMsg.id),
+        },
+        {
+          label: isPinnedTarget ? "取消对比基准帧" : "设为对比基准帧",
+          icon: <Pin size={14} aria-hidden="true" />,
+          onClick: () => {
+            if (isPinnedTarget) {
+              setPinnedBaselineId(null);
+            } else {
+              setPinnedBaselineId(targetMsg.id);
+              showToast({
+                body: `已将 ${formatTimestamp(targetMsg.timestampMs)} 设为对比基准帧`,
+                uniqueID: "diff-pin-ok",
+              });
+            }
+          },
+        },
+        { type: "divider" },
         {
           label: "复制消息内容",
           icon: <Copy size={14} aria-hidden="true" />,
@@ -392,7 +613,7 @@ export function MessagePane({
           icon: <Search size={14} aria-hidden="true" />,
           onClick: () => {
             if (!onFilterByTopic?.(targetMsg.topic)) {
-              onViewStateChange({ messageSearch: targetMsg.topic });
+              onViewStateChange({ messageSearch: targetMsg.topic, searchMode: "text" });
             }
           },
         },
@@ -411,6 +632,25 @@ export function MessagePane({
         ),
         isDisabled: filteredMessages.length === 0,
         onClick: handleToggleCollapseAll,
+      },
+      {
+        label: "导出当前筛选消息",
+        icon: <Download size={14} aria-hidden="true" />,
+        isDisabled: filteredMessages.length === 0,
+        items: [
+          {
+            id: "export-json",
+            label: `导出为 JSON (${filteredMessages.length} 条)`,
+            icon: <FileText size={14} aria-hidden="true" />,
+            onClick: () => void handleExportMessages("json"),
+          },
+          {
+            id: "export-csv",
+            label: `导出为 CSV (${filteredMessages.length} 条)`,
+            icon: <FileText size={14} aria-hidden="true" />,
+            onClick: () => void handleExportMessages("csv"),
+          },
+        ],
       },
       {
         label: isReceivePaused ? "继续接收" : "暂停接收",
@@ -441,6 +681,9 @@ export function MessagePane({
     filteredMessages,
     collapseOverrides,
     defaultCollapsed,
+    getDiffBaselineFor,
+    diffOpenIds,
+    pinnedBaselineId,
     payloadFormat,
     allCollapsed,
     isReceivePaused,
@@ -449,10 +692,13 @@ export function MessagePane({
     scopedMessages.length,
     showToast,
     handleToggleCollapseOne,
+    handleToggleDiff,
     handleToggleCollapseAll,
+    handleExportMessages,
     handleCopyPayload,
     onFillPublish,
     onFilterByTopic,
+    onViewStateChange,
     onToggleReceivePaused,
     onTogglePublish,
     onClearMessages,
@@ -553,23 +799,69 @@ export function MessagePane({
         </div>
       </header>
 
-      {/* Header Row 2: Search, Direction Counts, Format Dropdown, Pause/Resume, Clear, Expand/Collapse All, Publish Toggle */}
+      {/* Header Row 2: Search Mode + Input, Time Range, Direction Counts, Format Dropdown, Pause/Resume, Clear, Export, Expand/Collapse All, Publish Toggle */}
       <div className="message-toolbar">
         <div className="message-toolbar-left">
-          <div className="message-search-box">
-            <TextInput
-              type="search"
-              label="搜索消息"
+          <div className="message-search-group">
+            <Selector
+              label="检索模式"
               isLabelHidden
               size="sm"
-              hasClear
-              autoComplete="off"
-              placeholder="搜索主题或消息内容…"
-              startIcon={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
-              value={search}
-              onChange={(value) => onViewStateChange({ messageSearch: value })}
+              width={92}
+              options={searchModeOptions}
+              value={searchMode}
+              onChange={(value) => {
+                if (value === "text" || value === "regex" || value === "jsonpath") {
+                  onViewStateChange({ searchMode: value });
+                }
+              }}
             />
+            <div className="message-search-box">
+              <TextInput
+                type="search"
+                label="搜索消息"
+                isLabelHidden
+                size="sm"
+                hasClear
+                autoComplete="off"
+                placeholder={searchPlaceholderMap[searchMode]}
+                startIcon={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
+                value={search}
+                onChange={(value) => onViewStateChange({ messageSearch: value })}
+              />
+            </div>
           </div>
+
+          <Selector
+            label="时间范围"
+            isLabelHidden
+            size="sm"
+            width={108}
+            options={timeRangeOptions}
+            value={timeRange.preset}
+            onChange={(value) => {
+              if (
+                value === "all" ||
+                value === "5m" ||
+                value === "15m" ||
+                value === "1h" ||
+                value === "24h" ||
+                value === "custom"
+              ) {
+                if (value === "custom") {
+                  const end = timeRange.endMs ?? Date.now();
+                  const start = timeRange.startMs ?? end - 30 * 60_000;
+                  onViewStateChange({
+                    timeRange: { preset: "custom", startMs: start, endMs: end },
+                  });
+                } else {
+                  onViewStateChange({
+                    timeRange: { preset: value, startMs: null, endMs: null },
+                  });
+                }
+              }
+            }}
+          />
 
           <SegmentedControl
             label="消息方向筛选"
@@ -590,7 +882,7 @@ export function MessagePane({
             label="消息展示格式"
             isLabelHidden
             size="sm"
-            width={112}
+            width={106}
             options={payloadFormatOptions}
             value={payloadFormat}
             onChange={(value) => {
@@ -634,6 +926,36 @@ export function MessagePane({
         </div>
 
         <div className="message-toolbar-right">
+          <DropdownMenu
+            menuWidth={196}
+            placement="below"
+            alignment="end"
+            hasChevron={false}
+            button={{
+              label: "导出当前筛选消息",
+              tooltip: "导出当前筛选消息 (JSON / CSV)",
+              icon: <Download size={14} strokeWidth={1.7} aria-hidden="true" />,
+              variant: "ghost",
+              size: "sm",
+              isIconOnly: true,
+              isDisabled: filteredMessages.length === 0,
+            }}
+            items={[
+              {
+                id: "toolbar-export-json",
+                label: `导出为 JSON (${filteredMessages.length} 条)`,
+                icon: <FileText size={14} aria-hidden="true" />,
+                onClick: () => void handleExportMessages("json"),
+              },
+              {
+                id: "toolbar-export-csv",
+                label: `导出为 CSV (${filteredMessages.length} 条)`,
+                icon: <FileText size={14} aria-hidden="true" />,
+                onClick: () => void handleExportMessages("csv"),
+              },
+            ]}
+          />
+
           <Tooltip content={allCollapsed ? "展开全部消息" : "收缩全部消息"} placement="below">
             <Button
               label={allCollapsed ? "展开全部消息" : "收缩全部消息"}
@@ -663,6 +985,79 @@ export function MessagePane({
           />
         </div>
       </div>
+
+      {/* Optional Sub-toolbar: Custom Time Range, Query Error, Pinned Diff Baseline */}
+      {timeRange.preset === "custom" ||
+      (!compiledQuery.ok && compiledQuery.error) ||
+      pinnedBaselineMsg ? (
+        <div className="message-subtoolbar">
+          {timeRange.preset === "custom" ? (
+            <div className="time-range-bar">
+              <Clock size={12} strokeWidth={1.8} className="time-range-icon" aria-hidden="true" />
+              <span className="time-range-label">时间区间</span>
+              <input
+                type="datetime-local"
+                className="time-range-input"
+                aria-label="起始时间"
+                value={formatDateTimeLocalValue(timeRange.startMs)}
+                onChange={(e) =>
+                  onViewStateChange({
+                    timeRange: {
+                      ...timeRange,
+                      startMs: parseDateTimeLocalValue(e.target.value),
+                    },
+                  })
+                }
+              />
+              <span className="time-range-sep">至</span>
+              <input
+                type="datetime-local"
+                className="time-range-input"
+                aria-label="结束时间"
+                value={formatDateTimeLocalValue(timeRange.endMs)}
+                onChange={(e) =>
+                  onViewStateChange({
+                    timeRange: {
+                      ...timeRange,
+                      endMs: parseDateTimeLocalValue(e.target.value),
+                    },
+                  })
+                }
+              />
+              <button
+                type="button"
+                className="subtoolbar-link-btn"
+                onClick={() => onViewStateChange({ timeRange: DEFAULT_TIME_RANGE })}
+              >
+                清除时间限制
+              </button>
+            </div>
+          ) : null}
+
+          {!compiledQuery.ok && compiledQuery.error ? (
+            <div className="query-error-strip" role="status">
+              <span>检索表达式有误：{compiledQuery.error}</span>
+            </div>
+          ) : null}
+
+          {pinnedBaselineMsg ? (
+            <div className="diff-baseline-strip">
+              <Pin size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>
+                已固定对比基准帧：<code>{pinnedBaselineMsg.topic}</code> (
+                {formatTimestamp(pinnedBaselineMsg.timestampMs)})
+              </span>
+              <button
+                type="button"
+                className="subtoolbar-link-btn"
+                onClick={handleClearPinnedBaseline}
+              >
+                取消基准
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Middle Virtualized Message Stream with Delegated Context Menu */}
       <div className="message-stream-context">

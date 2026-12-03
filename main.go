@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +30,9 @@ var (
 	devModeEnabled atomic.Bool
 	mainWindowMu   sync.RWMutex
 	mainWindow     *mygo.Window
+
+	exportDirMu   sync.Mutex
+	lastExportDir string
 )
 
 func main() {
@@ -36,10 +41,15 @@ func main() {
 	}
 }
 
-func currentMainPage() *mygo.Page {
+func currentMainWindow() *mygo.Window {
 	mainWindowMu.RLock()
 	win := mainWindow
 	mainWindowMu.RUnlock()
+	return win
+}
+
+func currentMainPage() *mygo.Page {
+	win := currentMainWindow()
 	if win == nil {
 		return nil
 	}
@@ -115,6 +125,57 @@ func run() error {
 				return page.IsDevToolsOpened()
 			}
 			return false
+		},
+		SaveFile: func(_ context.Context, title, defaultName, extension string) (string, error) {
+			exportDirMu.Lock()
+			baseDir := lastExportDir
+			exportDirMu.Unlock()
+
+			if baseDir == "" {
+				for _, candidate := range []mygo.PathName{mygo.PathDownloads, mygo.PathDocuments, mygo.PathHome} {
+					if dir, dirErr := mygo.App.Path(candidate); dirErr == nil && dir != "" {
+						baseDir = dir
+						break
+					}
+				}
+			}
+
+			defaultPath := defaultName
+			if baseDir != "" {
+				defaultPath = filepath.Join(baseDir, defaultName)
+			}
+
+			var filters []mygo.FileFilter
+			switch strings.ToLower(extension) {
+			case "json":
+				filters = []mygo.FileFilter{{Name: "JSON 文件 (*.json)", Extensions: []string{"json"}}}
+			case "csv":
+				filters = []mygo.FileFilter{{Name: "CSV 文件 (*.csv)", Extensions: []string{"csv"}}}
+			default:
+				if extension != "" {
+					filters = []mygo.FileFilter{{Name: strings.ToUpper(extension), Extensions: []string{extension}}}
+				}
+			}
+
+			chosen, saveErr := mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:            currentMainWindow(),
+				Title:             title,
+				DefaultPath:       defaultPath,
+				Filters:           filters,
+				CreateDirectories: true,
+			})
+			if saveErr != nil {
+				if errors.Is(saveErr, mygo.ErrCanceled) {
+					return "", nil
+				}
+				return "", saveErr
+			}
+			if chosen != "" {
+				exportDirMu.Lock()
+				lastExportDir = filepath.Dir(chosen)
+				exportDirMu.Unlock()
+			}
+			return chosen, nil
 		},
 	})
 

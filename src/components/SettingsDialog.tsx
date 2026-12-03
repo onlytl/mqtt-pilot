@@ -24,6 +24,7 @@ import { isMyGo } from "mygo-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CHANGELOG_ENTRIES } from "../lib/changelog";
 import { SUPPORTED_LOCALES, useI18n, type AppLocale } from "../lib/i18n";
+import { saveTextFileWithPicker } from "../lib/messageExport";
 import {
   FALLBACK_MESSAGE_FONTS,
   FALLBACK_UI_FONTS,
@@ -135,17 +136,19 @@ export default function SettingsDialog({
       const jsonContent = hasRuntime
         ? await System.exportWorkspace()
         : (onExportPreview?.() ?? "{}");
-      const blob = new Blob([jsonContent], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
       const dateStr = new Date().toISOString().slice(0, 10);
-      link.href = url;
-      link.download = `mqtt-pilot-backup-${dateStr}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showToast({ body: "已导出工作区数据备份", uniqueID: "export-ok" });
+      const result = await saveTextFileWithPicker({
+        title: "导出工作区数据备份",
+        defaultName: `mqtt-pilot-backup-${dateStr}.json`,
+        extension: "json",
+        content: jsonContent,
+        mimeType: "application/json;charset=utf-8",
+      });
+      if (!result.saved) return;
+      showToast({
+        body: result.path ? `已导出工作区备份至 ${result.path}` : "已导出工作区数据备份",
+        uniqueID: "export-ok",
+      });
     } catch (err) {
       showToast({
         body: err instanceof Error ? err.message : "导出失败",

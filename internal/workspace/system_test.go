@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -89,5 +91,61 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 	}
 	if len(dstSubs.Subscriptions) != 1 || dstSubs.Subscriptions[0].Alias != "环境温度" || !dstSubs.Subscriptions[0].Enabled || dstSubs.Subscriptions[0].Color != "teal" {
 		t.Fatalf("imported subscription alias, color, or enabled state missing: %+v", dstSubs)
+	}
+}
+
+func TestSaveTextFile(t *testing.T) {
+	ctx := t.Context()
+	sysSvc := NewSystem(nil, "0.1.0")
+
+	if _, err := sysSvc.SaveTextFile(ctx, SaveFileRequest{Content: "hi"}); err == nil {
+		t.Fatal("expected error when saveFilePicker is not configured")
+	}
+
+	tempDir := t.TempDir()
+	// Verify cancel returns Saved=false with empty Path.
+	sysSvc.setSaveFilePicker(func(context.Context, string, string, string) (string, error) {
+		return "", nil
+	})
+	canceledRes, err := sysSvc.SaveTextFile(ctx, SaveFileRequest{
+		Title:       "导出",
+		DefaultName: "msgs.csv",
+		Extension:   "csv",
+		Content:     "a,b\n",
+	})
+	if err != nil {
+		t.Fatalf("canceled save failed: %v", err)
+	}
+	if canceledRes.Saved || canceledRes.Path != "" {
+		t.Fatalf("unexpected canceled result: %+v", canceledRes)
+	}
+
+	// Verify destination write and automatic extension append when omitted by dialog.
+	targetBase := filepath.Join(tempDir, "nested", "messages-out")
+	sysSvc.setSaveFilePicker(func(_ context.Context, title, defaultName, ext string) (string, error) {
+		if title != "导出筛选消息" || defaultName != "messages.json" || ext != "json" {
+			t.Fatalf("unexpected picker args: title=%q defaultName=%q ext=%q", title, defaultName, ext)
+		}
+		return targetBase, nil
+	})
+	savedRes, err := sysSvc.SaveTextFile(ctx, SaveFileRequest{
+		Title:       "导出筛选消息",
+		DefaultName: "messages.json",
+		Extension:   ".JSON",
+		Content:     `{"count":1}`,
+	})
+	if err != nil {
+		t.Fatalf("save failed: %v", err)
+	}
+	expectedPath := targetBase + ".json"
+	if !savedRes.Saved || savedRes.Path != expectedPath {
+		t.Fatalf("unexpected save result: %+v (want path %s)", savedRes, expectedPath)
+	}
+	raw, err := os.ReadFile(expectedPath)
+	if err != nil {
+		t.Fatalf("read written export file: %v", err)
+	}
+	if string(raw) != `{"count":1}` {
+		t.Fatalf("unexpected written content: %q", string(raw))
 	}
 }
