@@ -3,10 +3,10 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Braces, Eraser, Send } from "lucide-react";
 import { formatJsonPayload } from "../lib/mqttTopic";
+import { useAppToast } from "../lib/toast";
 import type { PublishPayloadFormat } from "../lib/types";
 import { JsonPayloadEditor } from "./JsonPayloadEditor";
 
@@ -47,7 +47,7 @@ export function PublishPanel({
   onClear,
   onPublish,
 }: PublishPanelProps) {
-  const showToast = useToast();
+  const showToast = useAppToast();
   const canPublish = !disabled && topic.trim().length > 0;
   const canClear = !disabled && (topic.trim().length > 0 || payload.length > 0);
 

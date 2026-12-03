@@ -8,7 +8,6 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Selector } from "@astryxdesign/core/Selector";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
@@ -55,6 +54,7 @@ import {
   matchesTopicFilter,
 } from "../lib/mqttTopic";
 import type { DefaultMessageDisplay } from "../lib/settings";
+import { useAppToast } from "../lib/toast";
 import { normalizeTopicColor, resolveMessageTopicColor } from "../lib/topicColors";
 import type {
   ConnectionStatus,
@@ -154,7 +154,7 @@ export function MessagePane({
   onPublish,
   onFillPublish,
 }: MessagePaneProps) {
-  const showToast = useToast();
+  const showToast = useAppToast();
   const search = viewState.messageSearch;
   const searchMode = viewState.searchMode;
   const timeRange = viewState.timeRange;

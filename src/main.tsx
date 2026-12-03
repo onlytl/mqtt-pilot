@@ -15,6 +15,7 @@ import {
   saveSettings,
   type AppSettings,
 } from "./lib/settings";
+import { AppToastProvider } from "./lib/toast";
 import { System } from "./mygo";
 
 // Astryx ships precompiled styles. The generated theme module adds its CSS and fonts.
@@ -105,8 +106,13 @@ function ThemedWorkspace() {
     >
       <I18nProvider locale={settings.language}>
         <Theme theme={themes[defaultThemeSlug]} mode={settings.appearance}>
-          <ToastViewport position="bottomEnd" maxVisible={3}>
-            <App settings={settings} onSettingsChange={updateSettings} />
+          <ToastViewport
+            position={settings.notificationPosition}
+            maxVisible={settings.notificationMaxVisible}
+          >
+            <AppToastProvider settings={settings}>
+              <App settings={settings} onSettingsChange={updateSettings} />
+            </AppToastProvider>
           </ToastViewport>
         </Theme>
       </I18nProvider>

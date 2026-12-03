@@ -1,7 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
-import { useToast } from "@astryxdesign/core/Toast";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { PanelLeftOpen, Radio, Settings } from "lucide-react";
 import { isMyGo, runtime } from "mygo-runtime";
@@ -31,6 +30,7 @@ import {
 } from "./lib/mqttTopic";
 import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
 import type { AppSettings } from "./lib/settings";
+import { useAppToast } from "./lib/toast";
 import { normalizeTopicColor, type TopicColor } from "./lib/topicColors";
 import { applyLocalTreeReorder, type TreeReorderPlan } from "./lib/treeOrder";
 import type { ConnectionStatus, MqttMessage, PublishDraft } from "./lib/types";
@@ -97,7 +97,7 @@ export function App({
 }) {
   const hasRuntime = isMyGo();
   const hasWindowControls = hasRuntime && ["win32", "darwin", "linux"].includes(runtime().platform);
-  const showToast = useToast();
+  const showToast = useAppToast();
   const { t } = useI18n();
 
   const messageRetentionLimit = settings.unlimitedMessages ? Infinity : settings.maxMessages;
@@ -872,6 +872,51 @@ export function App({
     }
   }
 
+  async function handleSetAllSubscriptionsEnabled(enabled: boolean) {
+    if (selectedConnectionId === undefined) return;
+    const connId = selectedConnectionId;
+
+    if (!hasRuntime) {
+      const toggled = topicCatalog.subscriptions.filter((item) => item.enabled !== enabled).length;
+      setPreviewSubsByConn((prev) => {
+        const current = prev[connId] ?? emptySubscriptionCatalog;
+        return {
+          ...prev,
+          [connId]: {
+            ...current,
+            subscriptions: current.subscriptions.map((item) =>
+              item.enabled !== enabled ? { ...item, enabled } : item,
+            ),
+          },
+        };
+      });
+      showToast({
+        body: enabled
+          ? `已启用全部订阅（更新 ${toggled} 项）`
+          : `已停用全部订阅（更新 ${toggled} 项）`,
+        uniqueID: `sub-toggle-all-${connId}`,
+      });
+      return;
+    }
+
+    try {
+      const toggled = await Subscriptions.setAllSubscriptionsEnabled(connId, enabled);
+      refreshSubscriptions();
+      showToast({
+        body: enabled
+          ? `已启用全部订阅（更新 ${toggled} 项）`
+          : `已停用全部订阅（更新 ${toggled} 项）`,
+        uniqueID: `sub-toggle-all-${connId}`,
+      });
+    } catch (err) {
+      showToast({
+        body: err instanceof Error ? err.message : "批量切换订阅状态失败",
+        type: "error",
+        uniqueID: `sub-toggle-all-err-${connId}`,
+      });
+    }
+  }
+
   const handleChangeSubscriptionColor = useCallback(
     async (sub: Subscription, color: TopicColor) => {
       const normalized = normalizeTopicColor(color);
@@ -1467,6 +1512,7 @@ export function App({
                           onCreateFolder={createTopicFolder}
                           onCreateSubscription={createSubscription}
                           onToggleEnabled={(sub, enabled) => void handleToggleSubscriptionEnabled(sub, enabled)}
+                          onSetAllEnabled={(enabled) => void handleSetAllSubscriptionsEnabled(enabled)}
                           onChangeColor={(sub, color) => void handleChangeSubscriptionColor(sub, color)}
                           onEdit={(node) => setSubDialog({ mode: "edit", node })}
                           onDelete={(node) => setSubDialog({ mode: "delete", node })}

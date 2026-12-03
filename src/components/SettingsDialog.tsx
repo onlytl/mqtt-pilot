@@ -7,8 +7,8 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
-import { useToast } from "@astryxdesign/core/Toast";
 import {
+  Bell,
   Check,
   Copy,
   Database,
@@ -33,7 +33,10 @@ import {
   type Appearance,
   type AppSettings,
   type DefaultMessageDisplay,
+  type NotificationLevel,
+  type NotificationPosition,
 } from "../lib/settings";
+import { useAppToast } from "../lib/toast";
 import { System, type SupportInfo } from "../mygo";
 
 export type { Appearance } from "../lib/settings";
@@ -63,7 +66,7 @@ export default function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const { t, locale } = useI18n();
-  const showToast = useToast();
+  const showToast = useAppToast();
   const hasRuntime = isMyGo();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -120,6 +123,26 @@ export default function SettingsDialog({
   const localeOptions = useMemo(
     () => SUPPORTED_LOCALES.map((item) => ({ value: item.code, label: item.label })),
     [],
+  );
+
+  const notifyPosOptions = useMemo(
+    () => [
+      { value: "bottomEnd", label: t("settings.features.notifyPosBottomEnd") },
+      { value: "bottomStart", label: t("settings.features.notifyPosBottomStart") },
+      { value: "topEnd", label: t("settings.features.notifyPosTopEnd") },
+      { value: "topStart", label: t("settings.features.notifyPosTopStart") },
+    ],
+    [t],
+  );
+
+  const notifyDurationOptions = useMemo(
+    () => [
+      { value: "2000", label: t("settings.features.notifyDuration2s") },
+      { value: "3000", label: t("settings.features.notifyDuration3s") },
+      { value: "5000", label: t("settings.features.notifyDuration5s") },
+      { value: "8000", label: t("settings.features.notifyDuration8s") },
+    ],
+    [t],
   );
 
   const navItems: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
@@ -464,6 +487,148 @@ export default function SettingsDialog({
                         onChange={(unlimitedMessages) => onSettingsChange({ unlimitedMessages })}
                       />
                     </div>
+                  </div>
+                </div>
+
+                <div className="settings-group-heading">{t("settings.features.notifyGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.notifyLevel")}</span>
+                      <span className="settings-row-desc">{t("settings.features.notifyLevelDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.features.notifyLevel")}
+                      size="sm"
+                      value={settings.notificationLevel}
+                      onChange={(value) => {
+                        if (value === "all" || value === "errors" || value === "off") {
+                          onSettingsChange({ notificationLevel: value as NotificationLevel });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem value="all" label={t("settings.features.notifyLevelAll")} />
+                      <SegmentedControlItem
+                        value="errors"
+                        label={t("settings.features.notifyLevelErrors")}
+                      />
+                      <SegmentedControlItem value="off" label={t("settings.features.notifyLevelOff")} />
+                    </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.notifyPosition")}</span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.notifyPositionDesc")}
+                      </span>
+                    </div>
+                    <Selector
+                      label={t("settings.features.notifyPosition")}
+                      isLabelHidden
+                      size="sm"
+                      width={132}
+                      isDisabled={settings.notificationLevel === "off"}
+                      options={notifyPosOptions}
+                      value={settings.notificationPosition}
+                      onChange={(value) => {
+                        if (
+                          value === "bottomEnd" ||
+                          value === "bottomStart" ||
+                          value === "topEnd" ||
+                          value === "topStart"
+                        ) {
+                          onSettingsChange({
+                            notificationPosition: value as NotificationPosition,
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.notifyDuration")}</span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.notifyDurationDesc")}
+                      </span>
+                    </div>
+                    <Selector
+                      label={t("settings.features.notifyDuration")}
+                      isLabelHidden
+                      size="sm"
+                      width={132}
+                      isDisabled={settings.notificationLevel === "off"}
+                      options={notifyDurationOptions}
+                      value={String(settings.notificationDurationMs)}
+                      onChange={(value) => {
+                        const parsed = Number(value);
+                        if (Number.isFinite(parsed) && parsed >= 1000) {
+                          onSettingsChange({ notificationDurationMs: parsed });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">
+                        {t("settings.features.notifyMaxVisible")}
+                      </span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.notifyMaxVisibleDesc")}
+                      </span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.features.notifyMaxVisible")}
+                      isLabelHidden
+                      size="sm"
+                      width={96}
+                      min={1}
+                      max={5}
+                      step={1}
+                      isIntegerOnly
+                      isDisabled={settings.notificationLevel === "off"}
+                      value={settings.notificationMaxVisible}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          onSettingsChange({
+                            notificationMaxVisible: Math.min(5, Math.max(1, Math.round(val))),
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.notifyTest")}</span>
+                      <span className="settings-row-desc">{t("settings.features.notifyTestDesc")}</span>
+                    </div>
+                    <Button
+                      label={t("settings.features.notifyTestBtn")}
+                      icon={<Bell size={13} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        showToast({
+                          body:
+                            locale === "en-US"
+                              ? "Sample notification preview (current position & duration)."
+                              : "这是一条测试通知预览，将按当前配置位置与停留时长显示。",
+                          force: true,
+                          uniqueID: "notify-preview-test",
+                        });
+                      }}
+                    />
                   </div>
                 </div>
 

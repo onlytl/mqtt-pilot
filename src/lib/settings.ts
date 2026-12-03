@@ -2,6 +2,8 @@ import type { AppLocale } from "./i18n";
 
 export type Appearance = "system" | "light" | "dark";
 export type DefaultMessageDisplay = "expanded" | "collapsed";
+export type NotificationLevel = "all" | "errors" | "off";
+export type NotificationPosition = "bottomEnd" | "bottomStart" | "topEnd" | "topStart";
 
 export interface AppSettings {
   language: AppLocale;
@@ -12,6 +14,10 @@ export interface AppSettings {
   defaultMessageDisplay: DefaultMessageDisplay;
   maxMessages: number;
   unlimitedMessages: boolean;
+  notificationLevel: NotificationLevel;
+  notificationPosition: NotificationPosition;
+  notificationDurationMs: number;
+  notificationMaxVisible: number;
   developerMode: boolean;
 }
 
@@ -27,6 +33,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultMessageDisplay: "expanded",
   maxMessages: 500,
   unlimitedMessages: false,
+  notificationLevel: "all",
+  notificationPosition: "bottomEnd",
+  notificationDurationMs: 5000,
+  notificationMaxVisible: 3,
   developerMode: false,
 };
 
@@ -94,6 +104,28 @@ export function loadSettings(): AppSettings {
         typeof parsed.unlimitedMessages === "boolean"
           ? parsed.unlimitedMessages
           : DEFAULT_SETTINGS.unlimitedMessages,
+      notificationLevel:
+        parsed.notificationLevel === "errors" || parsed.notificationLevel === "off"
+          ? parsed.notificationLevel
+          : DEFAULT_SETTINGS.notificationLevel,
+      notificationPosition:
+        parsed.notificationPosition === "bottomStart" ||
+        parsed.notificationPosition === "topEnd" ||
+        parsed.notificationPosition === "topStart"
+          ? parsed.notificationPosition
+          : DEFAULT_SETTINGS.notificationPosition,
+      notificationDurationMs:
+        typeof parsed.notificationDurationMs === "number" &&
+        Number.isFinite(parsed.notificationDurationMs) &&
+        parsed.notificationDurationMs >= 1000 &&
+        parsed.notificationDurationMs <= 15000
+          ? Math.round(parsed.notificationDurationMs)
+          : DEFAULT_SETTINGS.notificationDurationMs,
+      notificationMaxVisible:
+        typeof parsed.notificationMaxVisible === "number" &&
+        Number.isFinite(parsed.notificationMaxVisible)
+          ? Math.min(5, Math.max(1, Math.round(parsed.notificationMaxVisible)))
+          : DEFAULT_SETTINGS.notificationMaxVisible,
       developerMode:
         typeof parsed.developerMode === "boolean"
           ? parsed.developerMode

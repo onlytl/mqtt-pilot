@@ -1,11 +1,13 @@
 import { Button } from "@astryxdesign/core/Button";
 import { ContextMenu } from "@astryxdesign/core/ContextMenu";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import {
   Check,
   Copy,
   FolderPlus,
   Layers,
+  MoreHorizontal,
   Palette,
   PanelLeftClose,
   PauseCircle,
@@ -45,6 +47,7 @@ interface SubscriptionSidebarProps {
   onCreateFolder: (parentId?: number) => void;
   onCreateSubscription: (folderId?: number) => void;
   onToggleEnabled: (subscription: Subscription, enabled: boolean) => void;
+  onSetAllEnabled: (enabled: boolean) => void;
   onChangeColor: (subscription: Subscription, color: TopicColor) => void;
   onEdit: (node: TopicNode) => void;
   onDelete: (node: TopicNode) => void;
@@ -69,6 +72,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   onCreateFolder,
   onCreateSubscription,
   onToggleEnabled,
+  onSetAllEnabled,
   onChangeColor,
   onEdit,
   onDelete,
@@ -80,6 +84,16 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   const { t, locale } = useI18n();
   const deferredMessages = useDeferredValue(messages);
   const ready = connection !== undefined && status === "ready";
+
+  const { enabledCount, disabledCount } = useMemo(() => {
+    let enabled = 0;
+    let disabled = 0;
+    for (const sub of catalog.subscriptions) {
+      if (sub.enabled) enabled += 1;
+      else disabled += 1;
+    }
+    return { enabledCount: enabled, disabledCount: disabled };
+  }, [catalog.subscriptions]);
 
   const { subMatchCounts, folderMatchCounts } = useMemo(() => {
     const subCounts = new Map<number, number>();
@@ -134,6 +148,42 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
         value={search}
         onChange={onSearchChange}
         disabled={!ready}
+        endAction={
+          <DropdownMenu
+            menuWidth={168}
+            placement="below"
+            alignment="end"
+            hasChevron={false}
+            renderTrigger={(triggerProps) => (
+              <button
+                type="button"
+                className="explorer-action-btn"
+                aria-label={t("topics.batchActions")}
+                title={t("topics.batchActions")}
+                disabled={!ready || catalog.subscriptions.length === 0}
+                {...triggerProps}
+              >
+                <MoreHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
+            items={[
+              {
+                id: "enable-all",
+                label: t("topics.enableAll"),
+                icon: <PlayCircle size={14} aria-hidden="true" />,
+                isDisabled: disabledCount === 0,
+                onClick: () => onSetAllEnabled(true),
+              },
+              {
+                id: "disable-all",
+                label: t("topics.disableAll"),
+                icon: <PauseCircle size={14} aria-hidden="true" />,
+                isDisabled: enabledCount === 0,
+                onClick: () => onSetAllEnabled(false),
+              },
+            ]}
+          />
+        }
       />
 
       {ready ? (

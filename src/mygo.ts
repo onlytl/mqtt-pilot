@@ -174,6 +174,8 @@ export const Subscriptions = {
   saveFolder: bind<[TopicFolder], TopicFolder>("Subscriptions.SaveFolder", (folder: TopicFolder) => [folder]),
   /** SaveSubscription creates or updates a local subscription configuration. */
   saveSubscription: bind<[Subscription], Subscription>("Subscriptions.SaveSubscription", (subscription: Subscription) => [subscription]),
+  /** SetAllSubscriptionsEnabled atomically enables or disables all subscriptions for connectionID and syncs live MQTT sessions. */
+  setAllSubscriptionsEnabled: bind<[number, boolean], number>("Subscriptions.SetAllSubscriptionsEnabled", (connectionID: number, enabled: boolean) => [connectionID, enabled]),
   /** SetRuntime attaches a live MQTT runtime so subscription edits sync with active sessions. */
   setRuntime: bind<[MQTT | null], void>("Subscriptions.SetRuntime", (rt: MQTT | null) => [rt]),
   /** SetSubscriptionColor updates the visual color tag on one saved subscription. */

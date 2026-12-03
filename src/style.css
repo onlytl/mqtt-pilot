@@ -308,7 +308,8 @@ body,
   transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
-.explorer-action-btn:hover:not(:disabled) {
+.explorer-action-btn:hover:not(:disabled),
+.explorer-action-btn[aria-expanded="true"]:not(:disabled) {
   background: var(--color-overlay-hover);
   color: var(--color-text-primary);
 }

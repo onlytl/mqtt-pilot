@@ -283,6 +283,68 @@ func (s *Subscriptions) SetSubscriptionEnabled(ctx context.Context, connectionID
 	return sub, nil
 }
 
+// SetAllSubscriptionsEnabled atomically enables or disables all subscriptions for connectionID and syncs live MQTT sessions.
+func (s *Subscriptions) SetAllSubscriptionsEnabled(ctx context.Context, connectionID int64, enabled bool) (int, error) {
+	if connectionID <= 0 {
+		return 0, errors.New("无效的连接")
+	}
+	targetInt := boolToInt(enabled)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin batch toggle subscriptions tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `
+		UPDATE subscriptions SET enabled = ?
+		WHERE connection_id = ? AND enabled != ?
+		RETURNING topic_filter, qos`,
+		targetInt, connectionID, targetInt,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("batch update subscriptions enabled state: %w", err)
+	}
+
+	type toggledItem struct {
+		filter string
+		qos    int
+	}
+	var toggled []toggledItem
+	for rows.Next() {
+		var item toggledItem
+		if scanErr := rows.Scan(&item.filter, &item.qos); scanErr != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan toggled subscription: %w", scanErr)
+		}
+		toggled = append(toggled, item)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit batch toggle subscriptions: %w", err)
+	}
+
+	if s.rt != nil {
+		for _, item := range toggled {
+			if enabled {
+				if err := s.rt.SyncSubscription(ctx, connectionID, "", item.filter, item.qos); err != nil {
+					return len(toggled), err
+				}
+			} else {
+				if err := s.rt.RemoveSubscription(ctx, connectionID, item.filter); err != nil {
+					return len(toggled), err
+				}
+			}
+		}
+	}
+	return len(toggled), nil
+}
+
 // SetSubscriptionColor updates the visual color tag on one saved subscription.
 func (s *Subscriptions) SetSubscriptionColor(ctx context.Context, connectionID, id int64, color string) (Subscription, error) {
 	normalized := normalizeSubscriptionColor(color)

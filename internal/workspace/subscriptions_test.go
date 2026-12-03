@@ -126,4 +126,36 @@ func TestSubscriptionFoldersStayWithinTheirConnection(t *testing.T) {
 	if len(otherCatalog.Folders) != 0 || len(otherCatalog.Subscriptions) != 0 {
 		t.Fatalf("unrelated connection contains subscription data: %+v", otherCatalog)
 	}
+
+	// Verify batch enable/disable toggles only changed rows and returns exact count.
+	disabledCount, err := subscriptions.SetAllSubscriptionsEnabled(ctx, broker, false)
+	if err != nil {
+		t.Fatalf("disable all subscriptions: %v", err)
+	}
+	if disabledCount != 2 {
+		t.Fatalf("expected 2 disabled subscriptions, got %d", disabledCount)
+	}
+	secondDisable, err := subscriptions.SetAllSubscriptionsEnabled(ctx, broker, false)
+	if err != nil {
+		t.Fatalf("second disable all subscriptions: %v", err)
+	}
+	if secondDisable != 0 {
+		t.Fatalf("expected 0 when already disabled, got %d", secondDisable)
+	}
+	enabledCount, err := subscriptions.SetAllSubscriptionsEnabled(ctx, broker, true)
+	if err != nil {
+		t.Fatalf("enable all subscriptions: %v", err)
+	}
+	if enabledCount != 2 {
+		t.Fatalf("expected 2 enabled subscriptions, got %d", enabledCount)
+	}
+	afterEnable, err := subscriptions.List(ctx, broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range afterEnable.Subscriptions {
+		if !sub.Enabled {
+			t.Fatalf("expected subscription %d to be enabled after SetAllSubscriptionsEnabled(true)", sub.ID)
+		}
+	}
 }
