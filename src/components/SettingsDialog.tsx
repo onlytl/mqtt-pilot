@@ -15,13 +15,13 @@ import {
   Download,
   Info,
   Palette,
-  Radio,
   SlidersHorizontal,
   Terminal,
   Upload,
 } from "lucide-react";
 import { isMyGo } from "mygo-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { APP_ICON_COLOR_OPTIONS } from "../lib/appIcon";
 import { CHANGELOG_ENTRIES } from "../lib/changelog";
 import { SUPPORTED_LOCALES, useI18n, type AppLocale } from "../lib/i18n";
 import { saveTextFileWithPicker } from "../lib/messageExport";
@@ -39,6 +39,7 @@ import {
 } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
 import { System, type SupportInfo } from "../mygo";
+import { AppIcon } from "./AppIcon";
 
 export type { Appearance } from "../lib/settings";
 
@@ -328,6 +329,47 @@ export default function SettingsDialog({
                       <SegmentedControlItem value="dark" label={t("settings.appearance.theme.dark")} />
                       <SegmentedControlItem value="system" label={t("settings.appearance.theme.system")} />
                     </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.appIconColor")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.appIconColorDesc")}</span>
+                    </div>
+                    <div className="app-icon-color-control">
+                      <AppIcon color={settings.appIconColor} size="md" />
+                      <div
+                        className="app-icon-color-picker"
+                        role="radiogroup"
+                        aria-label={t("settings.appearance.appIconColorAria")}
+                      >
+                        {APP_ICON_COLOR_OPTIONS.map((opt) => {
+                          const selected = settings.appIconColor === opt.value;
+                          const label = locale === "en-US" ? opt.enLabel : opt.label;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              aria-label={label}
+                              title={label}
+                              className={`app-icon-swatch${selected ? " is-selected" : ""}`}
+                              style={{
+                                backgroundColor: opt.bg,
+                                borderColor: opt.border,
+                                color: opt.fg,
+                              }}
+                              onClick={() => onSettingsChange({ appIconColor: opt.value })}
+                            >
+                              {selected ? <Check size={11} strokeWidth={2.6} aria-hidden="true" /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
 
                   <Divider />
@@ -784,9 +826,7 @@ export default function SettingsDialog({
             {section === "about" ? (
               <div className="settings-section-panel">
                 <div className="settings-about-hero">
-                  <span className="settings-about-icon">
-                    <Radio size={20} strokeWidth={1.8} aria-hidden="true" />
-                  </span>
+                  <AppIcon color={settings.appIconColor} size="lg" />
                   <div className="settings-about-meta">
                     <div className="settings-about-title-row">
                       <h3>{t("settings.about.title")}</h3>

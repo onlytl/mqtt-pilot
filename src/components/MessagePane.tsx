@@ -22,6 +22,7 @@ import {
   GitCompareArrows,
   Hash,
   Layers,
+  LineChart,
   MessageSquare,
   Pause,
   Pin,
@@ -73,6 +74,7 @@ import type {
 import type { Connection, PublishTemplate, SubscriptionCatalog } from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
+import { MessageChartPanel } from "./MessageChartPanel";
 import { PublishPanel } from "./PublishPanel";
 import { VirtualMessageList } from "./VirtualMessageList";
 
@@ -201,6 +203,9 @@ export function MessagePane({
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
   const [diffOpenIds, setDiffOpenIds] = useState<Record<string, boolean>>({});
   const [pinnedBaselineId, setPinnedBaselineId] = useState<string | null>(null);
+  const [chartOpen, setChartOpen] = useState(false);
+  const [chartExpanded, setChartExpanded] = useState(false);
+  const [chartTopic, setChartTopic] = useState<string | null>(null);
   const [clockTick, setClockTick] = useState(0);
   const [streamMenuTarget, setStreamMenuTarget] = useState<{
     messageId: string | null;
@@ -230,12 +235,20 @@ export function MessagePane({
     setIsScrolledAway(false);
     setDiffOpenIds({});
     setPinnedBaselineId(null);
+    setChartOpen(false);
+    setChartExpanded(false);
+    setChartTopic(null);
   }, [connection?.id]);
 
   const activeSubscription = useMemo(() => {
     if (topicSelection?.kind !== "entry") return undefined;
     return topicCatalog.subscriptions.find((s) => s.id === topicSelection.id);
   }, [topicCatalog.subscriptions, topicSelection]);
+
+  // Clear manual chart topic override when switching to a scoped subscription/folder.
+  useEffect(() => {
+    setChartTopic(null);
+  }, [topicSelection]);
 
   const activeFolder = useMemo(() => {
     if (topicSelection?.kind !== "folder") return undefined;
@@ -658,6 +671,14 @@ export function MessagePane({
             }
           },
         },
+        {
+          label: t("chart.chartThisTopic"),
+          icon: <LineChart size={14} aria-hidden="true" />,
+          onClick: () => {
+            setChartTopic(targetMsg.topic);
+            setChartOpen(true);
+          },
+        },
       );
       return items;
     }
@@ -673,6 +694,16 @@ export function MessagePane({
         ),
         isDisabled: filteredMessages.length === 0,
         onClick: handleToggleCollapseAll,
+      },
+      {
+        label: chartOpen ? t("chart.closeAction") : t("chart.openAction"),
+        icon: <LineChart size={14} aria-hidden="true" />,
+        onClick: () =>
+          setChartOpen((prev) => {
+            const next = !prev;
+            if (!next) setChartExpanded(false);
+            return next;
+          }),
       },
       {
         label: t("messages.exportFiltered"),
@@ -727,6 +758,7 @@ export function MessagePane({
     pinnedBaselineId,
     payloadFormat,
     allCollapsed,
+    chartOpen,
     isReceivePaused,
     publishOpen,
     clearActionLabel,
@@ -1064,6 +1096,19 @@ export function MessagePane({
           </Tooltip>
 
           <ToggleButton
+            label={t("chart.title")}
+            icon={<LineChart size={14} strokeWidth={1.7} aria-hidden="true" />}
+            size="sm"
+            isIconOnly
+            isPressed={chartOpen}
+            onPressedChange={(open) => {
+              setChartOpen(open);
+              if (!open) setChartExpanded(false);
+            }}
+            tooltip={t("chart.toggleTooltip")}
+          />
+
+          <ToggleButton
             label={publishOpen ? t("messages.hidePublish") : t("messages.openPublish")}
             icon={<Send size={14} strokeWidth={1.7} aria-hidden="true" />}
             size="sm"
@@ -1148,8 +1193,23 @@ export function MessagePane({
         </div>
       ) : null}
 
+      {chartOpen ? (
+        <MessageChartPanel
+          messages={filteredMessages}
+          selectedTopic={chartTopic}
+          onSelectTopic={setChartTopic}
+          isExpanded={chartExpanded}
+          onToggleExpanded={() => setChartExpanded((v) => !v)}
+          onClose={() => {
+            setChartOpen(false);
+            setChartExpanded(false);
+          }}
+        />
+      ) : null}
+
       {/* Middle Virtualized Message Stream with Delegated Context Menu */}
-      <div className="message-stream-context">
+      {!(chartOpen && chartExpanded) ? (
+        <div className="message-stream-context">
         <ContextMenu
           label={t("messages.contextMenuLabel")}
           className="explorer-context-menu"
@@ -1239,7 +1299,8 @@ export function MessagePane({
             </div>
           )}
         </ContextMenu>
-      </div>
+        </div>
+      ) : null}
 
       {/* Bottom Collapsible & Resizable Publish Drawer */}
       {publishOpen ? (

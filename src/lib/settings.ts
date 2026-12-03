@@ -1,3 +1,4 @@
+import { normalizeAppIconColor, type AppIconColor } from "./appIcon";
 import type { AppLocale } from "./i18n";
 
 export type Appearance = "system" | "light" | "dark";
@@ -9,6 +10,7 @@ export type NotificationPosition = "bottomEnd" | "bottomStart" | "topEnd" | "top
 export interface AppSettings {
   language: AppLocale;
   appearance: Appearance;
+  appIconColor: AppIconColor;
   animationsEnabled: boolean;
   uiFont: string;
   messageFont: string;
@@ -29,6 +31,7 @@ const LEGACY_APPEARANCE_KEY = "mqtt-pilot.appearance";
 export const DEFAULT_SETTINGS: AppSettings = {
   language: "zh-CN",
   appearance: "system",
+  appIconColor: "default",
   animationsEnabled: true,
   uiFont: "",
   messageFont: "",
@@ -89,6 +92,7 @@ export function loadSettings(): AppSettings {
         parsed.appearance === "light" || parsed.appearance === "dark" || parsed.appearance === "system"
           ? parsed.appearance
           : (legacyAppearance ?? DEFAULT_SETTINGS.appearance),
+      appIconColor: normalizeAppIconColor(parsed.appIconColor),
       animationsEnabled:
         typeof parsed.animationsEnabled === "boolean"
           ? parsed.animationsEnabled

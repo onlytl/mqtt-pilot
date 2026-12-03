@@ -56,6 +56,19 @@ func currentMainPage() *mygo.Page {
 	return win.Page()
 }
 
+func applyNativeAppIcon(pngBytes []byte) error {
+	var firstErr error
+	if win := currentMainWindow(); win != nil {
+		if err := win.SetIcon(pngBytes); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if err := mygo.App.Dock.SetIcon(pngBytes); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
+}
+
 func run() error {
 	mygo.App.SetName(appName)
 	mygo.App.WhenReady(openWindow)
@@ -180,6 +193,7 @@ func run() error {
 			}
 			return chosen, nil
 		},
+		SetAppIcon: applyNativeAppIcon,
 	})
 
 	mygo.Bind(connSvc)
@@ -211,6 +225,11 @@ func openWindow() {
 	mainWindowMu.Lock()
 	mainWindow = win
 	mainWindowMu.Unlock()
+
+	if pngBytes, err := workspace.RenderAppIconPNG("default", 256); err == nil {
+		_ = win.SetIcon(pngBytes)
+		_ = mygo.App.Dock.SetIcon(pngBytes)
+	}
 
 	if page := win.Page(); page != nil {
 		page.OnContextMenu(func(e *mygo.ContextMenuEvent) {

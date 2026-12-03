@@ -95,6 +95,74 @@ body,
   color: var(--color-text-primary);
 }
 
+.app-icon-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-style: solid;
+  border-width: 1px;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.app-icon-badge.is-sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.app-icon-badge.is-md {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.app-icon-badge.is-lg {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
+.app-icon-color-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.app-icon-color-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.app-icon-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-emphasized);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.app-icon-swatch:hover {
+  transform: scale(1.08);
+}
+
+.app-icon-swatch.is-selected {
+  box-shadow: 0 0 0 2px var(--color-background-surface), 0 0 0 3.5px var(--color-text-primary);
+}
+
+.app-icon-swatch:focus-visible {
+  outline: 2px solid var(--color-background-accent, #2f80ed);
+  outline-offset: 2px;
+}
+
 .workbench-brand h1 {
   margin: 0;
   font-size: 13px;
@@ -2678,4 +2746,552 @@ input[type="password"]::-ms-clear {
 
 .topic-color-option.is-selected {
   box-shadow: 0 0 0 2px var(--color-background-body), 0 0 0 3.5px var(--color-text-primary);
+}
+
+/* Message Numeric Time-Series Chart Panel */
+.chart-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 268px;
+  height: 268px;
+  min-height: 220px;
+  border-block-end: 1px solid var(--color-border);
+  background: var(--color-background-surface);
+  overflow: hidden;
+  animation: panelFadeSlideIn 140ms ease;
+}
+
+.chart-panel.is-expanded {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  border-block-end: 0;
+}
+
+.chart-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 38px;
+  height: 38px;
+  padding: 0 12px 0 14px;
+  border-block-end: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-background-muted) 52%, var(--color-background-surface));
+}
+
+.chart-panel-header-left,
+.chart-panel-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chart-header-icon {
+  color: var(--color-text-blue, #2563eb);
+  flex: none;
+}
+
+.chart-header-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.chart-topic-pill {
+  max-width: 280px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--color-neutral);
+  color: var(--color-text-primary);
+  font-family: var(--app-message-font);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-frames-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-background-blue);
+  color: var(--color-text-blue);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-field-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
+  background: color-mix(in srgb, var(--color-background-muted) 24%, var(--color-background-surface));
+}
+
+.chart-field-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.chart-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.chart-quick-btn:hover:not(:disabled) {
+  background: var(--color-overlay-hover);
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+}
+
+.chart-quick-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chart-prefix-tag {
+  max-width: 180px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--color-neutral);
+  color: var(--color-text-secondary);
+  font-family: var(--app-message-font);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-selected-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 54px;
+  overflow-y: auto;
+}
+
+.chart-chip-remove {
+  flex: none;
+  margin-inline-start: 1px;
+  opacity: 0.6;
+  transition: opacity 110ms ease;
+}
+
+.chart-field-chip:hover .chart-chip-remove {
+  opacity: 1;
+}
+
+.chart-metric-popover {
+  display: flex;
+  flex-direction: column;
+  max-height: 340px;
+  color: var(--color-text-primary);
+}
+
+.chart-metric-popover-search {
+  padding: 8px 8px 6px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.chart-metric-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.chart-metric-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.chart-metric-empty {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.chart-metric-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  padding-inline-end: 4px;
+  transition: background-color 100ms ease;
+}
+
+.chart-metric-row:hover {
+  background: var(--color-overlay-hover);
+}
+
+.chart-metric-row.is-selected {
+  background: color-mix(in srgb, var(--color-overlay-hover) 65%, transparent);
+}
+
+.chart-metric-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--color-text-primary);
+}
+
+.chart-metric-checkbox {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--color-border-emphasized);
+  background: var(--color-background-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.chart-metric-checkbox.is-checked {
+  background: var(--color-action-primary-background, #2563eb);
+  border-color: var(--color-action-primary-background, #2563eb);
+  color: #ffffff;
+}
+
+.chart-metric-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--app-message-font);
+}
+
+.chart-metric-val-group {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chart-metric-only-btn {
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  padding: 2px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: opacity 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.chart-metric-row:hover .chart-metric-only-btn,
+.chart-metric-row:focus-within .chart-metric-only-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chart-metric-only-btn:hover {
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+}
+
+.chart-field-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 110ms ease, border-color 110ms ease, background-color 110ms ease;
+}
+
+.chart-field-chip:hover {
+  opacity: 1;
+  background: var(--color-overlay-hover);
+}
+
+.chart-field-chip.is-selected {
+  opacity: 1;
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000000 6%, transparent);
+}
+
+.chart-field-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.chart-field-name {
+  font-family: var(--app-message-font);
+  font-weight: 500;
+}
+
+.chart-field-val {
+  font-family: var(--app-message-font);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-field-delta {
+  font-family: var(--app-message-font);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-field-delta.is-pos {
+  color: var(--color-text-green, #16a34a);
+}
+
+.chart-field-delta.is-neg {
+  color: var(--color-text-red, #e11d48);
+}
+
+.chart-stats-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-stats-strip strong {
+  font-family: var(--app-message-font);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.chart-svg-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  user-select: none;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.chart-grid-line {
+  stroke: var(--color-border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.7;
+}
+
+.chart-grid-line.is-vertical {
+  opacity: 0.45;
+}
+
+.chart-axis-text {
+  fill: var(--color-text-secondary);
+  font-family: var(--app-message-font);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-crosshair {
+  stroke: var(--color-text-secondary);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.75;
+}
+
+.chart-crosshair.is-pinned {
+  stroke-dasharray: none;
+  opacity: 0.95;
+}
+
+.chart-tooltip {
+  position: absolute;
+  top: 6px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 156px;
+  max-height: calc(100% - 12px);
+  overflow: hidden;
+  padding: 7px 9px;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--color-background-popover) 96%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, #000000 14%, transparent);
+  pointer-events: auto;
+  font-size: 11.5px;
+}
+
+.chart-tooltip.is-pinned {
+  border-color: var(--color-action-primary-background, var(--color-border-emphasized));
+}
+
+.chart-tooltip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-block-end: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.chart-tooltip-time {
+  font-family: var(--app-message-font);
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tooltip-hint {
+  font-size: 10px;
+  color: var(--color-text-secondary);
+  opacity: 0.78;
+  white-space: nowrap;
+}
+
+.chart-tooltip-unpin {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.chart-tooltip-unpin:hover {
+  background: var(--color-overlay-hover);
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+}
+
+.chart-tooltip-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-inline-end: 2px;
+}
+
+.chart-tooltip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chart-tooltip-rows.is-multi-col {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 3px 14px;
+}
+
+.chart-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-tooltip-name {
+  flex: 1 0 auto;
+  white-space: nowrap;
+  font-family: var(--app-message-font);
+  color: var(--color-text-secondary);
+}
+
+.chart-tooltip-val {
+  flex: none;
+  font-family: var(--app-message-font);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+
+.chart-empty,
+.chart-empty-inline {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.chart-single-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--color-neutral);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
 }

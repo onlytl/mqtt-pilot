@@ -7,6 +7,7 @@ import { isMyGo } from "mygo-runtime";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { buildAppIconSvgDataUri } from "./lib/appIcon";
 import { I18nProvider, SUPPORTED_LOCALES } from "./lib/i18n";
 import {
   loadSettings,
@@ -48,6 +49,23 @@ function ThemedWorkspace() {
     docEl.style.setProperty("--app-message-font", resolveMessageFontCss(settings.messageFont));
     docEl.lang = settings.language;
   }, [settings.animationsEnabled, settings.uiFont, settings.messageFont, settings.language]);
+
+  // Sync browser favicon and native desktop window/Dock icon when appIconColor changes.
+  useEffect(() => {
+    const iconUri = buildAppIconSvgDataUri(settings.appIconColor);
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      link.type = "image/svg+xml";
+      document.head.appendChild(link);
+    }
+    link.href = iconUri;
+
+    if (isMyGo()) {
+      void System.setAppIconColor(settings.appIconColor).catch(() => {});
+    }
+  }, [settings.appIconColor]);
 
   // Sync developer mode to Go runtime, handle F12/Ctrl+Shift+I, and guard web context menu.
   useEffect(() => {

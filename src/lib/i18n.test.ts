@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  APP_ICON_COLOR_OPTIONS,
+  buildAppIconSvgDataUri,
+  normalizeAppIconColor,
+} from "./appIcon";
 import { getLocaleMessages, translate, type I18nKey } from "./i18n";
 import { compileMessageQuery } from "./messageQuery";
 import { formatPublishVariableTooltip } from "./publishVariables";
@@ -42,5 +47,24 @@ describe("i18n completeness and interpolation", () => {
     expect(invalidQuery.ok).toBe(false);
     expect(invalidQuery.error).toBeTruthy();
     expect(/[\u4e00-\u9fff]/.test(invalidQuery.error!)).toBe(false);
+  });
+});
+
+describe("app icon presets and SVG generator", () => {
+  test("normalizes known and unknown icon colors", () => {
+    expect(normalizeAppIconColor("BLUE")).toBe("blue");
+    expect(normalizeAppIconColor(" invalid ")).toBe("default");
+    expect(normalizeAppIconColor(null)).toBe("default");
+  });
+
+  test("renders SVG data URIs containing matching preset colors", () => {
+    for (const preset of APP_ICON_COLOR_OPTIONS) {
+      const uri = buildAppIconSvgDataUri(preset.value);
+      expect(uri.startsWith("data:image/svg+xml,")).toBe(true);
+      const decoded = decodeURIComponent(uri.slice("data:image/svg+xml,".length));
+      expect(decoded).toContain(preset.bg);
+      expect(decoded).toContain(preset.border);
+      expect(decoded).toContain(preset.fg);
+    }
   });
 });

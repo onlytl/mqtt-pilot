@@ -2,9 +2,10 @@ import { Button } from "@astryxdesign/core/Button";
 import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { PanelLeftOpen, Radio, Settings } from "lucide-react";
+import { PanelLeftOpen, Settings } from "lucide-react";
 import { isMyGo, runtime } from "mygo-runtime";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppIcon } from "./components/AppIcon";
 import type { ConnectionDialogRequest } from "./components/ConnectionDialog";
 import { ConnectionSidebar, type CatalogNode } from "./components/ConnectionSidebar";
 import type { ExplorerSelection } from "./components/ExplorerTree";
@@ -1783,9 +1784,7 @@ export function App({
       <header className="workbench-titlebar">
         <div className="titlebar-left">
           <div className="workbench-brand">
-            <span className="brand-mark">
-              <Radio size={13} strokeWidth={2} aria-hidden="true" />
-            </span>
+            <AppIcon color={settings.appIconColor} size="sm" />
             <h1>{t("app.title")}</h1>
           </div>
         </div>

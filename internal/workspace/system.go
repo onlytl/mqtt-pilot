@@ -59,11 +59,12 @@ type SaveFilePicker func(ctx context.Context, title, defaultName, extension stri
 
 // DevToolsHooks provides native WebView inspector and OS file dialog callbacks owned by the app window layer.
 type DevToolsHooks struct {
-	Open     func()
-	Close    func()
-	Toggle   func()
-	IsOpen   func() bool
-	SaveFile SaveFilePicker
+	Open       func()
+	Close      func()
+	Toggle     func()
+	IsOpen     func() bool
+	SaveFile   SaveFilePicker
+	SetAppIcon func(pngBytes []byte) error
 }
 
 // System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls.
@@ -143,6 +144,18 @@ func (s *System) IsDevToolsOpen(_ context.Context) bool {
 		return false
 	}
 	return s.devHooks.IsOpen()
+}
+
+// SetAppIconColor renders the application icon in the chosen color preset and applies it to the native window/Dock.
+func (s *System) SetAppIconColor(_ context.Context, colorID string) error {
+	if s.devHooks == nil || s.devHooks.SetAppIcon == nil {
+		return nil
+	}
+	pngBytes, err := RenderAppIconPNG(colorID, 256)
+	if err != nil {
+		return err
+	}
+	return s.devHooks.SetAppIcon(pngBytes)
 }
 
 // SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy.

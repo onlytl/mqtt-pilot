@@ -247,6 +247,8 @@ export const System = {
   openDevTools: bind<[], void>("System.OpenDevTools", () => []),
   /** SaveTextFile prompts the user for a destination path and writes UTF-8 text content to disk. */
   saveTextFile: bind<[SaveFileRequest], SaveFileResult>("System.SaveTextFile", (req: SaveFileRequest) => [req]),
+  /** SetAppIconColor renders the application icon in the chosen color preset and applies it to the native window/Dock. */
+  setAppIconColor: bind<[string], void>("System.SetAppIconColor", (colorID: string) => [colorID]),
   /** SetDeveloperMode enables or disables developer tools access; disabling closes any open inspector. */
   setDeveloperMode: bind<[boolean], void>("System.SetDeveloperMode", (enabled: boolean) => [enabled]),
   /** SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy. */
