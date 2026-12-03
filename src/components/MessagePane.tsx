@@ -27,7 +27,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import type { ConnectionViewState } from "../lib/connectionViewState";
 import {
   collectFolderSubscriptions,
   formatBrokerEndpoint,
@@ -35,6 +36,7 @@ import {
   matchesTopicFilter,
 } from "../lib/mqttTopic";
 import type { DefaultMessageDisplay } from "../lib/settings";
+import { normalizeTopicColor, resolveMessageTopicColor } from "../lib/topicColors";
 import type {
   ConnectionStatus,
   MessageDirectionFilter,
@@ -56,6 +58,12 @@ interface MessagePaneProps {
   topicCatalog: SubscriptionCatalog;
   topicSelection: ExplorerSelection | null;
   onClearTopicSelection: () => void;
+  viewState: ConnectionViewState;
+  onViewStateChange: (
+    updater:
+      | Partial<ConnectionViewState>
+      | ((prev: ConnectionViewState) => ConnectionViewState),
+  ) => void;
   messages: MqttMessage[];
   onClearMessages: () => void;
   isReceivePaused: boolean;
@@ -87,6 +95,8 @@ export function MessagePane({
   topicCatalog,
   topicSelection,
   onClearTopicSelection,
+  viewState,
+  onViewStateChange,
   messages,
   onClearMessages,
   isReceivePaused,
@@ -103,17 +113,14 @@ export function MessagePane({
   onFillPublish,
 }: MessagePaneProps) {
   const showToast = useToast();
-  const [search, setSearch] = useState("");
+  const search = viewState.messageSearch;
   const deferredSearch = useDeferredValue(search);
-  const [directionFilter, setDirectionFilter] = useState<MessageDirectionFilter>("all");
-  const [payloadFormat, setPayloadFormat] = useState<PayloadFormat>("json");
+  const directionFilter = viewState.directionFilter;
+  const payloadFormat = viewState.payloadFormat;
+  const defaultCollapsed = viewState.defaultCollapsed ?? defaultMessageDisplay === "collapsed";
+  const collapseOverrides = viewState.collapseOverrides;
+  const expandedLongIds = viewState.expandedLongIds;
 
-  // Sticky global collapse default + per-message manual overrides.
-  const [defaultCollapsed, setDefaultCollapsed] = useState(
-    () => defaultMessageDisplay === "collapsed",
-  );
-  const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({});
-  const [expandedLongIds, setExpandedLongIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isScrolledAway, setIsScrolledAway] = useState(false);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
@@ -122,16 +129,19 @@ export function MessagePane({
     selectedText: string;
   }>({ messageId: null, selectedText: "" });
 
-  // Sync when the user changes the default message display setting.
+  // Sync only when the user explicitly changes the global default message display setting.
+  const prevDefaultDisplayRef = useRef(defaultMessageDisplay);
   useEffect(() => {
-    setDefaultCollapsed(defaultMessageDisplay === "collapsed");
-    setCollapseOverrides({});
-  }, [defaultMessageDisplay]);
+    if (prevDefaultDisplayRef.current === defaultMessageDisplay) return;
+    prevDefaultDisplayRef.current = defaultMessageDisplay;
+    onViewStateChange({
+      defaultCollapsed: defaultMessageDisplay === "collapsed",
+      collapseOverrides: {},
+    });
+  }, [defaultMessageDisplay, onViewStateChange]);
 
-  // Clear per-message UI overrides when switching connections.
+  // Reset transient scroll banner when switching connections while preserving remembered view state.
   useEffect(() => {
-    setCollapseOverrides({});
-    setExpandedLongIds({});
     setIsScrolledAway(false);
   }, [connection?.id]);
 
@@ -219,34 +229,48 @@ export function MessagePane({
 
   const handleToggleCollapseOne = useCallback(
     (id: string) => {
-      setCollapseOverrides((prev) => {
-        const current = prev[id] ?? defaultCollapsed;
+      onViewStateChange((prev) => {
+        const currentDefault = prev.defaultCollapsed ?? defaultMessageDisplay === "collapsed";
+        const current = prev.collapseOverrides[id] ?? currentDefault;
         const nextValue = !current;
-        if (nextValue === defaultCollapsed) {
-          if (!(id in prev)) return prev;
-          const copy = { ...prev };
+        if (nextValue === currentDefault) {
+          if (!(id in prev.collapseOverrides)) return prev;
+          const copy = { ...prev.collapseOverrides };
           delete copy[id];
-          return copy;
+          return { ...prev, collapseOverrides: copy };
         }
-        return { ...prev, [id]: nextValue };
+        return {
+          ...prev,
+          collapseOverrides: { ...prev.collapseOverrides, [id]: nextValue },
+        };
       });
     },
-    [defaultCollapsed],
+    [defaultMessageDisplay, onViewStateChange],
   );
 
-  const handleToggleLongExpand = useCallback((id: string) => {
-    setExpandedLongIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  }, []);
+  const handleToggleLongExpand = useCallback(
+    (id: string) => {
+      onViewStateChange((prev) => ({
+        ...prev,
+        expandedLongIds: {
+          ...prev.expandedLongIds,
+          [id]: !prev.expandedLongIds[id],
+        },
+      }));
+    },
+    [onViewStateChange],
+  );
 
   const handleToggleCollapseAll = useCallback(() => {
     const nextDefault = !allCollapsed;
-    setDefaultCollapsed(nextDefault);
-    setCollapseOverrides({});
-  }, [allCollapsed]);
+    onViewStateChange({
+      defaultCollapsed: nextDefault,
+      collapseOverrides: {},
+    });
+  }, [allCollapsed, onViewStateChange]);
 
   function resetFilters() {
-    setSearch("");
-    setDirectionFilter("all");
+    onViewStateChange({ messageSearch: "", directionFilter: "all" });
     onClearTopicSelection();
   }
 
@@ -273,9 +297,11 @@ export function MessagePane({
     (msg: MqttMessage) => {
       const isCollapsed = collapseOverrides[msg.id] ?? defaultCollapsed;
       const isLongExpanded = Boolean(expandedLongIds[msg.id]);
+      const topicColor = resolveMessageTopicColor(msg.topic, topicCatalog.subscriptions);
       return (
         <MessageCard
           msg={msg}
+          topicColor={topicColor}
           payloadFormat={payloadFormat}
           isCollapsed={isCollapsed}
           isLongExpanded={isLongExpanded}
@@ -291,6 +317,7 @@ export function MessagePane({
       collapseOverrides,
       defaultCollapsed,
       expandedLongIds,
+      topicCatalog.subscriptions,
       payloadFormat,
       copiedId,
       handleToggleCollapseOne,
@@ -365,7 +392,7 @@ export function MessagePane({
           icon: <Search size={14} aria-hidden="true" />,
           onClick: () => {
             if (!onFilterByTopic?.(targetMsg.topic)) {
-              setSearch(targetMsg.topic);
+              onViewStateChange({ messageSearch: targetMsg.topic });
             }
           },
         },
@@ -457,6 +484,12 @@ export function MessagePane({
         <div className="message-scope-info">
           {activeSubscription ? (
             <>
+              {normalizeTopicColor(activeSubscription.color) ? (
+                <span
+                  className={`topic-color-dot is-${normalizeTopicColor(activeSubscription.color)}`}
+                  aria-hidden="true"
+                />
+              ) : null}
               <Hash size={15} strokeWidth={1.8} className="scope-icon" aria-hidden="true" />
               <span className="scope-title scope-title-mono" title={activeSubscription.topicFilter}>
                 {activeSubscription.topicFilter}
@@ -534,7 +567,7 @@ export function MessagePane({
               placeholder="搜索主题或消息内容…"
               startIcon={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
               value={search}
-              onChange={setSearch}
+              onChange={(value) => onViewStateChange({ messageSearch: value })}
             />
           </div>
 
@@ -544,7 +577,7 @@ export function MessagePane({
             value={directionFilter}
             onChange={(value) => {
               if (value === "all" || value === "received" || value === "published") {
-                setDirectionFilter(value);
+                onViewStateChange({ directionFilter: value });
               }
             }}
           >
@@ -567,7 +600,7 @@ export function MessagePane({
                 value === "base64" ||
                 value === "hex"
               ) {
-                setPayloadFormat(value);
+                onViewStateChange({ payloadFormat: value });
               }
             }}
           />

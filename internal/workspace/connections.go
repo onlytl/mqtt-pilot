@@ -21,6 +21,7 @@ type ConnectionFolder struct {
 	ID       int64  `json:"id"`
 	ParentID int64  `json:"parentId"`
 	Name     string `json:"name"`
+	Position int    `json:"position"`
 }
 
 // Connection stores a broker profile. A zero FolderID places it at the root.
@@ -44,6 +45,15 @@ type Connection struct {
 	AutoReconnect   bool   `json:"autoReconnect"`
 	ReconnectPeriod int    `json:"reconnectPeriod"`
 	Notes           string `json:"notes"`
+	Position        int    `json:"position"`
+}
+
+// ReorderNodeRequest describes moving a folder or entry to a parent directory and ordering siblings.
+type ReorderNodeRequest struct {
+	Kind           string  `json:"kind"`
+	ID             int64   `json:"id"`
+	TargetParentID int64   `json:"targetParentId"`
+	OrderedIDs     []int64 `json:"orderedIds"`
 }
 
 // ConnectionCatalog is a consistent snapshot of the directories and broker profiles.
@@ -89,7 +99,7 @@ func (s *Connections) List(ctx context.Context) (ConnectionCatalog, error) {
 
 func listFolders(ctx context.Context, tx *sql.Tx) ([]ConnectionFolder, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(parent_id, 0), name
+		SELECT id, COALESCE(parent_id, 0), name, position
 		FROM connection_folders
 		ORDER BY position, name COLLATE NOCASE, id`)
 	if err != nil {
@@ -99,7 +109,7 @@ func listFolders(ctx context.Context, tx *sql.Tx) ([]ConnectionFolder, error) {
 	items := []ConnectionFolder{}
 	for rows.Next() {
 		var item ConnectionFolder
-		if err := rows.Scan(&item.ID, &item.ParentID, &item.Name); err != nil {
+		if err := rows.Scan(&item.ID, &item.ParentID, &item.Name, &item.Position); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -111,7 +121,7 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, COALESCE(folder_id, 0), name, broker_url, port, client_id, protocol_version,
 		       auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes
+		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes, position
 		FROM connections
 		ORDER BY position, name COLLATE NOCASE, id`)
 	if err != nil {
@@ -142,6 +152,7 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 			&autoReconnectInt,
 			&item.ReconnectPeriod,
 			&item.Notes,
+			&item.Position,
 		); err != nil {
 			return nil, err
 		}
@@ -160,8 +171,14 @@ func (s *Connections) SaveFolder(ctx context.Context, folder ConnectionFolder) (
 	}
 	if folder.ID == 0 {
 		err := s.db.QueryRowContext(ctx, `
-			INSERT INTO connection_folders (parent_id, name) VALUES (NULLIF(?, 0), ?) RETURNING id`,
-			folder.ParentID, folder.Name).Scan(&folder.ID)
+			INSERT INTO connection_folders (parent_id, name, position)
+			VALUES (
+				NULLIF(?, 0),
+				?,
+				COALESCE((SELECT MAX(position) + 1 FROM connection_folders WHERE COALESCE(parent_id, 0) = ?), 0)
+			)
+			RETURNING id, position`,
+			folder.ParentID, folder.Name, folder.ParentID).Scan(&folder.ID, &folder.Position)
 		if err != nil {
 			return ConnectionFolder{}, fmt.Errorf("save connection folder: %w", err)
 		}
@@ -178,7 +195,7 @@ func (s *Connections) SaveFolder(ctx context.Context, folder ConnectionFolder) (
 		)
 		UPDATE connection_folders SET parent_id = NULLIF(?, 0), name = ?
 		WHERE id = ? AND id NOT IN (SELECT id FROM ancestors WHERE id IS NOT NULL)
-		RETURNING id`, folder.ParentID, folder.ParentID, folder.Name, folder.ID).Scan(&folder.ID)
+		RETURNING id, position`, folder.ParentID, folder.ParentID, folder.Name, folder.ID).Scan(&folder.ID, &folder.Position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ConnectionFolder{}, errors.New("目录不存在，或目标目录位于当前目录内")
 	}
@@ -201,8 +218,11 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 	statement := `INSERT INTO connections (
 		folder_id, name, broker_url, port, client_id, protocol_version,
 		auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-		tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes
-	) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+		tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes, position
+	) VALUES (
+		NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		COALESCE((SELECT MAX(position) + 1 FROM connections WHERE COALESCE(folder_id, 0) = ?), 0)
+	) RETURNING id, position`
 	args := []any{
 		prepared.FolderID,
 		prepared.Name,
@@ -222,22 +242,202 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 		autoReconnectInt,
 		prepared.ReconnectPeriod,
 		prepared.Notes,
+		prepared.FolderID,
 	}
 	if prepared.ID != 0 {
 		statement = `UPDATE connections SET
 			folder_id = NULLIF(?, 0), name = ?, broker_url = ?, port = ?, client_id = ?, protocol_version = ?,
 			auth_type = ?, username = ?, password = ?, ca_cert_path = ?, client_cert_path = ?, client_key_path = ?,
 			tls_enabled = ?, keep_alive = ?, connect_timeout = ?, auto_reconnect = ?, reconnect_period = ?, notes = ?
-			WHERE id = ? RETURNING id`
-		args = append(args, prepared.ID)
+			WHERE id = ? RETURNING id, position`
+		args = []any{
+			prepared.FolderID,
+			prepared.Name,
+			prepared.BrokerURL,
+			prepared.Port,
+			prepared.ClientID,
+			prepared.ProtocolVersion,
+			prepared.AuthType,
+			prepared.Username,
+			prepared.Password,
+			prepared.CACertPath,
+			prepared.ClientCertPath,
+			prepared.ClientKeyPath,
+			tlsInt,
+			prepared.KeepAlive,
+			prepared.ConnectTimeout,
+			autoReconnectInt,
+			prepared.ReconnectPeriod,
+			prepared.Notes,
+			prepared.ID,
+		}
 	}
-	if err := s.db.QueryRowContext(ctx, statement, args...).Scan(&prepared.ID); err != nil {
+	if err := s.db.QueryRowContext(ctx, statement, args...).Scan(&prepared.ID, &prepared.Position); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Connection{}, errors.New("连接已不存在")
 		}
 		return Connection{}, fmt.Errorf("save broker connection: %w", err)
 	}
 	return prepared, nil
+}
+
+// Reorder moves a connection folder or connection profile into targetParentId and updates sibling positions.
+func (s *Connections) Reorder(ctx context.Context, req ReorderNodeRequest) error {
+	if req.ID <= 0 {
+		return errors.New("无效的排序节点")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin connection reorder tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	switch req.Kind {
+	case "folder":
+		var movedID int64
+		err := tx.QueryRowContext(ctx, `
+			WITH RECURSIVE ancestors(id) AS (
+				SELECT NULLIF(?, 0)
+				UNION
+				SELECT parent_id FROM connection_folders JOIN ancestors USING (id) WHERE parent_id IS NOT NULL
+			)
+			UPDATE connection_folders SET parent_id = NULLIF(?, 0)
+			WHERE id = ? AND id NOT IN (SELECT id FROM ancestors WHERE id IS NOT NULL)
+			RETURNING id`,
+			req.TargetParentID, req.TargetParentID, req.ID,
+		).Scan(&movedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("目录不存在，或目标目录位于当前目录内")
+		}
+		if err != nil {
+			return fmt.Errorf("move connection folder: %w", err)
+		}
+
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id FROM connection_folders
+			WHERE COALESCE(parent_id, 0) = ?
+			ORDER BY position, name COLLATE NOCASE, id`, req.TargetParentID)
+		if err != nil {
+			return fmt.Errorf("list connection folder siblings: %w", err)
+		}
+		siblings, err := scanInt64List(rows)
+		if err != nil {
+			return fmt.Errorf("scan connection folder siblings: %w", err)
+		}
+		if err := writeNormalizedPositions(ctx, tx, "connection_folders", mergeOrderedSiblingIDs(req.OrderedIDs, siblings)); err != nil {
+			return err
+		}
+
+	case "entry":
+		if req.TargetParentID != 0 {
+			var exists int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM connection_folders WHERE id = ?`, req.TargetParentID).Scan(&exists); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errors.New("目标目录不存在")
+				}
+				return fmt.Errorf("verify target connection folder: %w", err)
+			}
+		}
+		res, err := tx.ExecContext(ctx, `
+			UPDATE connections SET folder_id = NULLIF(?, 0) WHERE id = ?`,
+			req.TargetParentID, req.ID,
+		)
+		if err != nil {
+			return fmt.Errorf("move connection: %w", err)
+		}
+		affected, _ := res.RowsAffected()
+		if affected == 0 {
+			return errors.New("连接已不存在")
+		}
+
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id FROM connections
+			WHERE COALESCE(folder_id, 0) = ?
+			ORDER BY position, name COLLATE NOCASE, id`, req.TargetParentID)
+		if err != nil {
+			return fmt.Errorf("list connection siblings: %w", err)
+		}
+		siblings, err := scanInt64List(rows)
+		if err != nil {
+			return fmt.Errorf("scan connection siblings: %w", err)
+		}
+		if err := writeNormalizedPositions(ctx, tx, "connections", mergeOrderedSiblingIDs(req.OrderedIDs, siblings)); err != nil {
+			return err
+		}
+
+	default:
+		return errors.New("不支持的节点类型")
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit connection reorder: %w", err)
+	}
+	return nil
+}
+
+func scanInt64List(rows *sql.Rows) ([]int64, error) {
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func mergeOrderedSiblingIDs(ordered []int64, existing []int64) []int64 {
+	valid := make(map[int64]bool, len(existing))
+	for _, id := range existing {
+		valid[id] = true
+	}
+	seen := make(map[int64]bool, len(existing))
+	merged := make([]int64, 0, len(existing))
+	for _, id := range ordered {
+		if valid[id] && !seen[id] {
+			seen[id] = true
+			merged = append(merged, id)
+		}
+	}
+	for _, id := range existing {
+		if !seen[id] {
+			seen[id] = true
+			merged = append(merged, id)
+		}
+	}
+	return merged
+}
+
+func writeNormalizedPositions(ctx context.Context, tx *sql.Tx, table string, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var query string
+	switch table {
+	case "connection_folders":
+		query = `UPDATE connection_folders SET position = ? WHERE id = ?`
+	case "connections":
+		query = `UPDATE connections SET position = ? WHERE id = ?`
+	case "topic_folders":
+		query = `UPDATE topic_folders SET position = ? WHERE id = ?`
+	case "subscriptions":
+		query = `UPDATE subscriptions SET position = ? WHERE id = ?`
+	default:
+		return fmt.Errorf("invalid reorder table: %s", table)
+	}
+	stmt, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		return fmt.Errorf("prepare position update: %w", err)
+	}
+	defer stmt.Close()
+	for pos, id := range ids {
+		if _, err := stmt.ExecContext(ctx, pos, id); err != nil {
+			return fmt.Errorf("update %s position: %w", table, err)
+		}
+	}
+	return nil
 }
 
 // TestConnection tests reachability, TLS setup, and credentials for an unsaved or saved connection profile.

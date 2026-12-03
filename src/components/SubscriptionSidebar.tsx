@@ -2,9 +2,11 @@ import { Button } from "@astryxdesign/core/Button";
 import { ContextMenu } from "@astryxdesign/core/ContextMenu";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import {
+  Check,
   Copy,
   FolderPlus,
   Layers,
+  Palette,
   PanelLeftClose,
   PauseCircle,
   Pencil,
@@ -13,9 +15,11 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo } from "react";
 import { useI18n } from "../lib/i18n";
 import { collectFolderSubscriptions, isConcretePublishTopic, matchesTopicFilter } from "../lib/mqttTopic";
+import { normalizeTopicColor, TOPIC_COLOR_OPTIONS, type TopicColor } from "../lib/topicColors";
+import type { TreeReorderPlan } from "../lib/treeOrder";
 import type { MqttMessage } from "../lib/types";
 import type { Connection, Subscription, SubscriptionCatalog } from "../mygo";
 import {
@@ -31,11 +35,17 @@ interface SubscriptionSidebarProps {
   catalog: SubscriptionCatalog;
   status: "idle" | "loading" | "ready" | "error";
   selection: ExplorerSelection | null;
+  search: string;
+  onSearchChange: (value: string) => void;
+  collapsedFolderIds: readonly number[];
+  onToggleFolderExpanded: (folderId: number, expanded: boolean) => void;
+  onReorder: (plan: TreeReorderPlan) => void;
   messages: MqttMessage[];
   onSelectScope: (selection: ExplorerSelection | null) => void;
   onCreateFolder: (parentId?: number) => void;
   onCreateSubscription: (folderId?: number) => void;
   onToggleEnabled: (subscription: Subscription, enabled: boolean) => void;
+  onChangeColor: (subscription: Subscription, color: TopicColor) => void;
   onEdit: (node: TopicNode) => void;
   onDelete: (node: TopicNode) => void;
   onFillPublishTopic: (topic: string) => void;
@@ -49,11 +59,17 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   catalog,
   status,
   selection,
+  search,
+  onSearchChange,
+  collapsedFolderIds,
+  onToggleFolderExpanded,
+  onReorder,
   messages,
   onSelectScope,
   onCreateFolder,
   onCreateSubscription,
   onToggleEnabled,
+  onChangeColor,
   onEdit,
   onDelete,
   onFillPublishTopic,
@@ -61,8 +77,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   onRetry,
   onCollapse,
 }: SubscriptionSidebarProps) {
-  const { t } = useI18n();
-  const [search, setSearch] = useState("");
+  const { t, locale } = useI18n();
   const deferredMessages = useDeferredValue(messages);
   const ready = connection !== undefined && status === "ready";
 
@@ -113,7 +128,12 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
         </div>
       </div>
 
-      <ExplorerSearch label={t("topics.search")} value={search} onChange={setSearch} disabled={!ready} />
+      <ExplorerSearch
+        label={t("topics.search")}
+        value={search}
+        onChange={onSearchChange}
+        disabled={!ready}
+      />
 
       {ready ? (
         <div className="topic-all-wrapper">
@@ -169,6 +189,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
         {ready ? (
           <ExplorerTree
             label="订阅主题目录"
+            treeKey={`conn-${connection.id}`}
             folders={catalog.folders}
             entries={catalog.subscriptions}
             entryLabel={(subscription) => subscription.topicFilter}
@@ -181,13 +202,25 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
                   ? `已停用订阅`
                   : undefined;
             }}
-            entryClassName={(subscription) => (subscription.enabled ? undefined : "is-disabled-entry")}
-            entryStartContent={(subscription) => (
-              <StatusDot
-                variant={subscription.enabled ? "success" : "neutral"}
-                label={subscription.enabled ? "已启用" : "已停用"}
-              />
-            )}
+            entryClassName={(subscription) => {
+              const classes: string[] = [];
+              if (!subscription.enabled) classes.push("is-disabled-entry");
+              const color = normalizeTopicColor(subscription.color);
+              if (color) classes.push(`has-color-${color}`);
+              return classes.length > 0 ? classes.join(" ") : undefined;
+            }}
+            entryStartContent={(subscription) => {
+              const color = normalizeTopicColor(subscription.color);
+              return (
+                <span className="topic-start-indicators">
+                  <StatusDot
+                    variant={subscription.enabled ? "success" : "neutral"}
+                    label={subscription.enabled ? "已启用" : "已停用"}
+                  />
+                  {color ? <span className={`topic-color-dot is-${color}`} aria-hidden="true" /> : null}
+                </span>
+              );
+            }}
             entryMonospace
             entryEndContent={(subscription) => {
               const count = subMatchCounts.get(subscription.id) ?? 0;
@@ -205,6 +238,9 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
             }}
             search={search}
             selection={selection}
+            collapsedFolderIds={collapsedFolderIds}
+            onToggleFolderExpanded={onToggleFolderExpanded}
+            onReorder={onReorder}
             emptyLabel={t("topics.empty")}
             onSelect={(node) => onSelectScope({ kind: node.kind, id: node.item.id })}
             emptyActions={() => [
@@ -248,6 +284,7 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
               }
               const filter = node.item.topicFilter;
               const isEnabled = node.item.enabled;
+              const currentColor = normalizeTopicColor(node.item.color);
               const publishTopic = isConcretePublishTopic(filter)
                 ? filter
                 : filter.replace(/\/#$/, "/test").replace(/\+/g, "item");
@@ -260,6 +297,25 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
                     <PlayCircle size={14} aria-hidden="true" />
                   ),
                   onClick: () => onToggleEnabled(node.item, !isEnabled),
+                },
+                {
+                  label: "标签颜色",
+                  icon: <Palette size={14} aria-hidden="true" />,
+                  items: TOPIC_COLOR_OPTIONS.map((opt) => ({
+                    id: opt.value || "none",
+                    label: locale === "en-US" ? opt.enLabel : opt.label,
+                    icon: (
+                      <span
+                        className={`topic-color-swatch${opt.value ? ` is-${opt.value}` : " is-none"}`}
+                        aria-hidden="true"
+                      />
+                    ),
+                    endContent:
+                      currentColor === opt.value ? (
+                        <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+                      ) : undefined,
+                    onClick: () => onChangeColor(node.item, opt.value),
+                  })),
                 },
                 { type: "divider" as const },
                 {

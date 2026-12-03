@@ -8,6 +8,7 @@ import {
   formatJsonPayload,
   formatTimestamp,
 } from "../lib/mqttTopic";
+import type { TopicColor } from "../lib/topicColors";
 import type { MqttMessage, PayloadFormat } from "../lib/types";
 
 const PREVIEW_RAW_CHAR_LIMIT = 12 * 1024;
@@ -159,6 +160,7 @@ function getTokenClassName(type: JsonToken["type"]): string | undefined {
 interface MessageCardProps {
   msg: MqttMessage;
   payloadFormat: PayloadFormat;
+  topicColor?: TopicColor;
   isCollapsed: boolean;
   isLongExpanded: boolean;
   isCopied: boolean;
@@ -171,6 +173,7 @@ interface MessageCardProps {
 export const MessageCard = memo(function MessageCard({
   msg,
   payloadFormat,
+  topicColor,
   isCollapsed,
   isLongExpanded,
   isCopied,
@@ -229,6 +232,9 @@ export const MessageCard = memo(function MessageCard({
             {isReceived ? "接收" : "发布"}
           </span>
 
+          {topicColor ? (
+            <span className={`topic-color-dot is-${topicColor}`} aria-hidden="true" />
+          ) : null}
           <span className="message-topic" title={msg.topic}>
             {msg.topic}
           </span>

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import type { TreeReorderPlan } from "../lib/treeOrder";
 import type { ConnectionStatus } from "../lib/types";
 import type { Connection, ConnectionCatalog, ConnectionFolder } from "../mygo";
 import {
@@ -30,10 +31,13 @@ export type CatalogNode = ExplorerNode<ConnectionFolder, Connection>;
 interface ConnectionSidebarProps {
   catalog: ConnectionCatalog;
   selection: ExplorerSelection | null;
+  collapsedFolderIds: readonly number[];
   status: "loading" | "ready" | "error";
   connectionStates: Record<number, ConnectionStatus>;
   appearanceLabel: string;
   onSelect: (node: CatalogNode) => void;
+  onToggleFolderExpanded: (folderId: number, expanded: boolean) => void;
+  onReorder: (plan: TreeReorderPlan) => void;
   onToggleConnect: (connection: Connection) => void;
   onEdit: (node: CatalogNode) => void;
   onDelete: (node: CatalogNode) => void;
@@ -48,10 +52,13 @@ interface ConnectionSidebarProps {
 export const ConnectionSidebar = memo(function ConnectionSidebar({
   catalog,
   selection,
+  collapsedFolderIds,
   status,
   connectionStates,
   appearanceLabel,
   onSelect,
+  onToggleFolderExpanded,
+  onReorder,
   onToggleConnect,
   onEdit,
   onDelete,
@@ -165,6 +172,9 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
             }}
             search={search}
             selection={selection}
+            collapsedFolderIds={collapsedFolderIds}
+            onToggleFolderExpanded={onToggleFolderExpanded}
+            onReorder={onReorder}
             emptyLabel={t("connections.empty")}
             onSelect={onSelect}
             emptyActions={() => [

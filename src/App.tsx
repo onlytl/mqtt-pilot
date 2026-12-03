@@ -13,6 +13,14 @@ import { MessagePane } from "./components/MessagePane";
 import type { SubscriptionDialogRequest } from "./components/SubscriptionDialog";
 import { SubscriptionSidebar } from "./components/SubscriptionSidebar";
 import { WindowControls } from "./components/WindowControls";
+import {
+  DEFAULT_CONNECTION_VIEW_STATE,
+  loadAllConnectionViewStates,
+  loadCollapsedConnectionFolders,
+  saveAllConnectionViewStates,
+  saveCollapsedConnectionFolders,
+  type ConnectionViewState,
+} from "./lib/connectionViewState";
 import { useI18n } from "./lib/i18n";
 import {
   collectFolderSubscriptions,
@@ -23,6 +31,8 @@ import {
 } from "./lib/mqttTopic";
 import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
 import type { AppSettings } from "./lib/settings";
+import { normalizeTopicColor, type TopicColor } from "./lib/topicColors";
+import { applyLocalTreeReorder, type TreeReorderPlan } from "./lib/treeOrder";
 import type { ConnectionStatus, MqttMessage, PublishDraft } from "./lib/types";
 import {
   Connections,
@@ -153,8 +163,21 @@ export function App({
   const [topicCatalog, setTopicCatalog] = useState<SubscriptionCatalog>(emptySubscriptionCatalog);
   const [topicStatus, setTopicStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [topicRevision, setTopicRevision] = useState(0);
-  const [topicSelection, setTopicSelection] = useState<ExplorerSelection | null>(null);
+  const [viewStatesByConn, setViewStatesByConn] = useState<Record<number, ConnectionViewState>>(() =>
+    loadAllConnectionViewStates(),
+  );
+  const [collapsedConnFolderIds, setCollapsedConnFolderIds] = useState<number[]>(() =>
+    loadCollapsedConnectionFolders(),
+  );
   const [subDialog, setSubDialog] = useState<SubscriptionDialogRequest | null>(null);
+
+  useEffect(() => {
+    saveAllConnectionViewStates(viewStatesByConn);
+  }, [viewStatesByConn]);
+
+  useEffect(() => {
+    saveCollapsedConnectionFolders(collapsedConnFolderIds);
+  }, [collapsedConnFolderIds]);
 
   // Publish & Settings state
   const [publishDraft, setPublishDraft] = useState<PublishDraft>(defaultPublishDraft);
@@ -297,10 +320,135 @@ export function App({
 
   const selectedConnectionId = selectedConnection?.id;
 
-  // Reset topic selection when switching connections
+  const activeViewState = useMemo(
+    () =>
+      selectedConnectionId !== undefined
+        ? (viewStatesByConn[selectedConnectionId] ?? DEFAULT_CONNECTION_VIEW_STATE)
+        : DEFAULT_CONNECTION_VIEW_STATE,
+    [selectedConnectionId, viewStatesByConn],
+  );
+
+  const topicSelection = activeViewState.topicSelection;
+
+  const updateActiveViewState = useCallback(
+    (
+      updater:
+        | Partial<ConnectionViewState>
+        | ((prev: ConnectionViewState) => ConnectionViewState),
+    ) => {
+      if (selectedConnectionId === undefined) return;
+      setViewStatesByConn((prev) => {
+        const current = prev[selectedConnectionId] ?? DEFAULT_CONNECTION_VIEW_STATE;
+        const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
+        if (next === current) return prev;
+        return { ...prev, [selectedConnectionId]: next };
+      });
+    },
+    [selectedConnectionId],
+  );
+
+  const setTopicSelectionForConn = useCallback(
+    (
+      connId: number,
+      updater:
+        | ExplorerSelection
+        | null
+        | ((current: ExplorerSelection | null) => ExplorerSelection | null),
+    ) => {
+      setViewStatesByConn((prev) => {
+        const current = prev[connId] ?? DEFAULT_CONNECTION_VIEW_STATE;
+        const nextSelection =
+          typeof updater === "function" ? updater(current.topicSelection) : updater;
+        if (nextSelection === current.topicSelection) return prev;
+        return {
+          ...prev,
+          [connId]: {
+            ...current,
+            topicSelection: nextSelection,
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const handleToggleConnFolderExpanded = useCallback((folderId: number, expanded: boolean) => {
+    setCollapsedConnFolderIds((prev) => {
+      const has = prev.includes(folderId);
+      if (expanded) return has ? prev.filter((id) => id !== folderId) : prev;
+      return has ? prev : [...prev, folderId];
+    });
+  }, []);
+
+  const handleToggleTopicFolderExpanded = useCallback(
+    (folderId: number, expanded: boolean) => {
+      updateActiveViewState((prev) => {
+        const has = prev.collapsedTopicFolderIds.includes(folderId);
+        const nextCollapsed = expanded
+          ? has
+            ? prev.collapsedTopicFolderIds.filter((id) => id !== folderId)
+            : prev.collapsedTopicFolderIds
+          : has
+            ? prev.collapsedTopicFolderIds
+            : [...prev.collapsedTopicFolderIds, folderId];
+        if (nextCollapsed === prev.collapsedTopicFolderIds) return prev;
+        return { ...prev, collapsedTopicFolderIds: nextCollapsed };
+      });
+    },
+    [updateActiveViewState],
+  );
+
+  // Prune stale collapsed connection folder IDs once the connection catalog is ready.
   useEffect(() => {
-    setTopicSelection(null);
-  }, [selectedConnectionId]);
+    if (connStatus !== "ready") return;
+    const validIds = new Set(catalog.folders.map((folder) => folder.id));
+    setCollapsedConnFolderIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [connStatus, catalog.folders]);
+
+  // Prune stale topic selection and collapsed topic folders once the subscription catalog is ready.
+  useEffect(() => {
+    if (selectedConnectionId === undefined || topicStatus !== "ready") return;
+    setViewStatesByConn((prev) => {
+      const current = prev[selectedConnectionId];
+      if (!current) return prev;
+
+      let nextSelection = current.topicSelection;
+      if (nextSelection?.kind === "entry") {
+        if (!topicCatalog.subscriptions.some((sub) => sub.id === nextSelection!.id)) {
+          nextSelection = null;
+        }
+      } else if (nextSelection?.kind === "folder") {
+        if (!topicCatalog.folders.some((folder) => folder.id === nextSelection!.id)) {
+          nextSelection = null;
+        }
+      }
+
+      const validFolderIds = new Set(topicCatalog.folders.map((folder) => folder.id));
+      const filteredCollapsed = current.collapsedTopicFolderIds.filter((id) =>
+        validFolderIds.has(id),
+      );
+      const collapsedChanged =
+        filteredCollapsed.length !== current.collapsedTopicFolderIds.length;
+
+      if (nextSelection === current.topicSelection && !collapsedChanged) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        [selectedConnectionId]: {
+          ...current,
+          topicSelection: nextSelection,
+          collapsedTopicFolderIds: collapsedChanged
+            ? filteredCollapsed
+            : current.collapsedTopicFolderIds,
+        },
+      };
+    });
+  }, [selectedConnectionId, topicStatus, topicCatalog.folders, topicCatalog.subscriptions]);
 
   // Load persisted messages when switching connections in desktop runtime
   useEffect(() => {
@@ -403,7 +551,7 @@ export function App({
 
   const createConnFolder = useCallback(
     (parentId = currentConnFolder) => {
-      openConnEdit({ kind: "folder", item: { id: 0, parentId, name: "" } });
+      openConnEdit({ kind: "folder", item: { id: 0, parentId, name: "", position: 0 } });
     },
     [currentConnFolder, openConnEdit],
   );
@@ -432,6 +580,7 @@ export function App({
           autoReconnect: true,
           reconnectPeriod: 4,
           notes: "",
+          position: 0,
         },
       });
     },
@@ -445,7 +594,7 @@ export function App({
         mode: "edit",
         node: {
           kind: "folder",
-          item: { id: 0, connectionId: selectedConnectionId, parentId, name: "" },
+          item: { id: 0, connectionId: selectedConnectionId, parentId, name: "", position: 0 },
         },
       });
     },
@@ -467,6 +616,8 @@ export function App({
             qos: 0,
             alias: "",
             enabled: true,
+            color: "",
+            position: 0,
           },
         },
       });
@@ -588,7 +739,7 @@ export function App({
               },
             };
           });
-          setTopicSelection({ kind: "folder", id: saved.id });
+          setTopicSelectionForConn(connId, { kind: "folder", id: saved.id });
         } else {
           const topicFilter = node.item.topicFilter.trim();
           if (!topicFilter) throw new Error("请输入有效的 MQTT 主题过滤器");
@@ -611,7 +762,7 @@ export function App({
               },
             };
           });
-          setTopicSelection({ kind: "entry", id: saved.id });
+          setTopicSelectionForConn(connId, { kind: "entry", id: saved.id });
         }
       } else {
         setPreviewSubsByConn((prev) => {
@@ -638,7 +789,7 @@ export function App({
             },
           };
         });
-        setTopicSelection((current) => {
+        setTopicSelectionForConn(connId, (current) => {
           if (current?.kind !== node.kind || current.id !== node.item.id) return current;
           return node.kind === "folder" && node.item.parentId !== 0
             ? { kind: "folder", id: node.item.parentId }
@@ -649,19 +800,20 @@ export function App({
       return;
     }
 
+    const connId = node.item.connectionId;
     if (mode === "edit") {
       const saved =
         node.kind === "folder"
           ? await Subscriptions.saveFolder(node.item)
           : await Subscriptions.saveSubscription(node.item);
-      setTopicSelection({ kind: node.kind, id: saved.id });
+      setTopicSelectionForConn(connId, { kind: node.kind, id: saved.id });
     } else {
       if (node.kind === "folder") {
-        await Subscriptions.deleteFolder(node.item.connectionId, node.item.id);
+        await Subscriptions.deleteFolder(connId, node.item.id);
       } else {
-        await Subscriptions.deleteSubscription(node.item.connectionId, node.item.id);
+        await Subscriptions.deleteSubscription(connId, node.item.id);
       }
-      setTopicSelection((current) => {
+      setTopicSelectionForConn(connId, (current) => {
         if (current?.kind !== node.kind || current.id !== node.item.id) return current;
         return node.kind === "folder" && node.item.parentId !== 0
           ? { kind: "folder", id: node.item.parentId }
@@ -709,6 +861,131 @@ export function App({
       });
     }
   }
+
+  const handleChangeSubscriptionColor = useCallback(
+    async (sub: Subscription, color: TopicColor) => {
+      const normalized = normalizeTopicColor(color);
+      const previousTopicCatalog = topicCatalog;
+
+      if (!hasRuntime) {
+        setPreviewSubsByConn((prev) => {
+          const current = prev[sub.connectionId] ?? emptySubscriptionCatalog;
+          return {
+            ...prev,
+            [sub.connectionId]: {
+              ...current,
+              subscriptions: current.subscriptions.map((item) =>
+                item.id === sub.id ? { ...item, color: normalized } : item,
+              ),
+            },
+          };
+        });
+        return;
+      }
+
+      setTopicCatalog((prev) => ({
+        ...prev,
+        subscriptions: prev.subscriptions.map((item) =>
+          item.id === sub.id ? { ...item, color: normalized } : item,
+        ),
+      }));
+
+      try {
+        await Subscriptions.setSubscriptionColor(sub.connectionId, sub.id, normalized);
+      } catch (err) {
+        setTopicCatalog(previousTopicCatalog);
+        showToast({
+          body: err instanceof Error ? err.message : "更新订阅标签颜色失败",
+          type: "error",
+          uniqueID: `sub-color-err-${sub.id}`,
+        });
+      }
+    },
+    [hasRuntime, showToast, topicCatalog],
+  );
+
+  const handleReorderConnections = useCallback(
+    async (plan: TreeReorderPlan) => {
+      const previousCatalog = catalog;
+      const reordered = applyLocalTreeReorder(catalog.folders, catalog.connections, plan);
+      setCatalog({ folders: reordered.folders, connections: reordered.entries });
+
+      if (plan.targetParentId > 0) {
+        setCollapsedConnFolderIds((prev) =>
+          prev.includes(plan.targetParentId)
+            ? prev.filter((id) => id !== plan.targetParentId)
+            : prev,
+        );
+      }
+
+      if (!hasRuntime) return;
+      try {
+        await Connections.reorder(plan);
+      } catch (err) {
+        setCatalog(previousCatalog);
+        showToast({
+          body: err instanceof Error ? err.message : "保存连接排序失败",
+          type: "error",
+          uniqueID: "conn-reorder-err",
+        });
+      }
+    },
+    [catalog, hasRuntime, showToast],
+  );
+
+  const handleReorderSubscriptions = useCallback(
+    async (plan: TreeReorderPlan) => {
+      if (selectedConnectionId === undefined) return;
+      const connId = selectedConnectionId;
+      const previousTopicCatalog = topicCatalog;
+      const reordered = applyLocalTreeReorder(
+        topicCatalog.folders,
+        topicCatalog.subscriptions,
+        plan,
+      );
+      const nextSubCatalog: SubscriptionCatalog = {
+        folders: reordered.folders,
+        subscriptions: reordered.entries,
+      };
+
+      setTopicCatalog(nextSubCatalog);
+      if (!hasRuntime) {
+        setPreviewSubsByConn((prev) => ({
+          ...prev,
+          [connId]: nextSubCatalog,
+        }));
+      }
+
+      if (plan.targetParentId > 0) {
+        setViewStatesByConn((prev) => {
+          const current = prev[connId] ?? DEFAULT_CONNECTION_VIEW_STATE;
+          if (!current.collapsedTopicFolderIds.includes(plan.targetParentId)) return prev;
+          return {
+            ...prev,
+            [connId]: {
+              ...current,
+              collapsedTopicFolderIds: current.collapsedTopicFolderIds.filter(
+                (id) => id !== plan.targetParentId,
+              ),
+            },
+          };
+        });
+      }
+
+      if (!hasRuntime) return;
+      try {
+        await Subscriptions.reorder(connId, plan);
+      } catch (err) {
+        setTopicCatalog(previousTopicCatalog);
+        showToast({
+          body: err instanceof Error ? err.message : "保存主题排序失败",
+          type: "error",
+          uniqueID: "sub-reorder-err",
+        });
+      }
+    },
+    [hasRuntime, selectedConnectionId, showToast, topicCatalog],
+  );
 
   const handleToggleConnect = useCallback(
     async (conn: Connection) => {
@@ -781,7 +1058,7 @@ export function App({
 
   const handleSelectTopicScope = useCallback(
     (next: ExplorerSelection | null) => {
-      setTopicSelection(next);
+      updateActiveViewState({ topicSelection: next });
       if (next?.kind === "entry") {
         const sub = topicCatalog.subscriptions.find((item) => item.id === next.id);
         if (sub && isConcretePublishTopic(sub.topicFilter) && publishDraft.topic.trim() === "") {
@@ -789,7 +1066,7 @@ export function App({
         }
       }
     },
-    [topicCatalog.subscriptions, publishDraft.topic],
+    [updateActiveViewState, topicCatalog.subscriptions, publishDraft.topic],
   );
 
   const handleFillPublish = useCallback(
@@ -948,12 +1225,12 @@ export function App({
     (topic: string): boolean => {
       const exactSub = topicCatalog.subscriptions.find((sub) => sub.topicFilter === topic);
       if (exactSub) {
-        setTopicSelection({ kind: "entry", id: exactSub.id });
+        updateActiveViewState({ topicSelection: { kind: "entry", id: exactSub.id } });
         return true;
       }
       return false;
     },
-    [topicCatalog.subscriptions],
+    [topicCatalog.subscriptions, updateActiveViewState],
   );
 
   function handlePreviewExport(): string {
@@ -979,7 +1256,7 @@ export function App({
 
   function handlePreviewImport(rawJSON: string) {
     const parsed = JSON.parse(rawJSON) as {
-      connectionFolders?: { id: number; parentId: number; name: string }[];
+      connectionFolders?: { id: number; parentId: number; name: string; position?: number }[];
       connections?: Connection[];
       topicFolders?: TopicFolder[];
       subscriptions?: Subscription[];
@@ -988,13 +1265,23 @@ export function App({
     const newFolders = (parsed.connectionFolders ?? []).map((f) => {
       const id = nextId();
       folderMap.set(f.id, id);
-      return { ...f, id, parentId: f.parentId ? (folderMap.get(f.parentId) ?? 0) : 0 };
+      return {
+        ...f,
+        id,
+        parentId: f.parentId ? (folderMap.get(f.parentId) ?? 0) : 0,
+        position: f.position ?? 0,
+      };
     });
     const connMap = new Map<number, number>();
     const newConns = (parsed.connections ?? []).map((c) => {
       const id = nextId();
       connMap.set(c.id, id);
-      return { ...c, id, folderId: c.folderId ? (folderMap.get(c.folderId) ?? 0) : 0 };
+      return {
+        ...c,
+        id,
+        folderId: c.folderId ? (folderMap.get(c.folderId) ?? 0) : 0,
+        position: c.position ?? 0,
+      };
     });
     setCatalog((prev) => ({
       folders: [...prev.folders, ...newFolders],
@@ -1014,6 +1301,7 @@ export function App({
         id,
         connectionId: cid,
         parentId: tf.parentId ? (tfMap.get(tf.parentId) ?? 0) : 0,
+        position: tf.position ?? 0,
       });
     }
     let subCount = 0;
@@ -1028,6 +1316,8 @@ export function App({
         folderId: sub.folderId ? (tfMap.get(sub.folderId) ?? 0) : 0,
         alias: sub.alias ?? "",
         enabled: sub.enabled ?? true,
+        color: normalizeTopicColor(sub.color),
+        position: sub.position ?? 0,
       });
       subCount += 1;
     }
@@ -1082,6 +1372,9 @@ export function App({
                   <ConnectionSidebar
                     catalog={catalog}
                     selection={selection}
+                    collapsedFolderIds={collapsedConnFolderIds}
+                    onToggleFolderExpanded={handleToggleConnFolderExpanded}
+                    onReorder={(plan) => void handleReorderConnections(plan)}
                     status={connStatus}
                     connectionStates={connectionStates}
                     appearanceLabel={appearanceLabel}
@@ -1160,11 +1453,17 @@ export function App({
                           catalog={topicCatalog}
                           status={topicStatus}
                           selection={topicSelection}
+                          search={activeViewState.topicSearch}
+                          onSearchChange={(topicSearch) => updateActiveViewState({ topicSearch })}
+                          collapsedFolderIds={activeViewState.collapsedTopicFolderIds}
+                          onToggleFolderExpanded={handleToggleTopicFolderExpanded}
+                          onReorder={(plan) => void handleReorderSubscriptions(plan)}
                           messages={activeMessages}
                           onSelectScope={handleSelectTopicScope}
                           onCreateFolder={createTopicFolder}
                           onCreateSubscription={createSubscription}
                           onToggleEnabled={(sub, enabled) => void handleToggleSubscriptionEnabled(sub, enabled)}
+                          onChangeColor={(sub, color) => void handleChangeSubscriptionColor(sub, color)}
                           onEdit={(node) => setSubDialog({ mode: "edit", node })}
                           onDelete={(node) => setSubDialog({ mode: "delete", node })}
                           onFillPublishTopic={handleFillPublishTopic}
@@ -1210,7 +1509,9 @@ export function App({
                       onCreateConnection={() => createConnection(0)}
                       topicCatalog={topicCatalog}
                       topicSelection={topicSelection}
-                      onClearTopicSelection={() => setTopicSelection(null)}
+                      onClearTopicSelection={() => updateActiveViewState({ topicSelection: null })}
+                      viewState={activeViewState}
+                      onViewStateChange={updateActiveViewState}
                       messages={activeMessages}
                       onClearMessages={() => void handleClearMessages()}
                       isReceivePaused={isReceivePaused}

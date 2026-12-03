@@ -5,23 +5,44 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { TreeList, type TreeListItemData } from "@astryxdesign/core/TreeList";
 import { Folder, FolderOpen, Search, type LucideIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  computeTreeDrop,
+  type TreeDropPosition,
+  type TreeDropTarget,
+  type TreeReorderPlan,
+} from "../lib/treeOrder";
 
 interface FolderItem {
   id: number;
   parentId: number;
   name: string;
+  position: number;
 }
 
 interface LeafItem {
   id: number;
   folderId: number;
+  position: number;
 }
 
 export type ExplorerNode<F, E> = { kind: "folder"; item: F } | { kind: "entry"; item: E };
 export type ExplorerSelection = { kind: "folder" | "entry"; id: number };
 
 type MenuTarget<F, E> = { kind: "node"; node: ExplorerNode<F, E> } | { kind: "empty" } | null;
+
+interface ActiveDragState {
+  dragKind: "folder" | "entry";
+  dragId: number;
+  dragTreeId: string;
+  label: string;
+  clientX: number;
+  clientY: number;
+  dropTreeId: string | null;
+  dropPosition: TreeDropPosition | null;
+  dropRoot: boolean;
+  plan: TreeReorderPlan | null;
+}
 
 function groupByParent<T>(items: T[], parent: (item: T) => number) {
   const groups = new Map<number, T[]>();
@@ -108,6 +129,7 @@ export function ExplorerSearch({
 
 interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
   label: string;
+  treeKey?: string;
   folders: F[];
   entries: E[];
   entryLabel: (entry: E) => string;
@@ -121,6 +143,9 @@ interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
   entryMonospace?: boolean;
   search: string;
   selection: ExplorerSelection | null;
+  collapsedFolderIds?: readonly number[];
+  onToggleFolderExpanded?: (folderId: number, expanded: boolean) => void;
+  onReorder?: (plan: TreeReorderPlan) => void;
   emptyLabel: string;
   isDisabled?: boolean;
   onSelect: (node: ExplorerNode<F, E>) => void;
@@ -130,6 +155,7 @@ interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
 
 export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   label,
+  treeKey,
   folders,
   entries,
   entryLabel,
@@ -143,6 +169,9 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   entryMonospace = false,
   search,
   selection,
+  collapsedFolderIds = [],
+  onToggleFolderExpanded,
+  onReorder,
   emptyLabel,
   isDisabled = false,
   onSelect,
@@ -150,10 +179,36 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   emptyActions,
 }: ExplorerTreeProps<F, E>) {
   const [menuTarget, setMenuTarget] = useState<MenuTarget<F, E>>(null);
+  const [dragState, setDragState] = useState<ActiveDragState | null>(null);
+
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const suppressNextClickRef = useRef(false);
+  const foldersRef = useRef(folders);
+  const entriesRef = useRef(entries);
+  const onReorderRef = useRef(onReorder);
+  foldersRef.current = folders;
+  entriesRef.current = entries;
+  onReorderRef.current = onReorder;
+
   const query = search.trim().toLowerCase();
+  const canDrag = Boolean(onReorder) && query === "" && !isDisabled;
+
+  const collapsedSet = useMemo(() => new Set(collapsedFolderIds), [collapsedFolderIds]);
+
   const folderGroups = groupByParent(folders, (folder) => folder.parentId);
   const entryGroups = groupByParent(entries, (entry) => entry.folderId);
   const nodesById = new Map<string, ExplorerNode<F, E>>();
+
+  useEffect(() => {
+    if (!dragState) {
+      document.body.classList.remove("is-tree-dragging");
+      return;
+    }
+    document.body.classList.add("is-tree-dragging");
+    return () => {
+      document.body.classList.remove("is-tree-dragging");
+    };
+  }, [dragState]);
 
   function row(node: ExplorerNode<F, E>, name: string): TreeListItemData {
     const { kind, item } = node;
@@ -179,7 +234,18 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
       </Text>
     );
 
-    const extraClass = kind === "entry" ? entryClassName?.(item) : undefined;
+    const classes = ["explorer-row"];
+    if (kind === "entry") {
+      const custom = entryClassName?.(item);
+      if (custom) classes.push(custom);
+    }
+    if (dragState?.dragTreeId === id) {
+      classes.push("is-drag-source");
+    }
+    if (dragState?.dropTreeId === id && dragState.dropPosition) {
+      classes.push(`is-drop-${dragState.dropPosition}`);
+    }
+
     return {
       id,
       label: tooltipText ? (
@@ -191,9 +257,12 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
       ),
       startContent,
       endContent,
-      className: extraClass ? `explorer-row ${extraClass}` : "explorer-row",
+      className: classes.join(" "),
       isSelected: selection?.kind === kind && selection.id === item.id,
-      onClick: () => onSelect(node),
+      onClick: () => {
+        if (suppressNextClickRef.current) return;
+        onSelect(node);
+      },
     };
   }
 
@@ -207,7 +276,7 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
         result.push({
           ...row({ kind: "folder", item: folder }, folder.name),
           children: nested,
-          isExpanded: true,
+          isExpanded: query !== "" ? true : !collapsedSet.has(folder.id),
         });
       }
     }
@@ -219,9 +288,161 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
     return result;
   }
 
-  function nodeAt(target: EventTarget) {
+  function nodeAt(target: EventTarget | null) {
     const rowElement = target instanceof Element ? target.closest<HTMLElement>("[data-tree-id]") : null;
     return { rowElement, node: nodesById.get(rowElement?.dataset.treeId ?? "") };
+  }
+
+  function handlePointerDownCapture(event: React.PointerEvent<HTMLDivElement>) {
+    if (!canDrag || event.button !== 0) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (!targetEl || targetEl.closest("button[aria-expanded]")) return;
+
+    const { node } = nodeAt(event.target);
+    if (!node) return;
+
+    const dragKind = node.kind;
+    const dragId = node.item.id;
+    const dragTreeId = `${dragKind}-${dragId}`;
+    const nodeLabel = dragKind === "folder" ? node.item.name : entryLabel(node.item);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let started = false;
+    let latestState: ActiveDragState | null = null;
+
+    const updateHit = (clientX: number, clientY: number) => {
+      const hitEl = document.elementFromPoint(clientX, clientY);
+      const canvas = canvasRef.current;
+
+      let target: TreeDropTarget | null = null;
+      let position: TreeDropPosition = "inside";
+      let dropTreeId: string | null = null;
+      let dropRoot = false;
+
+      if (hitEl && canvas?.contains(hitEl)) {
+        const rowWrapper = hitEl.closest<HTMLElement>(".explorer-row");
+        const treeItemEl = (rowWrapper ?? hitEl).closest<HTMLElement>("[data-tree-id]");
+        const hitTreeId = treeItemEl?.dataset.treeId ?? "";
+
+        if (rowWrapper && hitTreeId && (hitTreeId.startsWith("folder-") || hitTreeId.startsWith("entry-"))) {
+          const isFolderTarget = hitTreeId.startsWith("folder-");
+          const hitId = Number(hitTreeId.slice(hitTreeId.indexOf("-") + 1));
+          const rect = rowWrapper.getBoundingClientRect();
+          const relY = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+
+          if (isFolderTarget) {
+            if (relY < 0.28) position = "before";
+            else if (relY > 0.72) position = "after";
+            else position = "inside";
+          } else {
+            position = relY < 0.5 ? "before" : "after";
+          }
+
+          target = { kind: isFolderTarget ? "folder" : "entry", id: hitId };
+          dropTreeId = hitTreeId;
+        } else {
+          target = { kind: "root" };
+          position = "inside";
+          dropRoot = true;
+        }
+      }
+
+      const plan =
+        target !== null
+          ? computeTreeDrop(
+              foldersRef.current,
+              entriesRef.current,
+              { kind: dragKind, id: dragId },
+              target,
+              position,
+            )
+          : null;
+
+      latestState = {
+        dragKind,
+        dragId,
+        dragTreeId,
+        label: nodeLabel,
+        clientX,
+        clientY,
+        dropTreeId: plan && dropTreeId ? dropTreeId : null,
+        dropPosition: plan && dropTreeId ? position : null,
+        dropRoot: Boolean(plan && dropRoot),
+        plan,
+      };
+      setDragState(latestState);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!started) {
+        if (Math.hypot(dx, dy) < 5) return;
+        started = true;
+      }
+      updateHit(moveEvent.clientX, moveEvent.clientY);
+    };
+
+    const finishDrag = (commit: boolean) => {
+      cleanup();
+      if (started) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+      }
+      const finalPlan = commit ? latestState?.plan : null;
+      latestState = null;
+      setDragState(null);
+      if (finalPlan) {
+        onReorderRef.current?.(finalPlan);
+      }
+    };
+
+    const onUp = () => finishDrag(true);
+    const onCancel = () => finishDrag(false);
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Escape") {
+        keyEvent.preventDefault();
+        finishDrag(false);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
+  }
+
+  function handleClickCapture(event: React.MouseEvent<HTMLDivElement>) {
+    if (suppressNextClickRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (query === "" && onToggleFolderExpanded) {
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const toggleBtn = targetEl?.closest<HTMLButtonElement>("button[aria-expanded]");
+      if (toggleBtn) {
+        const treeItem = toggleBtn.closest<HTMLElement>("[data-tree-id]");
+        const treeId = treeItem?.dataset.treeId ?? "";
+        if (treeId.startsWith("folder-")) {
+          const folderId = Number(treeId.slice("folder-".length));
+          if (Number.isFinite(folderId) && folderId > 0) {
+            const wasExpanded = toggleBtn.getAttribute("aria-expanded") === "true";
+            onToggleFolderExpanded(folderId, !wasExpanded);
+          }
+        }
+      }
+    }
   }
 
   const items = children(0, query === "");
@@ -266,16 +487,37 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
         else setMenuTarget(null);
       }}
     >
-      <div className="explorer-context-canvas">
+      <div
+        ref={canvasRef}
+        className={`explorer-context-canvas${dragState?.dropRoot ? " is-drop-root" : ""}`}
+        onPointerDownCapture={handlePointerDownCapture}
+        onClickCapture={handleClickCapture}
+      >
         {items.length === 0 ? (
           <div className="sidebar-empty" role="status">
             {query ? <Search size={16} aria-hidden="true" /> : <FolderOpen size={16} aria-hidden="true" />}
             <p>{query ? "未找到匹配项" : emptyLabel}</p>
           </div>
         ) : (
-          <TreeList key={query} aria-label={label} items={items} density="compact" variant="lineGuides" />
+          <TreeList
+            key={`${treeKey ?? "tree"}:${query}`}
+            aria-label={label}
+            items={items}
+            density="compact"
+            variant="lineGuides"
+          />
         )}
       </div>
+
+      {dragState ? (
+        <div
+          className="tree-drag-ghost"
+          style={{ left: dragState.clientX + 12, top: dragState.clientY + 12 }}
+          aria-hidden="true"
+        >
+          <span>{dragState.label}</span>
+        </div>
+      ) : null}
     </ContextMenu>
   );
 }

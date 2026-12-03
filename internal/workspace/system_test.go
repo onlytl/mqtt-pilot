@@ -50,6 +50,7 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 		QoS:          1,
 		Alias:        "环境温度",
 		Enabled:      true,
+		Color:        "teal",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dstSubs.Subscriptions) != 1 || dstSubs.Subscriptions[0].Alias != "环境温度" || !dstSubs.Subscriptions[0].Enabled {
-		t.Fatalf("imported subscription alias or enabled state missing: %+v", dstSubs)
+	if len(dstSubs.Subscriptions) != 1 || dstSubs.Subscriptions[0].Alias != "环境温度" || !dstSubs.Subscriptions[0].Enabled || dstSubs.Subscriptions[0].Color != "teal" {
+		t.Fatalf("imported subscription alias, color, or enabled state missing: %+v", dstSubs)
 	}
 }

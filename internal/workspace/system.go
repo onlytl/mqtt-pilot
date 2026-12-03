@@ -253,8 +253,8 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			}
 			var newID int64
 			if err := tx.QueryRowContext(ctx, `
-				INSERT INTO connection_folders (parent_id, name) VALUES (NULLIF(?, 0), ?) RETURNING id`,
-				parentID, name).Scan(&newID); err != nil {
+				INSERT INTO connection_folders (parent_id, name, position) VALUES (NULLIF(?, 0), ?, ?) RETURNING id`,
+				parentID, name, folder.Position).Scan(&newID); err != nil {
 				return ImportResult{}, fmt.Errorf("import connection folder: %w", err)
 			}
 			connFolderMap[folder.ID] = newID
@@ -270,8 +270,8 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 				}
 				var newID int64
 				if err := tx.QueryRowContext(ctx, `
-					INSERT INTO connection_folders (parent_id, name) VALUES (NULL, ?) RETURNING id`,
-					name).Scan(&newID); err != nil {
+					INSERT INTO connection_folders (parent_id, name, position) VALUES (NULL, ?, ?) RETURNING id`,
+					name, folder.Position).Scan(&newID); err != nil {
 					return ImportResult{}, fmt.Errorf("import connection folder: %w", err)
 				}
 				connFolderMap[folder.ID] = newID
@@ -299,8 +299,8 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			INSERT INTO connections (
 				folder_id, name, broker_url, port, client_id, protocol_version,
 				auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
-				tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes
-			) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+				tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period, notes, position
+			) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			prepared.FolderID,
 			prepared.Name,
 			prepared.BrokerURL,
@@ -319,6 +319,7 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			boolToInt(prepared.AutoReconnect),
 			prepared.ReconnectPeriod,
 			prepared.Notes,
+			prepared.Position,
 		).Scan(&newID); err != nil {
 			return ImportResult{}, fmt.Errorf("import connection: %w", err)
 		}
@@ -352,8 +353,8 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			}
 			var newID int64
 			if err := tx.QueryRowContext(ctx, `
-				INSERT INTO topic_folders (connection_id, parent_id, name) VALUES (?, NULLIF(?, 0), ?) RETURNING id`,
-				mappedConnID, parentID, name).Scan(&newID); err != nil {
+				INSERT INTO topic_folders (connection_id, parent_id, name, position) VALUES (?, NULLIF(?, 0), ?, ?) RETURNING id`,
+				mappedConnID, parentID, name, tf.Position).Scan(&newID); err != nil {
 				return ImportResult{}, fmt.Errorf("import topic folder: %w", err)
 			}
 			topicFolderMap[tf.ID] = newID
@@ -372,8 +373,8 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 				}
 				var newID int64
 				if err := tx.QueryRowContext(ctx, `
-					INSERT INTO topic_folders (connection_id, parent_id, name) VALUES (?, NULL, ?) RETURNING id`,
-					mappedConnID, name).Scan(&newID); err != nil {
+					INSERT INTO topic_folders (connection_id, parent_id, name, position) VALUES (?, NULL, ?, ?) RETURNING id`,
+					mappedConnID, name, tf.Position).Scan(&newID); err != nil {
 					return ImportResult{}, fmt.Errorf("import topic folder: %w", err)
 				}
 				topicFolderMap[tf.ID] = newID
@@ -407,9 +408,17 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 			enabled = *sub.Enabled
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscriptions (connection_id, folder_id, topic_filter, qos, alias, enabled)
-			VALUES (?, NULLIF(?, 0), ?, ?, ?, ?)`,
-			mappedConnID, mappedFolderID, filter, qos, strings.TrimSpace(sub.Alias), boolToInt(enabled)); err != nil {
+			INSERT INTO subscriptions (connection_id, folder_id, topic_filter, qos, alias, enabled, color, position)
+			VALUES (?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)`,
+			mappedConnID,
+			mappedFolderID,
+			filter,
+			qos,
+			strings.TrimSpace(sub.Alias),
+			boolToInt(enabled),
+			normalizeSubscriptionColor(sub.Color),
+			sub.Position,
+		); err != nil {
 			return ImportResult{}, fmt.Errorf("import subscription: %w", err)
 		}
 		result.Subscriptions++

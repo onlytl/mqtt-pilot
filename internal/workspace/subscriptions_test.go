@@ -56,6 +56,31 @@ func TestSubscriptionFoldersStayWithinTheirConnection(t *testing.T) {
 	if err != nil || !reEnabled.Enabled {
 		t.Fatalf("expected subscription to be re-enabled, got sub=%+v err=%v", reEnabled, err)
 	}
+	colored, err := subscriptions.SetSubscriptionColor(ctx, broker, saved.ID, "Blue")
+	if err != nil || colored.Color != "blue" {
+		t.Fatalf("expected normalized color blue, got sub=%+v err=%v", colored, err)
+	}
+	saved.Color = "blue"
+	clearedColor, err := subscriptions.SetSubscriptionColor(ctx, broker, saved.ID, "invalid-color")
+	if err != nil || clearedColor.Color != "" {
+		t.Fatalf("expected invalid color to clear to empty string, got sub=%+v err=%v", clearedColor, err)
+	}
+	saved, err = subscriptions.SetSubscriptionColor(ctx, broker, saved.ID, "green")
+	if err != nil || saved.Color != "green" {
+		t.Fatalf("expected color green, got sub=%+v err=%v", saved, err)
+	}
+
+	extraSub, err := subscriptions.SaveSubscription(ctx, Subscription{
+		ConnectionID: broker,
+		FolderID:     parent.ID,
+		TopicFilter:  "alerts/#",
+		QoS:          2,
+		Enabled:      true,
+		Color:        "red",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := subscriptions.SaveSubscription(ctx, Subscription{ConnectionID: broker, TopicFilter: "devices/#/status"}); err == nil {
 		t.Fatal("accepted an invalid MQTT wildcard position")
 	}
@@ -74,8 +99,25 @@ func TestSubscriptionFoldersStayWithinTheirConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved.FolderID = parent.ID
-	if len(catalog.Folders) != 1 || catalog.Folders[0] != parent || len(catalog.Subscriptions) != 1 || catalog.Subscriptions[0] != saved {
-		t.Fatalf("unexpected catalog after deleting child folder: %+v", catalog)
+	if err := subscriptions.Reorder(ctx, broker, ReorderNodeRequest{
+		Kind:           "entry",
+		ID:             extraSub.ID,
+		TargetParentID: parent.ID,
+		OrderedIDs:     []int64{extraSub.ID, saved.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	extraSub.Position = 0
+	saved.Position = 1
+	if len(catalog.Folders) != 1 || catalog.Folders[0] != parent || len(catalog.Subscriptions) != 2 {
+		t.Fatalf("unexpected catalog before reorder check: %+v", catalog)
+	}
+	reorderedCatalog, err := subscriptions.List(ctx, broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reorderedCatalog.Subscriptions[0] != extraSub || reorderedCatalog.Subscriptions[1] != saved {
+		t.Fatalf("unexpected reordered subscriptions: %+v", reorderedCatalog.Subscriptions)
 	}
 	otherCatalog, err := subscriptions.List(ctx, otherBroker)
 	if err != nil {

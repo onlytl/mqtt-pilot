@@ -154,3 +154,90 @@ func TestConnectionTestReturnsErrorForUnreachableBroker(t *testing.T) {
 		t.Fatalf("expected missing CA cert error, got: %v", err)
 	}
 }
+
+func TestConnectionsReorderFoldersAndEntries(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "reorder.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := NewConnections(db)
+	fA, err := svc.SaveFolder(ctx, ConnectionFolder{Name: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fB, err := svc.SaveFolder(ctx, ConnectionFolder{Name: "B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err := svc.SaveConnection(ctx, Connection{Name: "First", BrokerURL: "mqtt://127.0.0.1", FolderID: fA.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := svc.SaveConnection(ctx, Connection{Name: "Second", BrokerURL: "mqtt://127.0.0.2", FolderID: fA.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reorder entries within folder A: Second before First.
+	if err := svc.Reorder(ctx, ReorderNodeRequest{
+		Kind:           "entry",
+		ID:             c2.ID,
+		TargetParentID: fA.ID,
+		OrderedIDs:     []int64{c2.ID, c1.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inFolderA, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inFolderA.Connections) != 2 || inFolderA.Connections[0].ID != c2.ID || inFolderA.Connections[1].ID != c1.ID {
+		t.Fatalf("unexpected intra-folder connection order: %+v", inFolderA.Connections)
+	}
+
+	// Move c1 into folder B, and reorder folders B before A.
+	if err := svc.Reorder(ctx, ReorderNodeRequest{
+		Kind:           "entry",
+		ID:             c1.ID,
+		TargetParentID: fB.ID,
+		OrderedIDs:     []int64{c1.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reorder(ctx, ReorderNodeRequest{
+		Kind:           "folder",
+		ID:             fB.ID,
+		TargetParentID: 0,
+		OrderedIDs:     []int64{fB.ID, fA.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject folder self-cycle.
+	if err := svc.Reorder(ctx, ReorderNodeRequest{
+		Kind:           "folder",
+		ID:             fA.ID,
+		TargetParentID: fA.ID,
+		OrderedIDs:     []int64{fA.ID},
+	}); err == nil {
+		t.Fatal("expected self-parent folder reorder to fail")
+	}
+
+	catalog, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Folders) != 2 || catalog.Folders[0].ID != fB.ID || catalog.Folders[1].ID != fA.ID {
+		t.Fatalf("unexpected folder order: %+v", catalog.Folders)
+	}
+	byID := make(map[int64]Connection, len(catalog.Connections))
+	for _, item := range catalog.Connections {
+		byID[item.ID] = item
+	}
+	if byID[c1.ID].FolderID != fB.ID || byID[c1.ID].Position != 0 || byID[c2.ID].FolderID != fA.ID || byID[c2.ID].Position != 0 {
+		t.Fatalf("unexpected moved connections: %+v", catalog.Connections)
+	}
+}

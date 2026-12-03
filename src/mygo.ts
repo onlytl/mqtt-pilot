@@ -25,6 +25,7 @@ export interface Connection {
   autoReconnect: boolean;
   reconnectPeriod: number;
   notes: string;
+  position: number;
 }
 
 /** ConnectionCatalog is a consistent snapshot of the directories and broker profiles. */
@@ -38,6 +39,7 @@ export interface ConnectionFolder {
   id: number;
   parentId: number;
   name: string;
+  position: number;
 }
 
 /** ConnectionStateEvent reports connection lifecycle transitions to the UI. */
@@ -79,7 +81,15 @@ export interface PublishRequest {
   retained: boolean;
 }
 
-/** Subscription stores a topic filter, QoS, alias, and enabled state for one saved connection. */
+/** ReorderNodeRequest describes moving a folder or entry to a parent directory and ordering siblings. */
+export interface ReorderNodeRequest {
+  kind: string;
+  id: number;
+  targetParentId: number;
+  orderedIds: number[];
+}
+
+/** Subscription stores a topic filter, QoS, alias, enabled state, color tag, and sort position. */
 export interface Subscription {
   id: number;
   connectionId: number;
@@ -88,6 +98,8 @@ export interface Subscription {
   qos: number;
   alias: string;
   enabled: boolean;
+  color: string;
+  position: number;
 }
 
 /** SubscriptionCatalog is a consistent snapshot of one connection's subscription tree. */
@@ -109,6 +121,7 @@ export interface TopicFolder {
   connectionId: number;
   parentId: number;
   name: string;
+  position: number;
 }
 
 // ---- Services ----
@@ -121,6 +134,8 @@ export const Connections = {
   deleteFolder: bind<[number], void>("Connections.DeleteFolder", (id: number) => [id]),
   /** List returns all saved directories and broker profiles. */
   list: bind<[], ConnectionCatalog>("Connections.List", () => []),
+  /** Reorder moves a connection folder or connection profile into targetParentId and updates sibling positions. */
+  reorder: bind<[ReorderNodeRequest], void>("Connections.Reorder", (req: ReorderNodeRequest) => [req]),
   /** SaveConnection creates a profile for a zero ID or updates an existing profile. */
   saveConnection: bind<[Connection], Connection>("Connections.SaveConnection", (connection: Connection) => [connection]),
   /** SaveFolder creates a directory for a zero ID or updates an existing directory. */
@@ -139,12 +154,16 @@ export const Subscriptions = {
   deleteSubscription: bind<[number, number], void>("Subscriptions.DeleteSubscription", (connectionID: number, id: number) => [connectionID, id]),
   /** List returns the folders and subscriptions owned by the selected connection. */
   list: bind<[number], SubscriptionCatalog>("Subscriptions.List", (connectionID: number) => [connectionID]),
+  /** Reorder moves a topic folder or subscription within connectionID and updates sibling positions. */
+  reorder: bind<[number, ReorderNodeRequest], void>("Subscriptions.Reorder", (connectionID: number, req: ReorderNodeRequest) => [connectionID, req]),
   /** SaveFolder creates or updates a subscription directory within its connection. */
   saveFolder: bind<[TopicFolder], TopicFolder>("Subscriptions.SaveFolder", (folder: TopicFolder) => [folder]),
   /** SaveSubscription creates or updates a local subscription configuration. */
   saveSubscription: bind<[Subscription], Subscription>("Subscriptions.SaveSubscription", (subscription: Subscription) => [subscription]),
   /** SetRuntime attaches a live MQTT runtime so subscription edits sync with active sessions. */
   setRuntime: bind<[MQTT | null], void>("Subscriptions.SetRuntime", (rt: MQTT | null) => [rt]),
+  /** SetSubscriptionColor updates the visual color tag on one saved subscription. */
+  setSubscriptionColor: bind<[number, number, string], Subscription>("Subscriptions.SetSubscriptionColor", (connectionID: number, id: number, color: string) => [connectionID, id, color]),
   /** SetSubscriptionEnabled enables or disables a subscription and syncs with any live MQTT session. */
   setSubscriptionEnabled: bind<[number, number, boolean], Subscription>("Subscriptions.SetSubscriptionEnabled", (connectionID: number, id: number, enabled: boolean) => [connectionID, id, enabled]),
 } as const;

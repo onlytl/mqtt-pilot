@@ -15,9 +15,10 @@ type TopicFolder struct {
 	ConnectionID int64  `json:"connectionId"`
 	ParentID     int64  `json:"parentId"`
 	Name         string `json:"name"`
+	Position     int    `json:"position"`
 }
 
-// Subscription stores a topic filter, QoS, alias, and enabled state for one saved connection.
+// Subscription stores a topic filter, QoS, alias, enabled state, color tag, and sort position.
 type Subscription struct {
 	ID           int64  `json:"id"`
 	ConnectionID int64  `json:"connectionId"`
@@ -26,6 +27,17 @@ type Subscription struct {
 	QoS          int    `json:"qos"`
 	Alias        string `json:"alias"`
 	Enabled      bool   `json:"enabled"`
+	Color        string `json:"color"`
+	Position     int    `json:"position"`
+}
+
+func normalizeSubscriptionColor(color string) string {
+	switch strings.ToLower(strings.TrimSpace(color)) {
+	case "blue", "green", "orange", "red", "purple", "teal", "yellow", "pink":
+		return strings.ToLower(strings.TrimSpace(color))
+	default:
+		return ""
+	}
 }
 
 // SubscriptionCatalog is a consistent snapshot of one connection's subscription tree.
@@ -71,7 +83,7 @@ func (s *Subscriptions) List(ctx context.Context, connectionID int64) (Subscript
 
 func listTopicFolders(ctx context.Context, tx *sql.Tx, connectionID int64) ([]TopicFolder, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(parent_id, 0), name FROM topic_folders
+		SELECT id, COALESCE(parent_id, 0), name, position FROM topic_folders
 		WHERE connection_id = ? ORDER BY position, name COLLATE NOCASE, id`, connectionID)
 	if err != nil {
 		return nil, err
@@ -80,7 +92,7 @@ func listTopicFolders(ctx context.Context, tx *sql.Tx, connectionID int64) ([]To
 	folders := []TopicFolder{}
 	for rows.Next() {
 		folder := TopicFolder{ConnectionID: connectionID}
-		if err := rows.Scan(&folder.ID, &folder.ParentID, &folder.Name); err != nil {
+		if err := rows.Scan(&folder.ID, &folder.ParentID, &folder.Name, &folder.Position); err != nil {
 			return nil, err
 		}
 		folders = append(folders, folder)
@@ -90,7 +102,7 @@ func listTopicFolders(ctx context.Context, tx *sql.Tx, connectionID int64) ([]To
 
 func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]Subscription, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled FROM subscriptions
+		SELECT id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled, color, position FROM subscriptions
 		WHERE connection_id = ? ORDER BY position, topic_filter COLLATE NOCASE, id`, connectionID)
 	if err != nil {
 		return nil, err
@@ -107,6 +119,8 @@ func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]S
 			&subscription.QoS,
 			&subscription.Alias,
 			&enabledInt,
+			&subscription.Color,
+			&subscription.Position,
 		); err != nil {
 			return nil, err
 		}
@@ -124,8 +138,15 @@ func (s *Subscriptions) SaveFolder(ctx context.Context, folder TopicFolder) (Top
 	}
 	if folder.ID == 0 {
 		err := s.db.QueryRowContext(ctx, `
-			INSERT INTO topic_folders (connection_id, parent_id, name) VALUES (?, NULLIF(?, 0), ?) RETURNING id`,
-			folder.ConnectionID, folder.ParentID, folder.Name).Scan(&folder.ID)
+			INSERT INTO topic_folders (connection_id, parent_id, name, position)
+			VALUES (
+				?,
+				NULLIF(?, 0),
+				?,
+				COALESCE((SELECT MAX(position) + 1 FROM topic_folders WHERE connection_id = ? AND COALESCE(parent_id, 0) = ?), 0)
+			)
+			RETURNING id, position`,
+			folder.ConnectionID, folder.ParentID, folder.Name, folder.ConnectionID, folder.ParentID).Scan(&folder.ID, &folder.Position)
 		if err != nil {
 			return TopicFolder{}, fmt.Errorf("save topic folder: %w", err)
 		}
@@ -143,7 +164,7 @@ func (s *Subscriptions) SaveFolder(ctx context.Context, folder TopicFolder) (Top
 		)
 		UPDATE topic_folders SET parent_id = NULLIF(?, 0), name = ?
 		WHERE connection_id = ? AND id = ? AND id NOT IN (SELECT id FROM ancestors WHERE id IS NOT NULL)
-		RETURNING id`, folder.ParentID, folder.ConnectionID, folder.ParentID, folder.Name, folder.ConnectionID, folder.ID).Scan(&folder.ID)
+		RETURNING id, position`, folder.ParentID, folder.ConnectionID, folder.ParentID, folder.Name, folder.ConnectionID, folder.ID).Scan(&folder.ID, &folder.Position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TopicFolder{}, errors.New("目录不存在，或目标目录位于当前目录内")
 	}
@@ -157,6 +178,7 @@ func (s *Subscriptions) SaveFolder(ctx context.Context, folder TopicFolder) (Top
 func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subscription) (Subscription, error) {
 	subscription.TopicFilter = strings.TrimSpace(subscription.TopicFilter)
 	subscription.Alias = strings.TrimSpace(subscription.Alias)
+	subscription.Color = normalizeSubscriptionColor(subscription.Color)
 	if err := validateTopicFilter(subscription.TopicFilter); err != nil {
 		return Subscription{}, err
 	}
@@ -171,22 +193,37 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 			subscription.ConnectionID, subscription.ID).Scan(&oldFilter)
 	}
 
-	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, alias, enabled, connection_id)
-		VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?) RETURNING id`
+	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, alias, enabled, color, connection_id, position)
+		VALUES (
+			NULLIF(?, 0), ?, ?, ?, ?, ?, ?,
+			COALESCE((SELECT MAX(position) + 1 FROM subscriptions WHERE connection_id = ? AND COALESCE(folder_id, 0) = ?), 0)
+		) RETURNING id, position`
 	args := []any{
 		subscription.FolderID,
 		subscription.TopicFilter,
 		subscription.QoS,
 		subscription.Alias,
 		boolToInt(subscription.Enabled),
+		subscription.Color,
 		subscription.ConnectionID,
+		subscription.ConnectionID,
+		subscription.FolderID,
 	}
 	if subscription.ID != 0 {
-		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?, alias = ?, enabled = ?
-			WHERE connection_id = ? AND id = ? RETURNING id`
-		args = append(args, subscription.ID)
+		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?, alias = ?, enabled = ?, color = ?
+			WHERE connection_id = ? AND id = ? RETURNING id, position`
+		args = []any{
+			subscription.FolderID,
+			subscription.TopicFilter,
+			subscription.QoS,
+			subscription.Alias,
+			boolToInt(subscription.Enabled),
+			subscription.Color,
+			subscription.ConnectionID,
+			subscription.ID,
+		}
 	}
-	if err := s.db.QueryRowContext(ctx, statement, args...).Scan(&subscription.ID); err != nil {
+	if err := s.db.QueryRowContext(ctx, statement, args...).Scan(&subscription.ID, &subscription.Position); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Subscription{}, errors.New("订阅已不存在")
 		}
@@ -221,9 +258,9 @@ func (s *Subscriptions) SetSubscriptionEnabled(ctx context.Context, connectionID
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE subscriptions SET enabled = ?
 		WHERE connection_id = ? AND id = ?
-		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled`,
+		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled, color, position`,
 		boolToInt(enabled), connectionID, id,
-	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &sub.Alias, &enabledInt)
+	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &sub.Alias, &enabledInt, &sub.Color, &sub.Position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Subscription{}, errors.New("订阅已不存在")
 	}
@@ -244,6 +281,126 @@ func (s *Subscriptions) SetSubscriptionEnabled(ctx context.Context, connectionID
 		}
 	}
 	return sub, nil
+}
+
+// SetSubscriptionColor updates the visual color tag on one saved subscription.
+func (s *Subscriptions) SetSubscriptionColor(ctx context.Context, connectionID, id int64, color string) (Subscription, error) {
+	normalized := normalizeSubscriptionColor(color)
+	sub := Subscription{ConnectionID: connectionID}
+	var enabledInt int
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE subscriptions SET color = ?
+		WHERE connection_id = ? AND id = ?
+		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled, color, position`,
+		normalized, connectionID, id,
+	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &sub.Alias, &enabledInt, &sub.Color, &sub.Position)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Subscription{}, errors.New("订阅已不存在")
+	}
+	if err != nil {
+		return Subscription{}, fmt.Errorf("update subscription color: %w", err)
+	}
+	sub.Enabled = enabledInt != 0
+	return sub, nil
+}
+
+// Reorder moves a topic folder or subscription within connectionID and updates sibling positions.
+func (s *Subscriptions) Reorder(ctx context.Context, connectionID int64, req ReorderNodeRequest) error {
+	if connectionID <= 0 || req.ID <= 0 {
+		return errors.New("无效的排序节点")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin subscription reorder tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	switch req.Kind {
+	case "folder":
+		var movedID int64
+		err := tx.QueryRowContext(ctx, `
+			WITH RECURSIVE ancestors(id) AS (
+				SELECT NULLIF(?, 0)
+				UNION
+				SELECT parent_id FROM topic_folders JOIN ancestors USING (id)
+				WHERE connection_id = ? AND parent_id IS NOT NULL
+			)
+			UPDATE topic_folders SET parent_id = NULLIF(?, 0)
+			WHERE connection_id = ? AND id = ? AND id NOT IN (SELECT id FROM ancestors WHERE id IS NOT NULL)
+			RETURNING id`,
+			req.TargetParentID, connectionID, req.TargetParentID, connectionID, req.ID,
+		).Scan(&movedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("目录不存在，或目标目录位于当前目录内")
+		}
+		if err != nil {
+			return fmt.Errorf("move topic folder: %w", err)
+		}
+
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id FROM topic_folders
+			WHERE connection_id = ? AND COALESCE(parent_id, 0) = ?
+			ORDER BY position, name COLLATE NOCASE, id`, connectionID, req.TargetParentID)
+		if err != nil {
+			return fmt.Errorf("list topic folder siblings: %w", err)
+		}
+		siblings, err := scanInt64List(rows)
+		if err != nil {
+			return fmt.Errorf("scan topic folder siblings: %w", err)
+		}
+		if err := writeNormalizedPositions(ctx, tx, "topic_folders", mergeOrderedSiblingIDs(req.OrderedIDs, siblings)); err != nil {
+			return err
+		}
+
+	case "entry":
+		if req.TargetParentID != 0 {
+			var exists int
+			if err := tx.QueryRowContext(ctx, `
+				SELECT 1 FROM topic_folders WHERE connection_id = ? AND id = ?`,
+				connectionID, req.TargetParentID,
+			).Scan(&exists); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errors.New("目标目录不存在")
+				}
+				return fmt.Errorf("verify target topic folder: %w", err)
+			}
+		}
+		res, err := tx.ExecContext(ctx, `
+			UPDATE subscriptions SET folder_id = NULLIF(?, 0)
+			WHERE connection_id = ? AND id = ?`,
+			req.TargetParentID, connectionID, req.ID,
+		)
+		if err != nil {
+			return fmt.Errorf("move subscription: %w", err)
+		}
+		affected, _ := res.RowsAffected()
+		if affected == 0 {
+			return errors.New("订阅已不存在")
+		}
+
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id FROM subscriptions
+			WHERE connection_id = ? AND COALESCE(folder_id, 0) = ?
+			ORDER BY position, topic_filter COLLATE NOCASE, id`, connectionID, req.TargetParentID)
+		if err != nil {
+			return fmt.Errorf("list subscription siblings: %w", err)
+		}
+		siblings, err := scanInt64List(rows)
+		if err != nil {
+			return fmt.Errorf("scan subscription siblings: %w", err)
+		}
+		if err := writeNormalizedPositions(ctx, tx, "subscriptions", mergeOrderedSiblingIDs(req.OrderedIDs, siblings)); err != nil {
+			return err
+		}
+
+	default:
+		return errors.New("不支持的节点类型")
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit subscription reorder: %w", err)
+	}
+	return nil
 }
 
 func validateTopicFilter(filter string) error {

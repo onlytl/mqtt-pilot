@@ -1,6 +1,8 @@
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { Check, Slash } from "lucide-react";
 import { useActionState, useState } from "react";
+import { TOPIC_COLOR_OPTIONS } from "../lib/topicColors";
 import type { Subscription, TopicFolder } from "../mygo";
 import { ExplorerDialog } from "./ExplorerDialog";
 import { folderOptions, type ExplorerNode } from "./ExplorerTree";
@@ -117,6 +119,39 @@ export default function SubscriptionDialog({
             onChange={(alias) => setDraft({ kind: "entry", item: { ...draft.item, alias } })}
             isDisabled={pending}
           />
+          <div className="topic-color-field">
+            <span className="topic-color-field-label">标签颜色</span>
+            <div className="topic-color-picker" role="radiogroup" aria-label="订阅标签颜色">
+              {TOPIC_COLOR_OPTIONS.map((opt) => {
+                const selected = draft.item.color === opt.value;
+                return (
+                  <button
+                    key={opt.value || "none"}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={opt.label}
+                    title={opt.label}
+                    disabled={pending}
+                    className={`topic-color-option${opt.value ? ` is-${opt.value}` : " is-none"}${
+                      selected ? " is-selected" : ""
+                    }`}
+                    onClick={() =>
+                      setDraft({ kind: "entry", item: { ...draft.item, color: opt.value } })
+                    }
+                  >
+                    {opt.value ? (
+                      selected ? (
+                        <Check size={11} strokeWidth={2.6} aria-hidden="true" />
+                      ) : null
+                    ) : (
+                      <Slash size={11} strokeWidth={1.8} aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </>
       )}
     </ExplorerDialog>
