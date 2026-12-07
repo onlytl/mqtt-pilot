@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- The Topic Tree payload preview now expands to show short messages even when the history list is full. Long payloads remain scrollable within the preview.
+
+### Changed
+
+- Updated the English and Simplified Chinese READMEs with download instructions, a current feature overview, and screenshots of the time-series chart, Topic Tree, and automatic replies. Refreshed the roadmap to reflect future work.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

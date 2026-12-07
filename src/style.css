@@ -4627,11 +4627,11 @@ input[type="password"]::-ms-clear {
 }
 
 .topic-tree-inspector-inner {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  min-height: 0;
 }
 
 .topic-tree-inspector-head {
