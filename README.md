@@ -2,7 +2,7 @@
 
 # MQTT Pilot
 
-**A cross-platform desktop MQTT 5.0 / 3.1.1 client built with Go, MyGo, React, and Astryx UI.**
+**A desktop MQTT 5.0 and 3.1.1 client for inspecting messages, troubleshooting brokers, and simulating devices.**
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -16,36 +16,56 @@
 
 ---
 
-## Overview
+## Download
 
-**MQTT Pilot** is a desktop MQTT client built on a Go backend and a native system WebView shell. Powered by [MyGo](https://github.com/egoist/mygo), Eclipse Paho MQTT libraries, embedded SQLite storage, and a React 19 + [Astryx UI](https://astryx.atmeta.com/) frontend, it provides connection management, hierarchical topic filtering, message querying and field diffing, payload templates, and scheduled publishing.
+Choose a package for your operating system and CPU architecture. Builds are available for `amd64` (x86-64) and `arm64`. [Latest GitHub release](https://github.com/onlytl/mqtt-pilot/releases/latest)
+
+| Platform | Packages |
+| --- | --- |
+| Windows | NSIS installer (`.exe`), portable `.zip` |
+| macOS | `.dmg` for Apple Silicon and Intel |
+| Linux | `.AppImage`, `.deb`, `.rpm`, `.tar.gz` |
+
+The release includes `SHA256SUMS.txt`. On first launch, create a connection, use **Test Connection** to verify the endpoint and credentials, then connect and add a topic subscription.
 
 ## Key Features
 
-- **Connection & Session Management**
-  - Supports MQTT `5.0` and `3.1.1` over `mqtt://`, `mqtts://`, `ws://`, and `wss://`.
-  - Supports `None`, `Basic` (username/password), and `TLS Client Certificate` (CA, Client Cert, Client Key) authentication.
-  - Pre-save **Test Connection** check with round-trip latency reporting, plus configurable Keep Alive, Connect Timeout, Auto-Reconnect, and Reconnect Interval.
-  - Multi-level connection folder trees with drag-and-drop reordering, search, active-connection locate, and local SQLite persistence.
-- **Subscription Management**
-  - Multi-level topic folders with drag-and-drop reordering and scoped filtering by topic, folder, or all topics.
-  - Individual **Enable / Disable** toggles and batch **Enable All / Disable All** actions synced with live Broker sessions and preserved across reconnects.
-  - Subscription aliases and color tags, plus a sidebar toggle between **Show Topic** and **Show Alias** (hovering reveals the counterpart field) with a configurable default in Settings.
-- **Message Querying, Field Diff & Export**
-  - Virtualized message stream supporting `JSON` (with syntax highlighting), `Plaintext`, `Base64`, and `Hex` views alongside inline text selection copying.
-  - Direction counters (`All / In / Out`), preset and custom time-range filtering, and `Text`, `Regex`, and `JSONPath` (including comparisons and recursive descent) search modes.
-  - Field-level Diff inspection comparing a message against the previous frame on the same topic or a pinned baseline frame, with numeric delta calculation.
-  - Pause/resume incoming traffic, global expand/collapse, scoped message clearing (active topic, folder, or all), and filtered export to `JSON` or `CSV` via native save dialogs.
-- **Publishing, Template Manager & Scheduled Sending**
-  - Integrated `CodeMirror 6` payload editor supporting `JSON` validation/formatting and `Plaintext` mode, QoS (`0/1/2`) and Retain controls, and one-click resend from message history.
-  - Per-connection publish templates with quick saving and a split-pane Template Manager dialog (search, create, edit, duplicate, delete, and double-click to apply).
-  - Dynamic variable expansion in topics and payloads: `{{seq}}`, `{{timestamp}}`, `{{timestampMs}}`, `{{isoTime}}`, `{{randomInt(min,max)}}`, `{{randomFloat(min,max[,decimals])}}`, and `{{uuid}}`.
-  - Independent per-connection background scheduled publishing with configurable interval and total count (or continuous loop), continuing across connection switches with live status indicators.
-- **Workspace Preferences & Backup**
-  - Full **English / 简体中文** localization, **Light / Dark / System** theme modes, animation toggle, and separate OS font selection for Interface Font and Message Payload Font.
-  - Per-connection view state memory (selected scope, filters, payload format, and collapse states).
-  - Configurable toast notifications (level, screen corner position, auto-hide duration, max visible count, and preview trigger).
-  - Full workspace `JSON` export/import backup (folders, connections, topic folders, subscriptions, and publish templates), copyable support diagnostics, and Developer Mode (`F12` / `Ctrl+Shift+I`).
+### Connections and subscriptions
+
+- Connect using MQTT 5.0 or 3.1.1 over `mqtt://`, `mqtts://`, `ws://`, or `wss://`. Use anonymous access, username/password authentication, or TLS client certificates with optional custom CA configuration.
+- Test connections before saving and view latency. Configure Keep Alive, connection timeout, the reconnect interval, Clean Session (3.1.1), and Clean Start and Session Expiry Interval (5.0). Set a Last Will and Testament (LWT) with a Will Delay Interval on MQTT 5.0.
+- Organize connections and subscriptions in nested folders with drag-and-drop sorting. Search connections, filter the message stream by subscription or folder, and enable or disable subscriptions individually or in bulk. Add color tags and switch between topic names and aliases in the sidebar.
+- Work with multiple connections in tabs or a resizable split view. Each connection remembers its message filters, payload format, and panel state.
+
+### Message inspection and broker metrics
+
+- Browse a virtualized message stream in JSON with syntax highlighting, plain text, Base64, or hex. Filter by direction, time range, text, regular expression, or JSONPath. Pause or resume receiving, expand or collapse messages, clear messages by scope, and export filtered results to JSON or CSV.
+- Compare structured payload fields with the previous message on the same topic or a pinned baseline, including numeric changes. Plot numeric JSON fields over time to inspect telemetry trends.
+- Browse the live **Topic Tree** built from messages seen by the client. Filter by topic path, latest payload, or retained status. Inspect MQTT 5.0 properties and recent history, reuse a payload in the publisher, or clear a broker's retained message when connected.
+- Subscribe to `$SYS/#` in a dedicated panel to monitor broker metrics. The panel provides structured views for Mosquitto and EMQX, including node selection for EMQX.
+
+### Publishing and shared templates
+
+- Edit, validate, and format JSON payloads or send plain text with QoS 0, 1, or 2 and optional Retain. Load a previous message into the publisher for resending.
+- Inspect and set MQTT 5.0 publish properties, including Message Expiry Interval, Response Topic, Correlation Data, User Properties, and Topic Alias. Prefill a reply from a received message that includes a Response Topic.
+- Share publish templates across connections. Organize them in nested folders, search and duplicate templates, move or delete them in bulk, and import or export JSON bundles.
+- Use dynamic placeholders such as `{{seq}}`, `{{isoTime}}`, `{{randomInt(min,max)}}`, and `{{uuid}}` in topics and payloads. Schedule publishing per connection at a fixed interval for a set number of messages or a continuous run.
+
+### Automation and device simulation
+
+- Trigger automatic replies or alerts based on a topic filter and optional text, regular expression, or JSONPath conditions. Scope rules to a connection or apply them globally, set cooldowns, and review results in the activity log. Replies can use MQTT 5.0 Response Topic and Correlation Data.
+- Run multiple simulated MQTT clients against a broker. Configure client ID prefixes, topic and payload templates, publish intervals, per-device message limits, QoS, Retain, and startup ramp-up. Monitor connection, publish, and error counts during a run.
+
+### Workspace data and backups
+
+- Import or export workspace configuration as JSON, including connections, subscriptions, publish templates, and their folders. Create local snapshots manually or on a schedule and set retention limits by count and total size. Manual snapshots can also include preferences and automation rules.
+- Restore snapshots by merging or replacing workspace data. Replacing the workspace clears the current local message history. Workspace exports and snapshots can contain connection credentials.
+- Upload snapshots manually or automatically to WebDAV or S3-compatible storage, with remote retention controls and options to download or restore snapshots on another device.
+
+### Appearance and updates
+
+- Use English or Simplified Chinese and a light, dark, or system theme. Customize the app icon color, animations, interface and payload fonts, notifications, and the in-memory message limit per connection.
+- Check for updates on launch or manually, review the bundled changelog in **Settings → About**, and install signed releases in the app when available. Settings also provide copyable support information and Developer Mode.
 
 ## Tech Stack
 
@@ -67,7 +87,7 @@ mqtt-pilot/
 ├── internal/
 │   ├── mqttclient/               # Paho MQTT 5.0 / 3.1.1 sessions, TLS builder & connection tester
 │   ├── storage/migrations/       # Embedded Goose SQLite schema migrations
-│   └── workspace/                # Connections, subscriptions, templates, live runtime, fonts & backup services
+│   └── workspace/                # MQTT services, simulator, backups, cloud sync, and updates
 ├── src/
 │   ├── components/               # UI components (ExplorerTree, MessagePane, VirtualMessageList, MessageCard, PublishTemplateDialog, SettingsDialog, etc.)
 │   ├── lib/                      # Topic matching, query engine, field diff, export, publish variables, settings & i18n
@@ -78,19 +98,19 @@ mqtt-pilot/
 └── docs/                         # Release notes and related documentation
 ```
 
-## Getting Started
+## Development
 
 ### Prerequisites
 
-- **Go** `1.27+`
+- **Go** `1.27.3` or newer. [go.mod](./go.mod)
 - **Bun** `1.x+`
-- **OS WebView**: Microsoft Edge WebView2 on Windows (pre-installed on Windows 10/11), WebKit on macOS, or WebKitGTK on Linux.
+- Windows uses Microsoft Edge WebView2, macOS uses WebKit, and Linux uses WebKitGTK.
 
 ### Install & Run in Development
 
 ```bash
 # 1. Install frontend dependencies
-bun install
+bun install --frozen-lockfile
 
 # 2. Launch the full desktop application in dev mode (Vite HMR + Go backend)
 bun run dev
@@ -114,44 +134,34 @@ bun run generate
 
 # Run Go unit & storage tests (CGO-free) and static analysis
 CGO_ENABLED=0 go test -count=1 ./...
-go vet ./...
+CGO_ENABLED=0 go vet ./...
 
 # Run frontend unit tests & TypeScript + Vite build check
 bun test
 bun run build:web
 ```
 
-### Releasing a New Version (GitHub Actions Cross-Platform Pipeline)
+### Releasing a new version
 
-Pushing a semver tag (`v*`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build Windows (NSIS installer & portable `.zip`), macOS (`.dmg` for `arm64` & `amd64`), and Linux (`.AppImage`, `.deb`, `.rpm`, `PKGBUILD`, `.tar.gz`), generate `SHA256SUMS.txt`, and publish the GitHub Release using notes from [`CHANGELOG.md`](./CHANGELOG.md):
+The release script bumps the version, runs checks, and creates a release commit and annotated tag. Pushing the tag triggers builds for Windows, macOS, and Linux, generates `SHA256SUMS.txt`, and publishes the GitHub release with notes from the changelog. [Release workflow](./.github/workflows/release.yml) · [Changelog](./CHANGELOG.md)
 
 ```bash
-# Bump version (patch | minor | major | X.Y.Z), update CHANGELOG.md, verify tests, commit, and create tag
-bun run release minor
-
-# Push commit & tag to trigger the cross-platform GitHub Release workflow (or pass --push above)
-git push origin HEAD --follow-tags
+# Run from a clean main branch. Choose patch, minor, major, or X.Y.Z.
+bun run release minor --push
 ```
 
-> **Signed In-App Updates (Optional):** Run `bunx mygo keygen` once, store `mygo-update.pub` in GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY` and `mygo-update.key` in Repository Secret `MYGO_UPDATER_PRIVATE_KEY` to enable verified delta/self-updates inside the desktop app. Without those keys, the app still notifies users on new releases and opens the direct asset download / GitHub Release page.
+To enable signed in-app updates, generate a key pair with `bunx mygo keygen`. Configure the GitHub repository variable `MYGO_UPDATER_PUBLIC_KEY` with `mygo-update.pub` and the repository secret `MYGO_UPDATER_PRIVATE_KEY` with `mygo-update.key`.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Enter` | Publish message (when Publish Drawer is focused) |
-| `F12` / `Ctrl+Shift+I` | Toggle Developer Tools Console (requires **Settings → Features → Developer Mode**) |
+| `Ctrl+Enter` / `Cmd+Enter` | Publish from the payload editor |
+| `F12` / `Ctrl+Shift+I` / `Cmd+Shift+I` | Toggle developer tools when **Settings → Features → Developer Mode** is enabled |
 
 ## Roadmap
 
-- [x] **MQTT 5.0 Extended Properties**: Support Message Expiry Interval, Response Topic, Correlation Data, User Properties, and Topic Alias
-- [x] **Session & Will Configuration**: Add Last Will and Testament (LWT), Clean Start / Clean Session, and Session Expiry Interval options
-- [ ] **Custom Payload Codecs**: Support Protobuf / Avro schema decoding and user-defined transform scripts
-- [x] **Payload Time-Series Visualization**: Plot numeric payload fields over time per topic
-- [x] **Multi-Connection Tabs & Split View**: Keep multiple connection panes open side by side or in tabs
-- [x] **Broker `$SYS` Monitor**: Dedicated view for parsing and displaying `$SYS/#` broker metrics
-- [x] **Shared Template Library & Batch Management**: Global cross-connection publish templates with multi-level folders, drag-and-drop reordering, context menus, batch actions, and JSON import/export
-- [x] **Cross-Platform Packaging & Auto-Update**: GitHub Actions release pipeline for Windows, macOS (`.dmg`), and Linux (`AppImage` / `.deb` / `.rpm`) plus built-in update checking & installation
+See the [roadmap](./docs/ROADMAP.md) for proposed improvements to protocol diagnostics, payload codecs, message replay, device testing, and workspace backups.
 
 ## Contributing
 
