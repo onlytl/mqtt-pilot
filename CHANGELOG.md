@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- **Single-Source Collapsible Changelog in Settings**:
+  - Replaced the separate static TypeScript changelog list with build-time parsing of `CHANGELOG.md` as the single source of truth for offline viewing in **Settings → About Us**, alongside a quick **GitHub Releases** link.
+  - Added collapsible version cards in **Settings → About Us** that expand only the currently running version by default and keep historical releases collapsed.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

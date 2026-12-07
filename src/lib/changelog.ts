@@ -1,45 +1,147 @@
-import type { AppLocale } from "./i18n";
-
-export interface ChangelogEntry {
-  version: string;
-  date: string;
-  highlights: Record<AppLocale, string[]>;
+export interface ChangelogBullet {
+  text: string;
+  children: string[];
 }
 
-/** Reserved structured changelog entries rendered in Settings -> About Us. */
-export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
-  {
-    version: "v0.2.0",
-    date: "2026-12-07",
-    highlights: {
-      "zh-CN": [
-        "新增应用自动更新能力：支持启动自动检查、手动检查、侧边栏版本指示与「新版本」提示弹窗及签名自更新",
-        "新增 GitHub Actions 全平台构建与发布流水线（Windows 安装包/便携版、macOS `.dmg`、Linux `.AppImage`/`.deb`/`.rpm`）与一键发版脚本",
-        "支持多连接并行标签与分屏工作区、Broker `$SYS/#` 监控面板与消息字段时序图",
-        "支持全局跨连接共享模板库（多级分组、拖拽排序、右键菜单与导入导出）、会话/遗嘱配置及 MQTT 5.0 扩展属性",
-      ],
-      "en-US": [
-        "Added in-app auto-update checking, sidebar version/update indicator, release notes dialog, and signed MyGo self-update support",
-        "Added GitHub Actions cross-platform release pipeline (Windows installer/portable ZIP, macOS `.dmg`, Linux `.AppImage`/`.deb`/`.rpm`) and one-command release helper",
-        "Added multi-connection tabs, side-by-side split workspace, Broker `$SYS/#` monitor, and numeric payload time-series visualization",
-        "Added global multi-level publish templates with drag-and-drop, context menus, session/LWT configuration, and full MQTT 5.0 properties",
-      ],
-    },
-  },
-  {
-    version: "v0.1.0",
-    date: "2026-12-02",
-    highlights: {
-      "zh-CN": [
-        "全新三栏紧凑工作台，支持连接栏、主题栏与底部发布区独立伸缩与折叠",
-        "支持 MQTT 5.0 与 3.1.1 连接管理、连通性测试及实时订阅推送",
-        "支持消息虚拟列表渲染、JSON / Plaintext / Base64 / Hex 查看与全局设置中心",
-      ],
-      "en-US": [
-        "Compact three-column workbench with collapsible and resizable sidebars and publish drawer",
-        "Full MQTT 5.0 & 3.1.1 connection management, test connect, and live pub/sub",
-        "Virtualized message stream, JSON / Plaintext / Base64 / Hex formats, and full Settings center",
-      ],
-    },
-  },
-];
+export interface ChangelogSection {
+  title: string;
+  items: ChangelogBullet[];
+}
+
+export interface ChangelogEntry {
+  /** Normalized semver string without leading "v" or brackets (e.g. "0.2.0"). */
+  version: string;
+  /** Display label prefixed with "v" (e.g. "v0.2.0"). */
+  displayVersion: string;
+  /** Optional ISO release date (e.g. "2026-12-07"). */
+  date: string;
+  sections: ChangelogSection[];
+}
+
+/** Strips optional brackets and a leading "v" from a version string. */
+export function normalizeChangelogVersion(raw: string): string {
+  const trimmed = raw.trim().replace(/^\[(.+)\]$/, "$1").trim();
+  return trimmed.replace(/^v/i, "");
+}
+
+function parseVersionHeading(headingText: string): { version: string; displayVersion: string; date: string } | null {
+  const match = headingText.trim().match(/^\[?([^\s\]]+)\]?(?:\s*[-—]\s*(.+))?$/);
+  if (!match) return null;
+
+  const rawVersion = match[1]?.trim() ?? "";
+  if (!rawVersion || rawVersion.toLowerCase() === "unreleased") {
+    return null;
+  }
+
+  const version = normalizeChangelogVersion(rawVersion);
+  if (!version) return null;
+
+  const date = (match[2] ?? "").trim();
+  return {
+    version,
+    displayVersion: `v${version}`,
+    date,
+  };
+}
+
+/**
+ * Parses Keep-a-Changelog formatted markdown into structured release entries,
+ * skipping the `[Unreleased]` section.
+ */
+export function parseChangelogMarkdown(markdown: string): ChangelogEntry[] {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const entries: ChangelogEntry[] = [];
+
+  let currentEntry: ChangelogEntry | null = null;
+  let currentSection: ChangelogSection | null = null;
+
+  const flushSection = () => {
+    if (currentEntry && currentSection && currentSection.items.length > 0) {
+      currentEntry.sections.push(currentSection);
+    }
+    currentSection = null;
+  };
+
+  const flushEntry = () => {
+    flushSection();
+    if (currentEntry && currentEntry.sections.length > 0) {
+      entries.push(currentEntry);
+    }
+    currentEntry = null;
+  };
+
+  const ensureSection = (title = ""): ChangelogSection => {
+    if (!currentSection) {
+      currentSection = { title, items: [] };
+    }
+    return currentSection;
+  };
+
+  for (const line of lines) {
+    const h2Match = line.match(/^##\s+(.+)$/);
+    if (h2Match && h2Match[1]) {
+      flushEntry();
+      const parsed = parseVersionHeading(h2Match[1]);
+      if (parsed) {
+        currentEntry = {
+          version: parsed.version,
+          displayVersion: parsed.displayVersion,
+          date: parsed.date,
+          sections: [],
+        };
+      }
+      continue;
+    }
+
+    if (!currentEntry) {
+      continue;
+    }
+
+    const h3Match = line.match(/^###\s+(.+)$/);
+    if (h3Match && h3Match[1]) {
+      flushSection();
+      currentSection = { title: h3Match[1].trim(), items: [] };
+      continue;
+    }
+
+    const childBulletMatch = line.match(/^\s{2,}[-*]\s+(.+)$/);
+    if (childBulletMatch && childBulletMatch[1]) {
+      const section = ensureSection();
+      const lastBullet = section.items[section.items.length - 1];
+      const text = childBulletMatch[1].trim();
+      if (lastBullet) {
+        lastBullet.children.push(text);
+      } else {
+        section.items.push({ text, children: [] });
+      }
+      continue;
+    }
+
+    const topBulletMatch = line.match(/^[-*]\s+(.+)$/);
+    if (topBulletMatch && topBulletMatch[1]) {
+      const section = ensureSection();
+      section.items.push({ text: topBulletMatch[1].trim(), children: [] });
+    }
+  }
+
+  flushEntry();
+  return entries;
+}
+
+/**
+ * Picks which release version should start expanded by default:
+ * expands the currently running version only (or falls back to the latest entry).
+ */
+export function resolveDefaultExpandedChangelogVersion(
+  entries: readonly ChangelogEntry[],
+  currentVersion: string,
+): string | null {
+  const first = entries[0];
+  if (!first) return null;
+  const target = normalizeChangelogVersion(currentVersion);
+  if (target) {
+    const matched = entries.find((entry) => entry.version === target);
+    if (matched) return matched.version;
+  }
+  return first.version;
+}

@@ -527,6 +527,9 @@ const zhCNMessages = {
   "settings.about.os": "操作系统",
   "settings.about.arch": "系统架构",
   "settings.about.changelog": "更新日志",
+  "settings.about.currentVersionBadge": "当前版本",
+  "settings.about.viewGitHubReleases": "GitHub 发布页",
+  "settings.about.changelogEmpty": "暂无更新日志",
 
   "app.disconnectedError": "连接断开：{error}",
   "app.errFolderName": "请输入目录名称",
@@ -1281,6 +1284,9 @@ const enUSMessages: Record<I18nKey, string> = {
   "settings.about.os": "OS",
   "settings.about.arch": "Architecture",
   "settings.about.changelog": "Changelog",
+  "settings.about.currentVersionBadge": "Current",
+  "settings.about.viewGitHubReleases": "GitHub Releases",
+  "settings.about.changelogEmpty": "No changelog entries available",
 
   "app.disconnectedError": "Disconnected: {error}",
   "app.errFolderName": "Please enter a folder name",

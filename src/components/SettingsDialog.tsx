@@ -11,9 +11,12 @@ import {
   ArrowUpCircle,
   Bell,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Database,
   Download,
+  ExternalLink,
   Info,
   Palette,
   RefreshCw,
@@ -22,9 +25,14 @@ import {
   Upload,
 } from "lucide-react";
 import { isMyGo } from "mygo-runtime";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import changelogRaw from "../../CHANGELOG.md?raw";
 import { APP_ICON_COLOR_OPTIONS } from "../lib/appIcon";
-import { CHANGELOG_ENTRIES } from "../lib/changelog";
+import {
+  normalizeChangelogVersion,
+  parseChangelogMarkdown,
+  resolveDefaultExpandedChangelogVersion,
+} from "../lib/changelog";
 import { SUPPORTED_LOCALES, useI18n, type AppLocale } from "../lib/i18n";
 import { saveTextFileWithPicker } from "../lib/messageExport";
 import {
@@ -40,10 +48,42 @@ import {
   type SubscriptionDisplayMode,
 } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
-import { System, type SupportInfo, type UpdateInfo } from "../mygo";
+import { System, Updater, type SupportInfo, type UpdateInfo } from "../mygo";
 import { AppIcon } from "./AppIcon";
 
 export type { Appearance } from "../lib/settings";
+
+const GITHUB_RELEASES_URL = "https://github.com/onlytl/mqtt-pilot/releases";
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(
+        <code key={key++} className="settings-changelog-code">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
 
 type SettingsSection = "appearance" | "features" | "data" | "about";
 
@@ -95,6 +135,41 @@ export default function SettingsDialog({
   });
   const [copiedSupport, setCopiedSupport] = useState(false);
   const [dataBusy, setDataBusy] = useState(false);
+
+  const changelogEntries = useMemo(() => parseChangelogMarkdown(changelogRaw), []);
+  const normalizedCurrentVersion = useMemo(
+    () => normalizeChangelogVersion(supportInfo.version || appVersion),
+    [appVersion, supportInfo.version],
+  );
+  const [expandedChangelogVersions, setExpandedChangelogVersions] = useState<string[]>(() => {
+    const initial = resolveDefaultExpandedChangelogVersion(changelogEntries, appVersion);
+    return initial ? [initial] : [];
+  });
+  const userToggledChangelogRef = useRef(false);
+
+  useEffect(() => {
+    if (userToggledChangelogRef.current) return;
+    const defaultVersion = resolveDefaultExpandedChangelogVersion(
+      changelogEntries,
+      supportInfo.version || appVersion,
+    );
+    setExpandedChangelogVersions(defaultVersion ? [defaultVersion] : []);
+  }, [appVersion, changelogEntries, supportInfo.version]);
+
+  const handleToggleChangelogVersion = (version: string) => {
+    userToggledChangelogRef.current = true;
+    setExpandedChangelogVersions((prev) =>
+      prev.includes(version) ? prev.filter((item) => item !== version) : [...prev, version],
+    );
+  };
+
+  const handleOpenGitHubReleases = () => {
+    if (hasRuntime) {
+      void Updater.openURL(GITHUB_RELEASES_URL);
+    } else {
+      window.open(GITHUB_RELEASES_URL, "_blank", "noopener,noreferrer");
+    }
+  };
 
   useEffect(() => {
     if (!hasRuntime) return;
@@ -969,21 +1044,87 @@ export default function SettingsDialog({
                   </MetadataList>
                 </div>
 
-                <div className="settings-group-heading">{t("settings.about.changelog")}</div>
+                <div className="settings-group-header-row">
+                  <span className="settings-group-heading">{t("settings.about.changelog")}</span>
+                  <Button
+                    label={t("settings.about.viewGitHubReleases")}
+                    icon={<ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />}
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleOpenGitHubReleases}
+                  />
+                </div>
                 <div className="settings-changelog-list">
-                  {CHANGELOG_ENTRIES.map((entry) => (
-                    <div key={entry.version} className="settings-card settings-changelog-item">
-                      <div className="settings-changelog-header">
-                        <Badge variant="info" label={entry.version} />
-                        <span className="settings-changelog-date">{entry.date}</span>
-                      </div>
-                      <ul className="settings-changelog-notes">
-                        {entry.highlights[locale].map((line) => (
-                          <li key={line}>{line}</li>
-                        ))}
-                      </ul>
+                  {changelogEntries.length > 0 ? (
+                    changelogEntries.map((entry) => {
+                      const isExpanded = expandedChangelogVersions.includes(entry.version);
+                      const isCurrent = entry.version === normalizedCurrentVersion;
+                      return (
+                        <div
+                          key={entry.version}
+                          className={`settings-card settings-changelog-item${isExpanded ? " is-expanded" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            className="settings-changelog-trigger"
+                            aria-expanded={isExpanded}
+                            onClick={() => handleToggleChangelogVersion(entry.version)}
+                          >
+                            <span className="settings-changelog-header-left">
+                              <span className="settings-changelog-chevron" aria-hidden="true">
+                                {isExpanded ? (
+                                  <ChevronDown size={13} strokeWidth={1.9} />
+                                ) : (
+                                  <ChevronRight size={13} strokeWidth={1.9} />
+                                )}
+                              </span>
+                              <Badge variant={isCurrent ? "info" : "neutral"} label={entry.displayVersion} />
+                              {isCurrent ? (
+                                <span className="settings-changelog-current-tag">
+                                  {t("settings.about.currentVersionBadge")}
+                                </span>
+                              ) : null}
+                            </span>
+                            {entry.date ? (
+                              <span className="settings-changelog-date">{entry.date}</span>
+                            ) : null}
+                          </button>
+
+                          {isExpanded ? (
+                            <div className="settings-changelog-body">
+                              {entry.sections.map((sec, idx) => (
+                                <div key={`${sec.title}-${idx}`} className="settings-changelog-section">
+                                  {sec.title ? (
+                                    <div className="settings-changelog-section-title">{sec.title}</div>
+                                  ) : null}
+                                  <ul className="settings-changelog-notes">
+                                    {sec.items.map((item, itemIdx) => (
+                                      <li key={`${item.text}-${itemIdx}`}>
+                                        <span>{renderInlineMarkdown(item.text)}</span>
+                                        {item.children.length > 0 ? (
+                                          <ul className="settings-changelog-subnotes">
+                                            {item.children.map((child, childIdx) => (
+                                              <li key={`${child}-${childIdx}`}>
+                                                {renderInlineMarkdown(child)}
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        ) : null}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="settings-card settings-changelog-empty">
+                      {t("settings.about.changelogEmpty")}
                     </div>
-                  ))}
+                  )}
                 </div>
               </div>
             ) : null}
