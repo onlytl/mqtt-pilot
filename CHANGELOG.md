@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 - **Auto-Update Experience**:
   - Background update check on launch (configurable via **Settings → Features → Auto-check updates on launch**) and manual **Check Now** action in **Settings → Features** and **About Us**.
