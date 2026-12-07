@@ -13,6 +13,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Activity,
   ArrowUp,
+  Bot,
   ChevronsDownUp,
   ChevronsUpDown,
   Clock,
@@ -25,6 +26,7 @@ import {
   Layers,
   LineChart,
   MessageSquare,
+  Network,
   Pause,
   Pin,
   Play,
@@ -58,6 +60,11 @@ import {
   matchesTopicFilter,
 } from "../lib/mqttTopic";
 import type { DefaultMessageDisplay } from "../lib/settings";
+import type {
+  AutomationLogEntry,
+  AutomationRule,
+  SimulatorDraftConfig,
+} from "../lib/automationRules";
 import { useAppToast } from "../lib/toast";
 import { normalizeTopicColor, resolveMessageTopicColor } from "../lib/topicColors";
 import type { TreeReorderPlan } from "../lib/treeOrder";
@@ -77,15 +84,18 @@ import type {
 import type {
   Connection,
   PublishTemplate,
+  SimulatorStatus,
   SubscriptionCatalog,
   TemplateCatalog,
   TemplateFolder,
 } from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
+import { AutomationPanel } from "./AutomationPanel";
 import { BrokerSysPanel } from "./BrokerSysPanel";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
 import { MessageChartPanel } from "./MessageChartPanel";
 import { PublishPanel } from "./PublishPanel";
+import { TopicTreeView } from "./TopicTreeView";
 import { VirtualMessageList } from "./VirtualMessageList";
 import type { BrokerSysEntry } from "../lib/brokerSys";
 
@@ -108,6 +118,7 @@ interface MessagePaneProps {
   isReceivePaused: boolean;
   onToggleReceivePaused: (paused: boolean) => void;
   onFilterByTopic?: (topic: string) => boolean;
+  onClearRetained?: (topic: string) => void | Promise<void>;
   sysEntries: ReadonlyMap<string, BrokerSysEntry>;
   isSysMonitoring: boolean;
   isSysMonitorBusy: boolean;
@@ -150,6 +161,18 @@ interface MessagePaneProps {
   scheduleStatus: ScheduledPublishStatus;
   onStartSchedule: () => void;
   onStopSchedule: () => void;
+  automationRules: readonly AutomationRule[];
+  ruleHitCountById: Record<string, number>;
+  onSaveAutomationRule: (rule: Omit<AutomationRule, "id"> & { id?: string }) => void;
+  onToggleAutomationRule: (ruleId: string, enabled: boolean) => void;
+  onDeleteAutomationRule: (ruleId: string) => void;
+  automationLogs: readonly AutomationLogEntry[];
+  onClearAutomationLogs: () => void;
+  simConfig: SimulatorDraftConfig;
+  onSimConfigChange: (patch: Partial<SimulatorDraftConfig>) => void;
+  simStatus: SimulatorStatus | null;
+  onStartSimulator: () => void | Promise<void>;
+  onStopSimulator: () => void | Promise<void>;
 }
 
 const payloadFormatOptions: { value: PayloadFormat; label: string }[] = [
@@ -174,6 +197,7 @@ export function MessagePane({
   isReceivePaused,
   onToggleReceivePaused,
   onFilterByTopic,
+  onClearRetained,
   sysEntries,
   isSysMonitoring,
   isSysMonitorBusy,
@@ -207,6 +231,18 @@ export function MessagePane({
   scheduleStatus,
   onStartSchedule,
   onStopSchedule,
+  automationRules,
+  ruleHitCountById,
+  onSaveAutomationRule,
+  onToggleAutomationRule,
+  onDeleteAutomationRule,
+  automationLogs,
+  onClearAutomationLogs,
+  simConfig,
+  onSimConfigChange,
+  simStatus,
+  onStartSimulator,
+  onStopSimulator,
 }: MessagePaneProps) {
   const { t, locale } = useI18n();
   const showToast = useAppToast();
@@ -246,6 +282,7 @@ export function MessagePane({
   const deferredSearch = useDeferredValue(search);
   const directionFilter = viewState.directionFilter;
   const payloadFormat = viewState.payloadFormat;
+  const messageViewMode = viewState.messageViewMode ?? "stream";
   const defaultCollapsed = viewState.defaultCollapsed ?? defaultMessageDisplay === "collapsed";
   const collapseOverrides = viewState.collapseOverrides;
   const expandedLongIds = viewState.expandedLongIds;
@@ -260,6 +297,8 @@ export function MessagePane({
   const [chartTopic, setChartTopic] = useState<string | null>(null);
   const [sysPanelOpen, setSysPanelOpen] = useState(false);
   const [sysPanelExpanded, setSysPanelExpanded] = useState(false);
+  const [automationOpen, setAutomationOpen] = useState(false);
+  const [automationExpanded, setAutomationExpanded] = useState(false);
   const [clockTick, setClockTick] = useState(0);
   const [streamMenuTarget, setStreamMenuTarget] = useState<{
     messageId: string | null;
@@ -294,6 +333,8 @@ export function MessagePane({
     setChartTopic(null);
     setSysPanelOpen(false);
     setSysPanelExpanded(false);
+    setAutomationOpen(false);
+    setAutomationExpanded(false);
   }, [connection?.id]);
 
   const handleToggleChartPanel = useCallback((open: boolean) => {
@@ -301,6 +342,8 @@ export function MessagePane({
     if (open) {
       setSysPanelOpen(false);
       setSysPanelExpanded(false);
+      setAutomationOpen(false);
+      setAutomationExpanded(false);
     } else {
       setChartExpanded(false);
     }
@@ -311,10 +354,31 @@ export function MessagePane({
     if (open) {
       setChartOpen(false);
       setChartExpanded(false);
+      setAutomationOpen(false);
+      setAutomationExpanded(false);
     } else {
       setSysPanelExpanded(false);
     }
   }, []);
+
+  const handleToggleAutomationPanel = useCallback((open: boolean) => {
+    setAutomationOpen(open);
+    if (open) {
+      setChartOpen(false);
+      setChartExpanded(false);
+      setSysPanelOpen(false);
+      setSysPanelExpanded(false);
+    } else {
+      setAutomationExpanded(false);
+    }
+  }, []);
+
+  const activeConnectionRulesCount = useMemo(() => {
+    if (!connection) return 0;
+    return automationRules.filter(
+      (r) => r.enabled && (r.connectionId === null || r.connectionId === connection.id),
+    ).length;
+  }, [automationRules, connection]);
 
   const activeSubscription = useMemo(() => {
     if (topicSelection?.kind !== "entry") return undefined;
@@ -1114,6 +1178,26 @@ export function MessagePane({
         </div>
 
         <div className="message-toolbar-right">
+          {simStatus?.running || activeConnectionRulesCount > 0 ? (
+            <Tooltip content={t("automation.toggleTooltip")} placement="below">
+              <button
+                type="button"
+                className={`toolbar-automation-pill${simStatus?.running ? " is-sim" : ""}`}
+                onClick={() => handleToggleAutomationPanel(true)}
+              >
+                <Bot size={12} strokeWidth={2} aria-hidden="true" />
+                <span>
+                  {simStatus?.running
+                    ? t("automation.pillSimRunning", {
+                        connected: simStatus.connectedDevices,
+                        target: simStatus.targetDevices,
+                      })
+                    : t("automation.pillRulesActive", { count: activeConnectionRulesCount })}
+                </span>
+              </button>
+            </Tooltip>
+          ) : null}
+
           {scheduleStatus.running ? (
             <Tooltip content={t("messages.schedulePillTooltip")} placement="below">
               <button
@@ -1177,10 +1261,32 @@ export function MessagePane({
               variant="ghost"
               size="sm"
               isIconOnly
-              isDisabled={filteredMessages.length === 0}
+              isDisabled={filteredMessages.length === 0 || messageViewMode === "tree"}
               onClick={handleToggleCollapseAll}
             />
           </Tooltip>
+
+          <ToggleButton
+            label={t("topicTree.title")}
+            icon={<Network size={14} strokeWidth={1.7} aria-hidden="true" />}
+            size="sm"
+            isIconOnly
+            isPressed={messageViewMode === "tree"}
+            onPressedChange={(pressed) =>
+              onViewStateChange({ messageViewMode: pressed ? "tree" : "stream" })
+            }
+            tooltip={t("topicTree.toggleTooltip")}
+          />
+
+          <ToggleButton
+            label={t("automation.title")}
+            icon={<Bot size={14} strokeWidth={1.7} aria-hidden="true" />}
+            size="sm"
+            isIconOnly
+            isPressed={automationOpen}
+            onPressedChange={handleToggleAutomationPanel}
+            tooltip={t("automation.toggleTooltip")}
+          />
 
           <ToggleButton
             label={t("sys.title")}
@@ -1314,8 +1420,64 @@ export function MessagePane({
         />
       ) : null}
 
-      {/* Middle Virtualized Message Stream with Delegated Context Menu */}
-      {!(chartOpen && chartExpanded) && !(sysPanelOpen && sysPanelExpanded) ? (
+      {automationOpen ? (
+        <AutomationPanel
+          connectionId={connection.id}
+          connectionName={connection.name}
+          isExpanded={automationExpanded}
+          onToggleExpanded={() => setAutomationExpanded((v) => !v)}
+          onClose={() => handleToggleAutomationPanel(false)}
+          rules={automationRules}
+          ruleHitCountById={ruleHitCountById}
+          onSaveRule={onSaveAutomationRule}
+          onToggleRuleEnabled={onToggleAutomationRule}
+          onDeleteRule={onDeleteAutomationRule}
+          logs={automationLogs}
+          onClearLogs={onClearAutomationLogs}
+          templateCatalog={templateCatalog}
+          simConfig={simConfig}
+          onSimConfigChange={onSimConfigChange}
+          simStatus={simStatus}
+          onStartSimulator={onStartSimulator}
+          onStopSimulator={onStopSimulator}
+        />
+      ) : null}
+
+      {/* Middle Message Stream OR Real-Time Topic Tree */}
+      {!(chartOpen && chartExpanded) &&
+      !(sysPanelOpen && sysPanelExpanded) &&
+      !(automationOpen && automationExpanded) ? (
+        messageViewMode === "tree" ? (
+          <TopicTreeView
+            messages={filteredMessages}
+            payloadFormat={payloadFormat}
+            isConnected={isConnected}
+            onFillPublish={onFillPublish}
+            onClearRetained={onClearRetained}
+            onFilterInStream={(topic) => {
+              onViewStateChange({ messageViewMode: "stream" });
+              if (!onFilterByTopic?.(topic)) {
+                onViewStateChange({
+                  messageViewMode: "stream",
+                  messageSearch: topic,
+                  searchMode: "text",
+                });
+              }
+            }}
+            onOpenChart={(topic) => {
+              setChartTopic(topic);
+              setChartOpen(true);
+            }}
+            onCopyText={(text, label) => {
+              if (typeof navigator === "undefined" || !navigator.clipboard) return;
+              void navigator.clipboard.writeText(text).then(
+                () => showToast({ body: t("common.copiedItem", { label }), uniqueID: "copy-ok" }),
+                () => showToast({ body: t("common.clipboardError"), type: "error", uniqueID: "copy-err" }),
+              );
+            }}
+            onOpenPublish={() => onTogglePublish(true)}
+          />
+        ) : (
         <div className="message-stream-context">
         <ContextMenu
           label={t("messages.contextMenuLabel")}
@@ -1407,6 +1569,7 @@ export function MessagePane({
           )}
         </ContextMenu>
         </div>
+        )
       ) : null}
 
       {/* Bottom Collapsible & Resizable Publish Drawer */}

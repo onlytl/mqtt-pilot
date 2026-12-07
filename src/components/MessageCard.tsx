@@ -10,7 +10,13 @@ import {
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n";
-import { extractInlinePreview, sliceLines, tokenizeJson, type JsonToken } from "../lib/jsonHighlight";
+import {
+  extractInlinePreview,
+  getJsonTokenClassName,
+  sliceLines,
+  tokenizeJson,
+  type JsonToken,
+} from "../lib/jsonHighlight";
 import {
   computeMessageFieldDiff,
   formatDiffValue,
@@ -152,25 +158,6 @@ function getFormattedPayload(
 
 export function formatMessageForCopy(msg: MqttMessage, format: PayloadFormat): string {
   return getFormattedPayload(msg, format, true).text;
-}
-
-function getTokenClassName(type: JsonToken["type"]): string | undefined {
-  switch (type) {
-    case "key":
-      return "tok-key";
-    case "string":
-      return "tok-string";
-    case "number":
-      return "tok-number";
-    case "boolean":
-      return "tok-boolean";
-    case "null":
-      return "tok-null";
-    case "punct":
-      return "tok-punct";
-    default:
-      return undefined;
-  }
 }
 
 interface MessageCardProps {
@@ -556,7 +543,7 @@ export const MessageCard = memo(function MessageCard({
             {display.tokens ? (
               <pre className="json-highlight-pre">
                 {display.tokens.map((tok, idx) => {
-                  const cls = getTokenClassName(tok.type);
+                  const cls = getJsonTokenClassName(tok.type);
                   return cls ? (
                     <span key={idx} className={cls}>
                       {tok.text}

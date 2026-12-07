@@ -4,6 +4,92 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+/** BackupOverview describes the backup folder path, active policy, and stored snapshots. */
+export interface BackupOverview {
+  backupDir: string;
+  policy: BackupPolicy;
+  records: BackupRecord[];
+  totalCount: number;
+  totalBytes: number;
+  lastBackupMs: number;
+}
+
+/** BackupPolicy controls automatic backup cadence and local retention limits. */
+export interface BackupPolicy {
+  autoEnabled: boolean;
+  intervalMinutes: number;
+  maxCount: number;
+  maxTotalSizeMB: number;
+}
+
+/** BackupRecord summarizes a stored backup snapshot shown in the history UI. */
+export interface BackupRecord {
+  id: string;
+  fileName: string;
+  filePath: string;
+  createdAt: string;
+  createdAtMs: number;
+  trigger: string;
+  appVersion: string;
+  sizeBytes: number;
+  folders: number;
+  connections: number;
+  subscriptions: number;
+  publishTemplates: number;
+  hasClientData: boolean;
+  contentHash: string;
+}
+
+/** CloudBackupItem represents a backup snapshot stored on a remote WebDAV or S3 target. */
+export interface CloudBackupItem {
+  key: string;
+  fileName: string;
+  backupId: string;
+  sizeBytes: number;
+  lastModifiedMs: number;
+  etag?: string;
+  syncedLocal: boolean;
+}
+
+/** CloudSyncConfig configures WebDAV or S3-compatible remote backup synchronization. */
+export interface CloudSyncConfig {
+  enabled: boolean;
+  autoUpload: boolean;
+  /** "webdav" | "s3" */
+  provider: string;
+  remoteMaxCount: number;
+  webdavEndpoint: string;
+  webdavUsername: string;
+  webdavPassword: string;
+  webdavPath: string;
+  s3Endpoint: string;
+  s3Region: string;
+  s3Bucket: string;
+  s3Prefix: string;
+  s3AccessKey: string;
+  s3SecretKey: string;
+  s3PathStyle: boolean;
+}
+
+/** CloudSyncEvent notifies the frontend of background or interactive cloud sync activity. */
+export interface CloudSyncEvent {
+  /** "syncing" | "success" | "error" */
+  status: string;
+  /** "upload" | "download" | "restore" | "delete" | "test" | "list" */
+  action: string;
+  fileName?: string;
+  message?: string;
+  timestamp: number;
+}
+
+/** CloudTestResult summarizes a connectivity and listing verification against the configured cloud provider. */
+export interface CloudTestResult {
+  ok: boolean;
+  provider: string;
+  message: string;
+  remoteCount: number;
+}
+
 /** Connection stores a broker profile. A zero FolderID places it at the root. */
 export interface Connection {
   id: number;
@@ -131,6 +217,18 @@ export interface ReorderNodeRequest {
   orderedIds: number[];
 }
 
+/** RestoreResult reports restored counts alongside any automatic pre-restore safety snapshot and client data. */
+export interface RestoreResult {
+  folders: number;
+  connections: number;
+  topicFolders: number;
+  subscriptions: number;
+  templateFolders: number;
+  publishTemplates: number;
+  preRestoreBackupId?: string;
+  clientDataJson?: string;
+}
+
 /** SaveFileRequest describes a text export payload written via a native save dialog. */
 export interface SaveFileRequest {
   title: string;
@@ -143,6 +241,34 @@ export interface SaveFileRequest {
 export interface SaveFileResult {
   saved: boolean;
   path: string;
+}
+
+/** SimulatorConfig configures a concurrent multi-device virtual publish workload. */
+export interface SimulatorConfig {
+  connectionId: number;
+  deviceCount: number;
+  clientIdPrefix: string;
+  topicTemplate: string;
+  payloadTemplate: string;
+  qos: number;
+  retained: boolean;
+  intervalMs: number;
+  messagesPerDevice: number;
+  rampUpMs: number;
+}
+
+/** SimulatorStatus reports live telemetry for a multi-device simulation run. */
+export interface SimulatorStatus {
+  connectionId: number;
+  running: boolean;
+  targetDevices: number;
+  connectedDevices: number;
+  failedDevices: number;
+  publishedCount: number;
+  errorCount: number;
+  startedAtMs: number;
+  elapsedMs: number;
+  lastError?: string;
 }
 
 /** Subscription stores a topic filter, QoS, alias, enabled state, color tag, and sort position. */
@@ -331,6 +457,64 @@ export const MQTT = {
   sysMonitorStatus: bind<[number], boolean>("MQTT.SysMonitorStatus", (connectionID: number) => [connectionID]),
 } as const;
 
+/** Simulator manages concurrent multi-device virtual MQTT publishers per connection. */
+export const Simulator = {
+  /** CloseAll stops every active simulator run during application shutdown. */
+  closeAll: bind<[], void>("Simulator.CloseAll", () => []),
+  /** ListStatuses returns the current or last-known simulator statuses across all connections. */
+  listStatuses: bind<[], SimulatorStatus[]>("Simulator.ListStatuses", () => []),
+  /** Start launches concurrent simulated devices targeting cfg.ConnectionID. */
+  start: bind<[SimulatorConfig], SimulatorStatus>("Simulator.Start", (cfg: SimulatorConfig) => [cfg]),
+  /** Status returns the latest simulator telemetry for connectionID. */
+  status: bind<[number], SimulatorStatus>("Simulator.Status", (connectionID: number) => [connectionID]),
+  /** Stop halts any active simulator run for connectionID and waits for simulated clients to disconnect. */
+  stop: bind<[number], SimulatorStatus>("Simulator.Stop", (connectionID: number) => [connectionID]),
+} as const;
+
+/** Backup manages scheduled/manual local backup snapshots, retention pruning, and safe restore. */
+export const Backup = {
+  /** Close stops the background auto-backup scheduler cleanly. */
+  close: bind<[], void>("Backup.Close", () => []),
+  /** CreateNow immediately creates a manual workspace backup snapshot and applies retention pruning. */
+  createNow: bind<[string], BackupRecord>("Backup.CreateNow", (clientDataJSON: string) => [clientDataJSON]),
+  /** Delete deletes a stored backup snapshot by ID and returns the refreshed overview. */
+  delete: bind<[string], BackupOverview>("Backup.Delete", (backupID: string) => [backupID]),
+  /** OpenBackupDir opens the local backup storage directory in the OS file manager. */
+  openBackupDir: bind<[], void>("Backup.OpenBackupDir", () => []),
+  /** Overview returns the active backup retention policy and all locally stored backup records. */
+  overview: bind<[], BackupOverview>("Backup.Overview", () => []),
+  /** Restore restores workspace entities from the chosen backup snapshot (`mode`: "replace" or "merge"). */
+  restore: bind<[string, string], RestoreResult>("Backup.Restore", (backupID: string, mode: string) => [backupID, mode]),
+  /** SavePolicy updates auto-backup interval and retention limits, pruning older snapshots immediately. */
+  savePolicy: bind<[BackupPolicy], BackupOverview>("Backup.SavePolicy", (policy: BackupPolicy) => [policy]),
+  /** StartScheduler starts the background automatic backup ticker once. */
+  startScheduler: bind<[], void>("Backup.StartScheduler", () => []),
+} as const;
+
+/** CloudSync manages remote backup synchronization over WebDAV or S3-compatible object storage. */
+export const CloudSync = {
+  /** Close cancels and waits for any in-flight background cloud uploads. */
+  close: bind<[], void>("CloudSync.Close", () => []),
+  /** DeleteRemote deletes a remote backup snapshot by object key or file name. */
+  deleteRemote: bind<[string], void>("CloudSync.DeleteRemote", (keyOrFileName: string) => [keyOrFileName]),
+  /** DownloadToLocal downloads a remote backup snapshot and saves it into the local `<dataDir>/backups/` directory. */
+  downloadToLocal: bind<[string], BackupRecord>("CloudSync.DownloadToLocal", (keyOrFileName: string) => [keyOrFileName]),
+  /** GetConfig returns the stored cloud synchronization configuration (with safe defaults if unset). */
+  getConfig: bind<[], CloudSyncConfig>("CloudSync.GetConfig", () => []),
+  /** ListRemote fetches all `.json` backup snapshots on the remote store and marks which ones exist locally. */
+  listRemote: bind<[], CloudBackupItem[]>("CloudSync.ListRemote", () => []),
+  /** RestoreRemote downloads a remote snapshot to local backup storage and restores it using `mode` ("replace" or "merge"). */
+  restoreRemote: bind<[string, string], RestoreResult>("CloudSync.RestoreRemote", (keyOrFileName: string, mode: string) => [keyOrFileName, mode]),
+  /** SaveConfig validates, normalizes, and persists the cloud synchronization configuration (`0o600`). */
+  saveConfig: bind<[CloudSyncConfig], CloudSyncConfig>("CloudSync.SaveConfig", (cfg: CloudSyncConfig) => [cfg]),
+  /** TestConnection tests credentials and remote directory/bucket reachability for the provided config without saving it. */
+  testConnection: bind<[CloudSyncConfig], CloudTestResult>("CloudSync.TestConnection", (cfg: CloudSyncConfig) => [cfg]),
+  /** UploadBackup uploads an existing local backup snapshot by ID (or file name) and applies remote retention pruning. */
+  uploadBackup: bind<[string], CloudBackupItem>("CloudSync.UploadBackup", (backupID: string) => [backupID]),
+  /** UploadNow creates a manual local snapshot (incorporating client settings JSON) and uploads it immediately. */
+  uploadNow: bind<[string], CloudBackupItem>("CloudSync.UploadNow", (clientDataJSON: string) => [clientDataJSON]),
+} as const;
+
 /** System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls. */
 export const System = {
   /** ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON. */
@@ -374,5 +558,8 @@ export const events = {
   mqttMessage: event<Message>("mqtt:message"),
   mqttSysMessage: event<Message>("mqtt:sysMessage"),
   mqttState: event<ConnectionStateEvent>("mqtt:state"),
+  simulatorStatus: event<SimulatorStatus>("simulator:status"),
+  backupUpdated: event<BackupOverview>("backup:updated"),
+  cloudSync: event<CloudSyncEvent>("cloud:sync"),
   updateProgress: event<UpdateProgressEvent>("update:progress"),
 } as const;

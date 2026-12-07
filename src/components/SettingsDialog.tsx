@@ -2,26 +2,39 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Divider } from "@astryxdesign/core/Divider";
+import { InputGroup } from "@astryxdesign/core/InputGroup";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import {
   ArrowUpCircle,
   Bell,
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Copy,
   Database,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  HardDrive,
   Info,
   Palette,
+  PlugZap,
   RefreshCw,
+  RotateCcw,
+  Save,
   SlidersHorizontal,
   Terminal,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { isMyGo } from "mygo-runtime";
@@ -35,6 +48,7 @@ import {
 } from "../lib/changelog";
 import { SUPPORTED_LOCALES, useI18n, type AppLocale } from "../lib/i18n";
 import { saveTextFileWithPicker } from "../lib/messageExport";
+import { formatTimestamp } from "../lib/mqttTopic";
 import {
   FALLBACK_MESSAGE_FONTS,
   FALLBACK_UI_FONTS,
@@ -48,12 +62,61 @@ import {
   type SubscriptionDisplayMode,
 } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
-import { System, Updater, type SupportInfo, type UpdateInfo } from "../mygo";
+import {
+  Backup,
+  CloudSync,
+  events,
+  System,
+  Updater,
+  type BackupOverview,
+  type BackupPolicy,
+  type CloudBackupItem,
+  type CloudSyncConfig,
+  type SupportInfo,
+  type UpdateInfo,
+} from "../mygo";
 import { AppIcon } from "./AppIcon";
 
 export type { Appearance } from "../lib/settings";
 
 const GITHUB_RELEASES_URL = "https://github.com/onlytl/mqtt-pilot/releases";
+
+const DEFAULT_BACKUP_POLICY: BackupPolicy = {
+  autoEnabled: true,
+  intervalMinutes: 1440,
+  maxCount: 20,
+  maxTotalSizeMB: 50,
+};
+
+const DEFAULT_CLOUD_CONFIG: CloudSyncConfig = {
+  enabled: false,
+  autoUpload: false,
+  provider: "webdav",
+  remoteMaxCount: 30,
+  webdavEndpoint: "",
+  webdavUsername: "",
+  webdavPassword: "",
+  webdavPath: "/mqtt-pilot-backups",
+  s3Endpoint: "",
+  s3Region: "us-east-1",
+  s3Bucket: "",
+  s3Prefix: "mqtt-pilot-backups",
+  s3AccessKey: "",
+  s3SecretKey: "",
+  s3PathStyle: true,
+};
+
+function formatBackupSizeShort(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatBackupSizeMB(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0.00";
+  return (bytes / (1024 * 1024)).toFixed(2);
+}
 
 function renderInlineMarkdown(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
@@ -85,7 +148,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   return parts;
 }
 
-type SettingsSection = "appearance" | "features" | "data" | "about";
+type SettingsSection = "appearance" | "features" | "data" | "cloud" | "about";
 
 interface SettingsDialogProps {
   settings: AppSettings;
@@ -105,6 +168,8 @@ interface SettingsDialogProps {
     publishTemplates?: number;
   };
   onWorkspaceImported: () => void;
+  getClientBackupData?: () => string;
+  onRestoreClientData?: (rawClientJSON: string) => void;
   onClose: () => void;
 }
 
@@ -119,6 +184,8 @@ export default function SettingsDialog({
   onExportPreview,
   onImportPreview,
   onWorkspaceImported,
+  getClientBackupData,
+  onRestoreClientData,
   onClose,
 }: SettingsDialogProps) {
   const { t, locale } = useI18n();
@@ -135,6 +202,30 @@ export default function SettingsDialog({
   });
   const [copiedSupport, setCopiedSupport] = useState(false);
   const [dataBusy, setDataBusy] = useState(false);
+  const [backupOverview, setBackupOverview] = useState<BackupOverview>(() => ({
+    backupDir: "~/.mqtt-pilot/backups",
+    policy: DEFAULT_BACKUP_POLICY,
+    records: [],
+    totalCount: 0,
+    totalBytes: 0,
+    lastBackupMs: 0,
+  }));
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
+  const previewPayloadsRef = useRef<Record<string, string>>({});
+
+  const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(DEFAULT_CLOUD_CONFIG);
+  const [cloudSavedEnabled, setCloudSavedEnabled] = useState(false);
+  const [cloudRemoteItems, setCloudRemoteItems] = useState<CloudBackupItem[]>([]);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudTesting, setCloudTesting] = useState(false);
+  const [cloudListing, setCloudListing] = useState(false);
+  const [showCloudSecret, setShowCloudSecret] = useState(false);
+  const [confirmCloudRestoreKey, setConfirmCloudRestoreKey] = useState<string | null>(null);
+  const [uploadingBackupId, setUploadingBackupId] = useState<string | null>(null);
+  const interactiveCloudOpRef = useRef(false);
+  const cloudSavedEnabledRef = useRef(false);
+  cloudSavedEnabledRef.current = cloudSavedEnabled;
 
   const changelogEntries = useMemo(() => parseChangelogMarkdown(changelogRaw), []);
   const normalizedCurrentVersion = useMemo(
@@ -191,6 +282,550 @@ export default function SettingsDialog({
     };
   }, [hasRuntime]);
 
+  useEffect(() => {
+    if (!hasRuntime) return;
+    let active = true;
+    void Backup.overview().then(
+      (ov) => {
+        if (active) setBackupOverview(ov);
+      },
+      () => {},
+    );
+    const off = events.backupUpdated.on((ov) => {
+      if (active) setBackupOverview(ov);
+    });
+    return () => {
+      active = false;
+      off();
+    };
+  }, [hasRuntime]);
+
+  useEffect(() => {
+    if (!hasRuntime) return;
+    let active = true;
+
+    void CloudSync.getConfig().then(
+      (cfg) => {
+        if (!active) return;
+        setCloudConfig(cfg);
+        cloudSavedEnabledRef.current = cfg.enabled;
+        setCloudSavedEnabled(cfg.enabled);
+        if (cfg.enabled) {
+          void CloudSync.listRemote().then(
+            (items) => {
+              if (active) setCloudRemoteItems(items);
+            },
+            () => {},
+          );
+        }
+      },
+      () => {},
+    );
+
+    const offCloud = events.cloudSync.on((ev) => {
+      if (!active) return;
+      if (ev.status === "success") {
+        if ((ev.action === "upload" || ev.action === "delete") && cloudSavedEnabledRef.current) {
+          void CloudSync.listRemote().then(
+            (items) => {
+              if (active) setCloudRemoteItems(items);
+            },
+            () => {},
+          );
+        }
+        if (ev.action === "download") {
+          void Backup.overview().then(
+            (ov) => {
+              if (active) setBackupOverview(ov);
+            },
+            () => {},
+          );
+        }
+      } else if (
+        ev.status === "error" &&
+        ev.action === "upload" &&
+        !interactiveCloudOpRef.current &&
+        ev.message
+      ) {
+        showToast({
+          body: t("settings.cloud.autoUploadFailed", { error: ev.message }),
+          type: "error",
+          uniqueID: "cloud-auto-upload-err",
+        });
+      }
+    });
+
+    return () => {
+      active = false;
+      offCloud();
+    };
+  }, [hasRuntime, showToast, t]);
+
+  const backupIntervalOptions = useMemo(() => {
+    const base = [
+      { value: "15", label: t("settings.backup.interval15m") },
+      { value: "30", label: t("settings.backup.interval30m") },
+      { value: "60", label: t("settings.backup.interval1h") },
+      { value: "360", label: t("settings.backup.interval6h") },
+      { value: "720", label: t("settings.backup.interval12h") },
+      { value: "1440", label: t("settings.backup.interval24h") },
+      { value: "10080", label: t("settings.backup.interval7d") },
+    ];
+    const curVal = String(backupOverview.policy.intervalMinutes);
+    if (!base.some((item) => item.value === curVal)) {
+      base.push({ value: curVal, label: `${curVal} min` });
+    }
+    return base;
+  }, [backupOverview.policy.intervalMinutes, t]);
+
+  async function handleRefreshBackups() {
+    if (!hasRuntime) return;
+    setBackupBusy(true);
+    try {
+      const ov = await Backup.overview();
+      setBackupOverview(ov);
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleUpdateBackupPolicy(patch: Partial<BackupPolicy>) {
+    const nextPolicy: BackupPolicy = {
+      ...backupOverview.policy,
+      ...patch,
+    };
+    setBackupOverview((prev) => ({ ...prev, policy: nextPolicy }));
+    if (!hasRuntime) {
+      showToast({ body: t("settings.backup.policySavedToast"), uniqueID: "backup-policy-ok" });
+      return;
+    }
+    try {
+      const ov = await Backup.savePolicy(nextPolicy);
+      setBackupOverview(ov);
+      showToast({ body: t("settings.backup.policySavedToast"), uniqueID: "backup-policy-ok" });
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.policySaveFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "backup-policy-err",
+      });
+    }
+  }
+
+  async function handleCreateBackupNow() {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const clientData = getClientBackupData?.() ?? "";
+      if (!hasRuntime) {
+        const previewJson = onExportPreview?.() ?? "{}";
+        const nowMs = Date.now();
+        const id = `preview-backup-${nowMs}`;
+        previewPayloadsRef.current[id] = previewJson;
+        let parsed: Record<string, unknown[]> = {};
+        try {
+          parsed = JSON.parse(previewJson) as Record<string, unknown[]>;
+        } catch {
+          parsed = {};
+        }
+        const newRec = {
+          id,
+          fileName: `${id}.json`,
+          filePath: id,
+          createdAt: new Date(nowMs).toISOString(),
+          createdAtMs: nowMs,
+          trigger: "manual",
+          appVersion,
+          sizeBytes: new Blob([previewJson]).size,
+          folders: Array.isArray(parsed.connectionFolders) ? parsed.connectionFolders.length : 0,
+          connections: Array.isArray(parsed.connections) ? parsed.connections.length : 0,
+          subscriptions: Array.isArray(parsed.subscriptions) ? parsed.subscriptions.length : 0,
+          publishTemplates: Array.isArray(parsed.publishTemplates) ? parsed.publishTemplates.length : 0,
+          hasClientData: Boolean(clientData),
+          contentHash: String(nowMs),
+        };
+        setBackupOverview((prev) => {
+          const merged = [newRec, ...prev.records].slice(0, prev.policy.maxCount);
+          return {
+            ...prev,
+            records: merged,
+            totalCount: merged.length,
+            totalBytes: merged.reduce((sum, item) => sum + item.sizeBytes, 0),
+            lastBackupMs: nowMs,
+          };
+        });
+        showToast({
+          body: t("settings.backup.createdToast", {
+            connections: newRec.connections,
+            subscriptions: newRec.subscriptions,
+            templates: newRec.publishTemplates,
+          }),
+          uniqueID: "backup-now-ok",
+        });
+        return;
+      }
+
+      const rec = await Backup.createNow(clientData);
+      const ov = await Backup.overview();
+      setBackupOverview(ov);
+      showToast({
+        body: t("settings.backup.createdToast", {
+          connections: rec.connections,
+          subscriptions: rec.subscriptions,
+          templates: rec.publishTemplates,
+        }),
+        uniqueID: "backup-now-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.createFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "backup-now-err",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreBackup(backupId: string, mode: "replace" | "merge") {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      if (!hasRuntime) {
+        const raw = previewPayloadsRef.current[backupId];
+        const res = raw ? (onImportPreview?.(raw) ?? { connections: 0, subscriptions: 0, publishTemplates: 0 }) : { connections: 0, subscriptions: 0, publishTemplates: 0 };
+        setConfirmRestoreId(null);
+        showToast({
+          body: t(
+            mode === "replace"
+              ? "settings.backup.restoreSuccessReplace"
+              : "settings.backup.restoreSuccessMerge",
+            {
+              connections: res.connections,
+              subscriptions: res.subscriptions,
+              templates: res.publishTemplates ?? 0,
+            },
+          ),
+          uniqueID: "backup-restore-ok",
+        });
+        return;
+      }
+
+      const res = await Backup.restore(backupId, mode);
+      if (res.clientDataJson) {
+        onRestoreClientData?.(res.clientDataJson);
+      }
+      onWorkspaceImported();
+      setConfirmRestoreId(null);
+      const ov = await Backup.overview();
+      setBackupOverview(ov);
+      showToast({
+        body: t(
+          mode === "replace"
+            ? "settings.backup.restoreSuccessReplace"
+            : "settings.backup.restoreSuccessMerge",
+          {
+            connections: res.connections,
+            subscriptions: res.subscriptions,
+            templates: res.publishTemplates,
+          },
+        ),
+        uniqueID: "backup-restore-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.restoreFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "backup-restore-err",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleDeleteBackup(backupId: string) {
+    if (backupBusy) return;
+    if (confirmRestoreId === backupId) setConfirmRestoreId(null);
+    setBackupBusy(true);
+    try {
+      if (!hasRuntime) {
+        delete previewPayloadsRef.current[backupId];
+        setBackupOverview((prev) => {
+          const next = prev.records.filter((r) => r.id !== backupId);
+          return {
+            ...prev,
+            records: next,
+            totalCount: next.length,
+            totalBytes: next.reduce((sum, r) => sum + r.sizeBytes, 0),
+          };
+        });
+        showToast({ body: t("settings.backup.deletedToast"), uniqueID: "backup-del-ok" });
+        return;
+      }
+
+      const ov = await Backup.delete(backupId);
+      setBackupOverview(ov);
+      showToast({ body: t("settings.backup.deletedToast"), uniqueID: "backup-del-ok" });
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.deleteFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "backup-del-err",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleOpenBackupDir() {
+    if (!hasRuntime) return;
+    try {
+      await Backup.openBackupDir();
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.openDirFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "backup-dir-err",
+      });
+    }
+  }
+
+  async function refreshRemoteListQuiet() {
+    if (!hasRuntime) return;
+    setCloudListing(true);
+    try {
+      const items = await CloudSync.listRemote();
+      setCloudRemoteItems(items);
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.listFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-list-err",
+      });
+    } finally {
+      setCloudListing(false);
+    }
+  }
+
+  async function handleTestCloudConnection() {
+    if (!hasRuntime || cloudTesting || cloudBusy) return;
+    setCloudTesting(true);
+    interactiveCloudOpRef.current = true;
+    try {
+      const res = await CloudSync.testConnection(cloudConfig);
+      showToast({
+        body: t("settings.cloud.testSuccess", { count: res.remoteCount }),
+        uniqueID: "cloud-test-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.testFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-test-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setCloudTesting(false);
+    }
+  }
+
+  async function handleSaveCloudConfig() {
+    if (cloudBusy) return;
+    setCloudBusy(true);
+    interactiveCloudOpRef.current = true;
+    try {
+      if (!hasRuntime) {
+        setCloudSavedEnabled(cloudConfig.enabled);
+        showToast({ body: t("settings.cloud.configSavedToast"), uniqueID: "cloud-save-ok" });
+        return;
+      }
+      const saved = await CloudSync.saveConfig(cloudConfig);
+      setCloudConfig(saved);
+      setCloudSavedEnabled(saved.enabled);
+      showToast({ body: t("settings.cloud.configSavedToast"), uniqueID: "cloud-save-ok" });
+      if (saved.enabled) {
+        await refreshRemoteListQuiet();
+      } else {
+        setCloudRemoteItems([]);
+      }
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.configSaveFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-save-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleUploadSnapshotNow() {
+    if (!hasRuntime || cloudBusy) return;
+    setCloudBusy(true);
+    interactiveCloudOpRef.current = true;
+    try {
+      const clientDataJson = getClientBackupData?.() ?? "";
+      const item = await CloudSync.uploadNow(clientDataJson);
+      showToast({
+        body: t("settings.cloud.uploadSuccess", { name: item.fileName }),
+        uniqueID: "cloud-upload-ok",
+      });
+      const [ov, items] = await Promise.all([Backup.overview(), CloudSync.listRemote()]);
+      setBackupOverview(ov);
+      setCloudRemoteItems(items);
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.uploadFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-upload-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleUploadLocalBackup(backupId: string) {
+    if (!hasRuntime || uploadingBackupId) return;
+    setUploadingBackupId(backupId);
+    interactiveCloudOpRef.current = true;
+    try {
+      const item = await CloudSync.uploadBackup(backupId);
+      showToast({
+        body: t("settings.cloud.uploadSuccess", { name: item.fileName }),
+        uniqueID: "cloud-upload-ok",
+      });
+      if (cloudSavedEnabled) {
+        const items = await CloudSync.listRemote();
+        setCloudRemoteItems(items);
+      }
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.uploadFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-upload-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setUploadingBackupId(null);
+    }
+  }
+
+  async function handleDownloadRemoteSnapshot(item: CloudBackupItem) {
+    if (!hasRuntime || cloudBusy) return;
+    setCloudBusy(true);
+    interactiveCloudOpRef.current = true;
+    try {
+      const rec = await CloudSync.downloadToLocal(item.key);
+      showToast({
+        body: t("settings.cloud.downloadSuccess", { name: rec.fileName }),
+        uniqueID: "cloud-dl-ok",
+      });
+      const [ov, items] = await Promise.all([Backup.overview(), CloudSync.listRemote()]);
+      setBackupOverview(ov);
+      setCloudRemoteItems(items);
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.downloadFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-dl-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleRestoreRemoteSnapshot(item: CloudBackupItem, mode: "replace" | "merge") {
+    if (!hasRuntime || cloudBusy) return;
+    setCloudBusy(true);
+    interactiveCloudOpRef.current = true;
+    try {
+      const res = await CloudSync.restoreRemote(item.key, mode);
+      if (res.clientDataJson) {
+        onRestoreClientData?.(res.clientDataJson);
+      }
+      onWorkspaceImported();
+      setConfirmCloudRestoreKey(null);
+      const [ov, items] = await Promise.all([Backup.overview(), CloudSync.listRemote()]);
+      setBackupOverview(ov);
+      setCloudRemoteItems(items);
+      showToast({
+        body: t(
+          mode === "replace"
+            ? "settings.backup.restoreSuccessReplace"
+            : "settings.backup.restoreSuccessMerge",
+          {
+            connections: res.connections,
+            subscriptions: res.subscriptions,
+            templates: res.publishTemplates,
+          },
+        ),
+        uniqueID: "cloud-restore-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.restoreFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-restore-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleDeleteRemoteSnapshot(item: CloudBackupItem) {
+    if (!hasRuntime || cloudBusy) return;
+    if (confirmCloudRestoreKey === item.key) setConfirmCloudRestoreKey(null);
+    setCloudBusy(true);
+    interactiveCloudOpRef.current = true;
+    try {
+      await CloudSync.deleteRemote(item.key);
+      showToast({
+        body: t("settings.cloud.deletedToast", { name: item.fileName }),
+        uniqueID: "cloud-del-ok",
+      });
+      setCloudRemoteItems((prev) => prev.filter((x) => x.key !== item.key));
+    } catch (err) {
+      showToast({
+        body: t("settings.cloud.deleteFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "cloud-del-err",
+      });
+    } finally {
+      interactiveCloudOpRef.current = false;
+      setCloudBusy(false);
+    }
+  }
+
   const uiFontOptions = useMemo(() => {
     const merged = Array.from(new Set([...systemFonts, ...FALLBACK_UI_FONTS])).sort((a, b) =>
       a.localeCompare(b),
@@ -240,6 +875,7 @@ export default function SettingsDialog({
     { id: "appearance", label: t("settings.nav.appearance"), icon: Palette },
     { id: "features", label: t("settings.nav.features"), icon: SlidersHorizontal },
     { id: "data", label: t("settings.nav.data"), icon: Database },
+    { id: "cloud", label: t("settings.nav.cloudSync"), icon: Cloud },
     { id: "about", label: t("settings.nav.about"), icon: Info },
   ];
 
@@ -927,6 +1563,276 @@ export default function SettingsDialog({
                   <p>{t("settings.data.subtitle")}</p>
                 </div>
 
+                {/* Auto-Backup & Retention Policy */}
+                <div className="settings-group-header-row">
+                  <span className="settings-group-heading">{t("settings.backup.policyHeading")}</span>
+                  <Button
+                    label={t("settings.backup.backupNowBtn")}
+                    icon={<HardDrive size={13} strokeWidth={1.75} aria-hidden="true" />}
+                    variant="primary"
+                    size="sm"
+                    isLoading={backupBusy}
+                    onClick={() => void handleCreateBackupNow()}
+                  />
+                </div>
+
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.backup.autoEnabled")}</span>
+                      <span className="settings-row-desc">{t("settings.backup.autoEnabledDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.backup.autoEnabled")}
+                      isLabelHidden
+                      size="sm"
+                      value={backupOverview.policy.autoEnabled}
+                      onChange={(autoEnabled) => void handleUpdateBackupPolicy({ autoEnabled })}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.backup.interval")}</span>
+                      <span className="settings-row-desc">{t("settings.backup.intervalDesc")}</span>
+                    </div>
+                    <Selector
+                      label={t("settings.backup.interval")}
+                      isLabelHidden
+                      size="sm"
+                      width={148}
+                      isDisabled={!backupOverview.policy.autoEnabled}
+                      options={backupIntervalOptions}
+                      value={String(backupOverview.policy.intervalMinutes)}
+                      onChange={(val) => {
+                        const mins = Number(val);
+                        if (Number.isFinite(mins) && mins >= 5) {
+                          void handleUpdateBackupPolicy({ intervalMinutes: mins });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.backup.maxCount")}</span>
+                      <span className="settings-row-desc">{t("settings.backup.maxCountDesc")}</span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.backup.maxCount")}
+                      isLabelHidden
+                      size="sm"
+                      width={108}
+                      min={1}
+                      max={500}
+                      step={1}
+                      isIntegerOnly
+                      value={backupOverview.policy.maxCount}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          void handleUpdateBackupPolicy({ maxCount: Math.max(1, Math.round(val)) });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.backup.maxSizeMB")}</span>
+                      <span className="settings-row-desc">{t("settings.backup.maxSizeMBDesc")}</span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.backup.maxSizeMB")}
+                      isLabelHidden
+                      size="sm"
+                      width={108}
+                      min={1}
+                      max={2048}
+                      step={5}
+                      isIntegerOnly
+                      value={backupOverview.policy.maxTotalSizeMB}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          void handleUpdateBackupPolicy({
+                            maxTotalSizeMB: Math.max(1, Math.round(val)),
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.backup.storageDir")}</span>
+                      <code className="settings-backup-path" title={backupOverview.backupDir}>
+                        {backupOverview.backupDir}
+                      </code>
+                    </div>
+                    <Button
+                      label={t("settings.backup.openDirBtn")}
+                      icon={<FolderOpen size={13} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="secondary"
+                      size="sm"
+                      isDisabled={!hasRuntime}
+                      onClick={() => void handleOpenBackupDir()}
+                    />
+                  </div>
+                </div>
+
+                {/* Backup History & Restore */}
+                <div className="settings-group-header-row">
+                  <span className="settings-group-heading">{t("settings.backup.historyHeading")}</span>
+                  <div className="settings-backup-history-actions">
+                    <span className="settings-backup-usage">
+                      {t("settings.backup.historySummary", {
+                        count: backupOverview.totalCount,
+                        usedMB: formatBackupSizeMB(backupOverview.totalBytes),
+                        limitMB: backupOverview.policy.maxTotalSizeMB,
+                      })}
+                    </span>
+                    <Button
+                      label={t("settings.backup.refreshTooltip")}
+                      icon={<RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />}
+                      variant="ghost"
+                      size="sm"
+                      isIconOnly
+                      isDisabled={!hasRuntime || backupBusy}
+                      onClick={() => void handleRefreshBackups()}
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-card settings-backup-history-card">
+                  {backupOverview.records.length === 0 ? (
+                    <div className="settings-backup-empty">
+                      <strong>{t("settings.backup.emptyTitle")}</strong>
+                      <span>{t("settings.backup.emptyDesc")}</span>
+                    </div>
+                  ) : (
+                    <div className="settings-backup-list">
+                      {backupOverview.records.map((rec) => {
+                        const triggerVariant =
+                          rec.trigger === "auto"
+                            ? "info"
+                            : rec.trigger === "pre-restore"
+                              ? "warning"
+                              : "neutral";
+                        const triggerLabel =
+                          rec.trigger === "auto"
+                            ? t("settings.backup.triggerAuto")
+                            : rec.trigger === "pre-restore"
+                              ? t("settings.backup.triggerPreRestore")
+                              : t("settings.backup.triggerManual");
+                        const isConfirming = confirmRestoreId === rec.id;
+
+                        return (
+                          <div key={rec.id} className="settings-backup-item">
+                            <div className="settings-backup-item-top">
+                              <div className="settings-backup-item-main">
+                                <div className="settings-backup-item-badges">
+                                  <Badge variant={triggerVariant} label={triggerLabel} />
+                                  <span className="settings-backup-item-time">
+                                    {formatTimestamp(rec.createdAtMs)}
+                                  </span>
+                                  <span className="settings-backup-item-size">
+                                    {formatBackupSizeShort(rec.sizeBytes)}
+                                  </span>
+                                  {rec.hasClientData ? (
+                                    <Badge variant="success" label={t("settings.backup.clientDataBadge")} />
+                                  ) : null}
+                                </div>
+                                <div className="settings-backup-item-counts">
+                                  {t("settings.backup.recordCounts", {
+                                    connections: rec.connections,
+                                    subscriptions: rec.subscriptions,
+                                    templates: rec.publishTemplates,
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="settings-backup-item-actions">
+                                {cloudSavedEnabled ? (
+                                  <Button
+                                    label={t("settings.backup.uploadBtn")}
+                                    tooltip={t("settings.backup.uploadBtn")}
+                                    icon={<CloudUpload size={12} strokeWidth={1.75} aria-hidden="true" />}
+                                    variant="ghost"
+                                    size="sm"
+                                    isIconOnly
+                                    isLoading={uploadingBackupId === rec.id}
+                                    isDisabled={backupBusy || Boolean(uploadingBackupId)}
+                                    onClick={() => void handleUploadLocalBackup(rec.id)}
+                                  />
+                                ) : null}
+                                <Button
+                                  label={t("settings.backup.restoreBtn")}
+                                  icon={<RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />}
+                                  variant="secondary"
+                                  size="sm"
+                                  isDisabled={backupBusy}
+                                  onClick={() =>
+                                    setConfirmRestoreId((cur) => (cur === rec.id ? null : rec.id))
+                                  }
+                                />
+                                <Button
+                                  label={t("settings.backup.deleteTooltip")}
+                                  icon={<Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />}
+                                  variant="ghost"
+                                  size="sm"
+                                  isIconOnly
+                                  isDisabled={backupBusy}
+                                  onClick={() => void handleDeleteBackup(rec.id)}
+                                />
+                              </div>
+                            </div>
+
+                            {isConfirming ? (
+                              <div className="settings-backup-restore-bar">
+                                <span className="settings-backup-restore-hint">
+                                  {t("settings.backup.restoreConfirmPrompt")}
+                                </span>
+                                <div className="settings-backup-restore-btns">
+                                  <Button
+                                    label={t("settings.backup.cancelBtn")}
+                                    variant="ghost"
+                                    size="sm"
+                                    isDisabled={backupBusy}
+                                    onClick={() => setConfirmRestoreId(null)}
+                                  />
+                                  <Button
+                                    label={t("settings.backup.restoreMergeBtn")}
+                                    variant="secondary"
+                                    size="sm"
+                                    isLoading={backupBusy}
+                                    onClick={() => void handleRestoreBackup(rec.id, "merge")}
+                                  />
+                                  <Button
+                                    label={t("settings.backup.restoreReplaceBtn")}
+                                    variant="primary"
+                                    size="sm"
+                                    isLoading={backupBusy}
+                                    onClick={() => void handleRestoreBackup(rec.id, "replace")}
+                                  />
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Manual File Export & Import */}
+                <div className="settings-group-heading">{t("settings.backup.manualHeading")}</div>
                 <div className="settings-card">
                   <div className="settings-row">
                     <div className="settings-row-info">
@@ -969,6 +1875,457 @@ export default function SettingsDialog({
                       onClick={() => fileInputRef.current?.click()}
                     />
                   </div>
+                </div>
+              </div>
+            ) : null}
+
+            {section === "cloud" ? (
+              <div className="settings-section-panel">
+                <div className="settings-section-intro">
+                  <h3>{t("settings.cloud.title")}</h3>
+                  <p>{t("settings.cloud.subtitle")}</p>
+                </div>
+
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.cloud.enable")}</span>
+                      <span className="settings-row-desc">{t("settings.cloud.enableDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.cloud.enable")}
+                      size="sm"
+                      value={cloudConfig.enabled}
+                      onChange={(enabled) => setCloudConfig((prev) => ({ ...prev, enabled }))}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.cloud.autoUpload")}</span>
+                      <span className="settings-row-desc">{t("settings.cloud.autoUploadDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.cloud.autoUpload")}
+                      size="sm"
+                      isDisabled={!cloudConfig.enabled}
+                      value={cloudConfig.autoUpload}
+                      onChange={(autoUpload) => setCloudConfig((prev) => ({ ...prev, autoUpload }))}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.cloud.provider")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.cloud.provider")}
+                      size="sm"
+                      value={cloudConfig.provider === "s3" ? "s3" : "webdav"}
+                      onChange={(provider) => {
+                        if (provider === "webdav" || provider === "s3") {
+                          setCloudConfig((prev) => ({ ...prev, provider }));
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem
+                        value="webdav"
+                        label={t("settings.cloud.providerWebdav")}
+                      />
+                      <SegmentedControlItem value="s3" label={t("settings.cloud.providerS3")} />
+                    </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">
+                        {t("settings.cloud.remoteMaxCount")}
+                      </span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.cloud.remoteMaxCount")}
+                      isLabelHidden
+                      size="sm"
+                      width={120}
+                      min={0}
+                      max={500}
+                      step={5}
+                      isIntegerOnly
+                      value={cloudConfig.remoteMaxCount}
+                      onChange={(remoteMaxCount) =>
+                        setCloudConfig((prev) => ({ ...prev, remoteMaxCount }))
+                      }
+                    />
+                  </div>
+
+                  <Divider />
+
+                  {cloudConfig.provider === "s3" ? (
+                    <div className="settings-cloud-form">
+                      <div className="settings-cloud-grid">
+                        <TextInput
+                          label={t("settings.cloud.s3Endpoint")}
+                          size="sm"
+                          width="100%"
+                          placeholder={t("settings.cloud.s3EndpointPlaceholder")}
+                          value={cloudConfig.s3Endpoint}
+                          onChange={(s3Endpoint) =>
+                            setCloudConfig((prev) => ({ ...prev, s3Endpoint }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.cloud.s3Region")}
+                          size="sm"
+                          width="100%"
+                          placeholder="us-east-1"
+                          value={cloudConfig.s3Region}
+                          onChange={(s3Region) =>
+                            setCloudConfig((prev) => ({ ...prev, s3Region }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.cloud.s3Bucket")}
+                          size="sm"
+                          width="100%"
+                          value={cloudConfig.s3Bucket}
+                          onChange={(s3Bucket) =>
+                            setCloudConfig((prev) => ({ ...prev, s3Bucket }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.cloud.s3Prefix")}
+                          size="sm"
+                          width="100%"
+                          placeholder="mqtt-pilot-backups"
+                          value={cloudConfig.s3Prefix}
+                          onChange={(s3Prefix) =>
+                            setCloudConfig((prev) => ({ ...prev, s3Prefix }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.cloud.s3AccessKey")}
+                          size="sm"
+                          width="100%"
+                          autoComplete="off"
+                          value={cloudConfig.s3AccessKey}
+                          onChange={(s3AccessKey) =>
+                            setCloudConfig((prev) => ({ ...prev, s3AccessKey }))
+                          }
+                        />
+                        <InputGroup label={t("settings.cloud.s3SecretKey")} size="sm">
+                          <TextInput
+                            type={showCloudSecret ? "text" : "password"}
+                            label={t("settings.cloud.s3SecretKey")}
+                            isLabelHidden
+                            size="sm"
+                            width="100%"
+                            autoComplete="off"
+                            value={cloudConfig.s3SecretKey}
+                            onChange={(s3SecretKey) =>
+                              setCloudConfig((prev) => ({ ...prev, s3SecretKey }))
+                            }
+                          />
+                          <Button
+                            label={
+                              showCloudSecret
+                                ? t("settings.cloud.hideSecret")
+                                : t("settings.cloud.showSecret")
+                            }
+                            tooltip={
+                              showCloudSecret
+                                ? t("settings.cloud.hideSecret")
+                                : t("settings.cloud.showSecret")
+                            }
+                            icon={
+                              showCloudSecret ? (
+                                <EyeOff size={13} strokeWidth={1.75} aria-hidden="true" />
+                              ) : (
+                                <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
+                              )
+                            }
+                            variant="secondary"
+                            size="sm"
+                            isIconOnly
+                            onClick={() => setShowCloudSecret((prev) => !prev)}
+                          />
+                        </InputGroup>
+                      </div>
+
+                      <div className="settings-cloud-switch-row">
+                        <div className="settings-row-info">
+                          <span className="settings-row-label">
+                            {t("settings.cloud.s3PathStyle")}
+                          </span>
+                          <span className="settings-row-desc">
+                            {t("settings.cloud.s3PathStyleDesc")}
+                          </span>
+                        </div>
+                        <Switch
+                          label={t("settings.cloud.s3PathStyle")}
+                          size="sm"
+                          value={cloudConfig.s3PathStyle}
+                          onChange={(s3PathStyle) =>
+                            setCloudConfig((prev) => ({ ...prev, s3PathStyle }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="settings-cloud-form">
+                      <div className="settings-cloud-grid">
+                        <TextInput
+                          label={t("settings.cloud.webdavEndpoint")}
+                          size="sm"
+                          width="100%"
+                          placeholder={t("settings.cloud.webdavEndpointPlaceholder")}
+                          value={cloudConfig.webdavEndpoint}
+                          onChange={(webdavEndpoint) =>
+                            setCloudConfig((prev) => ({ ...prev, webdavEndpoint }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.cloud.webdavPath")}
+                          size="sm"
+                          width="100%"
+                          placeholder="/mqtt-pilot-backups"
+                          value={cloudConfig.webdavPath}
+                          onChange={(webdavPath) =>
+                            setCloudConfig((prev) => ({ ...prev, webdavPath }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.cloud.webdavUsername")}
+                          size="sm"
+                          width="100%"
+                          placeholder={t("settings.cloud.webdavUsernamePlaceholder")}
+                          autoComplete="off"
+                          value={cloudConfig.webdavUsername}
+                          onChange={(webdavUsername) =>
+                            setCloudConfig((prev) => ({ ...prev, webdavUsername }))
+                          }
+                        />
+                        <InputGroup label={t("settings.cloud.webdavPassword")} size="sm">
+                          <TextInput
+                            type={showCloudSecret ? "text" : "password"}
+                            label={t("settings.cloud.webdavPassword")}
+                            isLabelHidden
+                            size="sm"
+                            width="100%"
+                            autoComplete="off"
+                            value={cloudConfig.webdavPassword}
+                            onChange={(webdavPassword) =>
+                              setCloudConfig((prev) => ({ ...prev, webdavPassword }))
+                            }
+                          />
+                          <Button
+                            label={
+                              showCloudSecret
+                                ? t("settings.cloud.hideSecret")
+                                : t("settings.cloud.showSecret")
+                            }
+                            tooltip={
+                              showCloudSecret
+                                ? t("settings.cloud.hideSecret")
+                                : t("settings.cloud.showSecret")
+                            }
+                            icon={
+                              showCloudSecret ? (
+                                <EyeOff size={13} strokeWidth={1.75} aria-hidden="true" />
+                              ) : (
+                                <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
+                              )
+                            }
+                            variant="secondary"
+                            size="sm"
+                            isIconOnly
+                            onClick={() => setShowCloudSecret((prev) => !prev)}
+                          />
+                        </InputGroup>
+                      </div>
+                    </div>
+                  )}
+
+                  <Divider />
+
+                  <div className="settings-cloud-actions">
+                    <div className="settings-cloud-actions-left">
+                      <Button
+                        label={
+                          cloudTesting
+                            ? t("settings.cloud.testingBtn")
+                            : t("settings.cloud.testBtn")
+                        }
+                        icon={<PlugZap size={13} strokeWidth={1.75} aria-hidden="true" />}
+                        variant="secondary"
+                        size="sm"
+                        isLoading={cloudTesting}
+                        isDisabled={cloudBusy}
+                        onClick={() => void handleTestCloudConnection()}
+                      />
+                      <Button
+                        label={
+                          cloudBusy ? t("settings.cloud.savingBtn") : t("settings.cloud.saveBtn")
+                        }
+                        icon={<Save size={13} strokeWidth={1.75} aria-hidden="true" />}
+                        variant="primary"
+                        size="sm"
+                        isLoading={cloudBusy}
+                        isDisabled={cloudTesting}
+                        onClick={() => void handleSaveCloudConfig()}
+                      />
+                    </div>
+                    <Button
+                      label={
+                        cloudBusy
+                          ? t("settings.cloud.uploadingBtn")
+                          : t("settings.cloud.uploadNowBtn")
+                      }
+                      icon={<CloudUpload size={13} strokeWidth={1.75} aria-hidden="true" />}
+                      variant="secondary"
+                      size="sm"
+                      isDisabled={!cloudSavedEnabled || cloudBusy || cloudTesting}
+                      onClick={() => void handleUploadSnapshotNow()}
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-backup-list-header">
+                  <span className="settings-group-heading">
+                    {t("settings.cloud.remoteListHeading")}
+                  </span>
+                  <div className="settings-backup-list-stats">
+                    <span>
+                      {t("settings.cloud.remoteStats", { count: cloudRemoteItems.length })}
+                    </span>
+                    <Button
+                      label={t("settings.cloud.refreshBtn")}
+                      tooltip={t("settings.cloud.refreshBtn")}
+                      icon={<RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />}
+                      variant="ghost"
+                      size="sm"
+                      isIconOnly
+                      isLoading={cloudListing}
+                      isDisabled={!cloudSavedEnabled || cloudBusy}
+                      onClick={() => void refreshRemoteListQuiet()}
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-card settings-backup-list-card">
+                  {!cloudSavedEnabled ? (
+                    <div className="settings-backup-empty">{t("settings.cloud.disabledHint")}</div>
+                  ) : cloudRemoteItems.length === 0 ? (
+                    <div className="settings-backup-empty">{t("settings.cloud.emptyHint")}</div>
+                  ) : (
+                    <div className="settings-backup-list">
+                      {cloudRemoteItems.map((item) => {
+                        const isConfirming = confirmCloudRestoreKey === item.key;
+                        return (
+                          <div key={item.key} className="settings-backup-item">
+                            <div className="settings-backup-item-top">
+                              <div className="settings-backup-item-main">
+                                <div className="settings-backup-item-badges">
+                                  <Badge
+                                    variant={item.syncedLocal ? "success" : "neutral"}
+                                    label={
+                                      item.syncedLocal
+                                        ? t("settings.cloud.syncedLocalBadge")
+                                        : t("settings.cloud.remoteOnlyBadge")
+                                    }
+                                  />
+                                  {item.lastModifiedMs > 0 ? (
+                                    <span className="settings-backup-item-time">
+                                      {formatTimestamp(item.lastModifiedMs)}
+                                    </span>
+                                  ) : null}
+                                  <span className="settings-backup-item-size">
+                                    {formatBackupSizeShort(item.sizeBytes)}
+                                  </span>
+                                </div>
+                                <div className="settings-cloud-item-name" title={item.key}>
+                                  {item.fileName}
+                                </div>
+                              </div>
+
+                              <div className="settings-backup-item-actions">
+                                <Button
+                                  label={t("settings.cloud.downloadBtn")}
+                                  tooltip={t("settings.cloud.downloadBtn")}
+                                  icon={
+                                    <CloudDownload size={12} strokeWidth={1.75} aria-hidden="true" />
+                                  }
+                                  variant="ghost"
+                                  size="sm"
+                                  isIconOnly
+                                  isDisabled={cloudBusy}
+                                  onClick={() => void handleDownloadRemoteSnapshot(item)}
+                                />
+                                <Button
+                                  label={t("settings.cloud.restoreBtn")}
+                                  icon={<RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />}
+                                  variant="secondary"
+                                  size="sm"
+                                  isDisabled={cloudBusy}
+                                  onClick={() =>
+                                    setConfirmCloudRestoreKey((cur) =>
+                                      cur === item.key ? null : item.key,
+                                    )
+                                  }
+                                />
+                                <Button
+                                  label={t("settings.cloud.deleteBtn")}
+                                  tooltip={t("settings.cloud.deleteBtn")}
+                                  icon={<Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />}
+                                  variant="ghost"
+                                  size="sm"
+                                  isIconOnly
+                                  isDisabled={cloudBusy}
+                                  onClick={() => void handleDeleteRemoteSnapshot(item)}
+                                />
+                              </div>
+                            </div>
+
+                            {isConfirming ? (
+                              <div className="settings-backup-restore-bar">
+                                <span className="settings-backup-restore-hint">
+                                  {t("settings.cloud.restoreConfirmHint", { name: item.fileName })}
+                                </span>
+                                <div className="settings-backup-restore-btns">
+                                  <Button
+                                    label={t("settings.backup.cancelBtn")}
+                                    variant="ghost"
+                                    size="sm"
+                                    isDisabled={cloudBusy}
+                                    onClick={() => setConfirmCloudRestoreKey(null)}
+                                  />
+                                  <Button
+                                    label={t("settings.backup.restoreMergeBtn")}
+                                    variant="secondary"
+                                    size="sm"
+                                    isLoading={cloudBusy}
+                                    onClick={() => void handleRestoreRemoteSnapshot(item, "merge")}
+                                  />
+                                  <Button
+                                    label={t("settings.backup.restoreReplaceBtn")}
+                                    variant="primary"
+                                    size="sm"
+                                    isLoading={cloudBusy}
+                                    onClick={() => void handleRestoreRemoteSnapshot(item, "replace")}
+                                  />
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : null}

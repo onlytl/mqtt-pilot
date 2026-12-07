@@ -150,11 +150,13 @@ describe("sanitizeConnectionViewState", () => {
       timeRange: { preset: "all", startMs: null, endMs: null },
       directionFilter: "received",
       payloadFormat: "hex",
+      messageViewMode: "stream",
       defaultCollapsed: true,
       collapseOverrides: { "m-1": true },
       expandedLongIds: { "m-2": true },
     });
 
+    expect(sanitizeConnectionViewState({ messageViewMode: "tree" }).messageViewMode).toBe("tree");
     expect(sanitizeConnectionViewState({ subscriptionDisplayMode: "topic" }).subscriptionDisplayMode).toBe("topic");
     expect(sanitizeConnectionViewState({ subscriptionDisplayMode: "invalid" }).subscriptionDisplayMode).toBeNull();
     expect(sanitizeConnectionViewState("corrupted")).toEqual(DEFAULT_CONNECTION_VIEW_STATE);

@@ -26,10 +26,13 @@ const (
 var (
 	appVersion = "0.2.1"
 
-	mqttMessageEvent    = mygo.NewEvent[workspace.Message]("mqtt:message")
-	mqttSysMessageEvent = mygo.NewEvent[workspace.Message]("mqtt:sysMessage")
-	mqttStateEvent      = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
-	updateProgressEvent = mygo.NewEvent[workspace.UpdateProgressEvent]("update:progress")
+	mqttMessageEvent     = mygo.NewEvent[workspace.Message]("mqtt:message")
+	mqttSysMessageEvent  = mygo.NewEvent[workspace.Message]("mqtt:sysMessage")
+	mqttStateEvent       = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
+	simulatorStatusEvent = mygo.NewEvent[workspace.SimulatorStatus]("simulator:status")
+	backupUpdatedEvent   = mygo.NewEvent[workspace.BackupOverview]("backup:updated")
+	cloudSyncEvent       = mygo.NewEvent[workspace.CloudSyncEvent]("cloud:sync")
+	updateProgressEvent  = mygo.NewEvent[workspace.UpdateProgressEvent]("update:progress")
 
 	devModeEnabled atomic.Bool
 	mainWindowMu   sync.RWMutex
@@ -101,6 +104,9 @@ func run() error {
 		mygo.Bind(workspace.NewSubscriptions(nil))
 		mygo.Bind(workspace.NewTemplates(nil))
 		mygo.Bind(workspace.NewMQTT(nil, nil, nil))
+		mygo.Bind(workspace.NewSimulator(nil, nil))
+		mygo.Bind(workspace.NewBackup(nil, "", "", nil))
+		mygo.Bind(workspace.NewCloudSync(nil, "", nil))
 		mygo.Bind(workspace.NewSystem(nil, appVersion))
 		mygo.Bind(workspace.NewUpdater(githubRepo, appVersion, nil))
 		return mygo.App.Run()
@@ -137,6 +143,25 @@ func run() error {
 		},
 	)
 	defer mqttSvc.CloseAll()
+
+	simSvc := workspace.NewSimulator(db, func(st workspace.SimulatorStatus) {
+		_ = simulatorStatusEvent.Broadcast(st)
+	})
+	defer simSvc.CloseAll()
+
+	backupSvc := workspace.NewBackup(db, dataDir, resolveAppVersion(), &workspace.BackupHooks{
+		OpenPath:        mygo.Shell.OpenPath,
+		OnBeforeReplace: mqttSvc.CloseAll,
+		OnUpdated: func(ov workspace.BackupOverview) {
+			_ = backupUpdatedEvent.Broadcast(ov)
+		},
+	})
+	cloudSvc := workspace.NewCloudSync(backupSvc, dataDir, func(ev workspace.CloudSyncEvent) {
+		_ = cloudSyncEvent.Broadcast(ev)
+	})
+	backupSvc.StartScheduler()
+	defer cloudSvc.Close()
+	defer backupSvc.Close()
 
 	connSvc := workspace.NewConnections(db)
 	connSvc.SetRuntime(mqttSvc)
@@ -245,6 +270,9 @@ func run() error {
 	mygo.Bind(subSvc)
 	mygo.Bind(tplSvc)
 	mygo.Bind(mqttSvc)
+	mygo.Bind(simSvc)
+	mygo.Bind(backupSvc)
+	mygo.Bind(cloudSvc)
 	mygo.Bind(sysSvc)
 	mygo.Bind(updaterSvc)
 	return mygo.App.Run()

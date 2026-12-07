@@ -16,6 +16,18 @@ import type { SubscriptionDialogRequest } from "./components/SubscriptionDialog"
 import { SubscriptionSidebar } from "./components/SubscriptionSidebar";
 import { WindowControls } from "./components/WindowControls";
 import {
+  DEFAULT_SIMULATOR_DRAFT_CONFIG,
+  evaluateAutomationRule,
+  loadAutomationRules,
+  renderAutomationTemplate,
+  resolveAutoReplyPlan,
+  sanitizeAutomationRules,
+  saveAutomationRules,
+  type AutomationLogEntry,
+  type AutomationRule,
+  type SimulatorDraftConfig,
+} from "./lib/automationRules";
+import {
   applySysMessages,
   createPreviewSysMessages,
   isSysTopic,
@@ -80,6 +92,7 @@ import {
   Connections,
   events,
   MQTT,
+  Simulator,
   Subscriptions,
   Templates,
   Updater,
@@ -88,6 +101,7 @@ import {
   type Message as GoMessage,
   type MessageProperties as GoMessageProperties,
   type PublishTemplate,
+  type SimulatorStatus,
   type Subscription,
   type SubscriptionCatalog,
   type TemplateCatalog,
@@ -175,7 +189,7 @@ export function App({
   const hasRuntime = isMyGo();
   const hasWindowControls = hasRuntime && ["win32", "darwin", "linux"].includes(runtime().platform);
   const showToast = useAppToast();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -326,6 +340,18 @@ export function App({
   >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const [automationRules, setAutomationRules] = useState<AutomationRule[]>(() => loadAutomationRules());
+  const [automationLogsByConn, setAutomationLogsByConn] = useState<
+    Record<number, AutomationLogEntry[]>
+  >({});
+  const [ruleHitCountById, setRuleHitCountById] = useState<Record<string, number>>({});
+  const [simConfigByConn, setSimConfigByConn] = useState<Record<number, SimulatorDraftConfig>>({});
+  const [simStatusByConn, setSimStatusByConn] = useState<Record<number, SimulatorStatus>>({});
+
+  useEffect(() => {
+    saveAutomationRules(automationRules);
+  }, [automationRules]);
+
   const fallbackAppVersion =
     typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim() ? __APP_VERSION__.trim() : "0.1.0";
   const [appVersion, setAppVersion] = useState(fallbackAppVersion);
@@ -342,6 +368,14 @@ export function App({
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const manualSeqByConnRef = useRef<Map<number, number>>(new Map());
+  const automationRulesRef = useRef(automationRules);
+  automationRulesRef.current = automationRules;
+  const automationSeqByRuleRef = useRef<Map<string, number>>(new Map());
+  const lastRuleTriggerMsRef = useRef<Map<string, number>>(new Map());
+  const pendingReplyTimersRef = useRef<Set<number>>(new Set());
+  const previewSimTimersRef = useRef<Map<number, number>>(new Map());
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const schedulersRef = useRef<
     Map<number, { timerId: number | null; active: boolean; seq: number }>
   >(new Map());
@@ -612,7 +646,26 @@ export function App({
       const converted = toFrontendMessage(msg);
       pendingQueue.push(converted);
       scheduleFlush();
+      processIncomingAutomationRef.current(converted);
     });
+
+    const offSimulator = events.simulatorStatus.on((st) => {
+      setSimStatusByConn((prev) => ({ ...prev, [st.connectionId]: st }));
+    });
+
+    void Simulator.listStatuses().then(
+      (list) => {
+        if (!Array.isArray(list) || list.length === 0) return;
+        setSimStatusByConn((prev) => {
+          const next = { ...prev };
+          for (const st of list) {
+            next[st.connectionId] = st;
+          }
+          return next;
+        });
+      },
+      () => {},
+    );
 
     const offSysMessage = events.mqttSysMessage.on((msg) => {
       pendingSysQueue.push(toFrontendMessage(msg));
@@ -622,6 +675,7 @@ export function App({
     return () => {
       offState();
       offMessage();
+      offSimulator();
       offSysMessage();
       if (flushTimer !== null) {
         window.clearTimeout(flushTimer);
@@ -1694,6 +1748,374 @@ export function App({
     [hasRuntime, showToast, t],
   );
 
+  const appendAutomationLog = useCallback((entry: AutomationLogEntry) => {
+    setAutomationLogsByConn((prev) => ({
+      ...prev,
+      [entry.connectionId]: [entry, ...(prev[entry.connectionId] ?? [])].slice(0, 150),
+    }));
+  }, []);
+
+  const processIncomingAutomation = useCallback(
+    (msg: MqttMessage) => {
+      if (msg.direction !== "received") return;
+      const rules = automationRulesRef.current;
+      if (rules.length === 0) return;
+
+      const now = Date.now();
+      for (const rule of rules) {
+        const evaluation = evaluateAutomationRule(rule, msg, localeRef.current);
+        if (!evaluation.matched) continue;
+
+        if (rule.cooldownMs > 0) {
+          const lastAt = lastRuleTriggerMsRef.current.get(rule.id) ?? 0;
+          if (now - lastAt < rule.cooldownMs) continue;
+        }
+        lastRuleTriggerMsRef.current.set(rule.id, now);
+
+        const nextSeq = (automationSeqByRuleRef.current.get(rule.id) ?? 0) + 1;
+        automationSeqByRuleRef.current.set(rule.id, nextSeq);
+        setRuleHitCountById((prev) => ({ ...prev, [rule.id]: (prev[rule.id] ?? 0) + 1 }));
+
+        if (rule.kind === "auto-reply") {
+          const plan = resolveAutoReplyPlan(rule, msg, nextSeq, now);
+          if (!plan) continue;
+
+          const runReply = async () => {
+            try {
+              if (hasRuntime) {
+                const saved = await MQTT.publish({
+                  connectionId: msg.connectionId,
+                  topic: plan.topic,
+                  payload: plan.payload,
+                  qos: plan.qos,
+                  retained: plan.retained,
+                  properties: plan.properties,
+                });
+                const converted = toFrontendMessage(saved);
+                setMessagesByConn((prev) => {
+                  const cur = prev[msg.connectionId] ?? [];
+                  if (cur.some((item) => item.id === converted.id)) return prev;
+                  return {
+                    ...prev,
+                    [msg.connectionId]: capMessageList([converted, ...cur], messageLimitRef.current),
+                  };
+                });
+              } else {
+                const replyMsg: MqttMessage = {
+                  id: `auto-reply-${Date.now()}-${nextSeq}-${Math.random().toString(36).slice(2, 6)}`,
+                  connectionId: msg.connectionId,
+                  topic: plan.topic,
+                  payload: plan.payload,
+                  direction: "published",
+                  qos: plan.qos,
+                  retained: plan.retained,
+                  timestampMs: Date.now(),
+                  properties: plan.properties,
+                };
+                setMessagesByConn((prev) => ({
+                  ...prev,
+                  [msg.connectionId]: capMessageList(
+                    [replyMsg, ...(prev[msg.connectionId] ?? [])],
+                    messageLimitRef.current,
+                  ),
+                }));
+              }
+              appendAutomationLog({
+                id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                timestampMs: Date.now(),
+                connectionId: msg.connectionId,
+                ruleId: rule.id,
+                ruleName: rule.name,
+                kind: "auto-reply",
+                severity: "info",
+                sourceTopic: msg.topic,
+                targetTopic: plan.topic,
+                summary: tRef.current("automation.logAutoReplySummary", {
+                  topic: plan.topic,
+                  qos: `QoS ${plan.qos}`,
+                }),
+                status: "ok",
+              });
+              showToast({
+                body: tRef.current("automation.toastReplySent", { topic: plan.topic }),
+                uniqueID: `auto-reply-ok-${rule.id}`,
+              });
+            } catch (err) {
+              const errorText = err instanceof Error ? err.message : String(err);
+              appendAutomationLog({
+                id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                timestampMs: Date.now(),
+                connectionId: msg.connectionId,
+                ruleId: rule.id,
+                ruleName: rule.name,
+                kind: "auto-reply",
+                severity: "error",
+                sourceTopic: msg.topic,
+                targetTopic: plan.topic,
+                summary: tRef.current("automation.logAutoReplyFailed", { error: errorText }),
+                status: "error",
+              });
+              showToast({
+                body: tRef.current("automation.toastReplyFailed", { error: errorText }),
+                type: "error",
+                uniqueID: `auto-reply-err-${rule.id}`,
+              });
+            }
+          };
+
+          if (plan.delayMs > 0) {
+            const timerId = window.setTimeout(() => {
+              pendingReplyTimersRef.current.delete(timerId);
+              void runReply();
+            }, plan.delayMs);
+            pendingReplyTimersRef.current.add(timerId);
+          } else {
+            void runReply();
+          }
+        } else {
+          const renderedAlert = rule.alertMessage.trim()
+            ? renderAutomationTemplate(rule.alertMessage, msg, nextSeq, now)
+            : tRef.current("automation.logDefaultAlert", { name: rule.name, topic: msg.topic });
+
+          appendAutomationLog({
+            id: `log-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            timestampMs: now,
+            connectionId: msg.connectionId,
+            ruleId: rule.id,
+            ruleName: rule.name,
+            kind: "alert",
+            severity: rule.alertSeverity,
+            sourceTopic: msg.topic,
+            summary: renderedAlert,
+            status: "ok",
+          });
+
+          showToast({
+            body: renderedAlert,
+            type: rule.alertSeverity === "error" ? "error" : "info",
+            uniqueID: `auto-alert-${rule.id}`,
+          });
+
+          if (rule.desktopNotify && typeof Notification !== "undefined") {
+            if (Notification.permission === "granted") {
+              try {
+                new Notification(rule.name, { body: renderedAlert });
+              } catch {
+                // Ignore Notification errors inside embedded webviews
+              }
+            } else if (Notification.permission === "default") {
+              void Notification.requestPermission().catch(() => {});
+            }
+          }
+        }
+      }
+    },
+    [appendAutomationLog, hasRuntime, showToast],
+  );
+
+  const processIncomingAutomationRef = useRef(processIncomingAutomation);
+  processIncomingAutomationRef.current = processIncomingAutomation;
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of pendingReplyTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      pendingReplyTimersRef.current.clear();
+      for (const timerId of previewSimTimersRef.current.values()) {
+        window.clearInterval(timerId);
+      }
+      previewSimTimersRef.current.clear();
+    };
+  }, []);
+
+  const handleSaveAutomationRule = useCallback(
+    (input: Omit<AutomationRule, "id"> & { id?: string }) => {
+      setAutomationRules((prev) => {
+        if (input.id) {
+          return prev.map((item) => (item.id === input.id ? { ...input, id: input.id } : item));
+        }
+        const id =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        return [{ ...input, id }, ...prev];
+      });
+    },
+    [],
+  );
+
+  const handleToggleAutomationRule = useCallback((ruleId: string, enabled: boolean) => {
+    setAutomationRules((prev) =>
+      prev.map((item) => (item.id === ruleId ? { ...item, enabled } : item)),
+    );
+  }, []);
+
+  const handleDeleteAutomationRule = useCallback((ruleId: string) => {
+    setAutomationRules((prev) => prev.filter((item) => item.id !== ruleId));
+  }, []);
+
+  const handleStartSimulatorForConn = useCallback(
+    async (connId: number) => {
+      const cfg = simConfigByConn[connId] ?? DEFAULT_SIMULATOR_DRAFT_CONFIG;
+      if (!cfg.topicTemplate.trim()) return;
+
+      if (hasRuntime) {
+        try {
+          const st = await Simulator.start({
+            connectionId: connId,
+            deviceCount: cfg.deviceCount,
+            clientIdPrefix: cfg.clientIdPrefix,
+            topicTemplate: cfg.topicTemplate,
+            payloadTemplate: cfg.payloadTemplate,
+            qos: cfg.qos,
+            retained: cfg.retained,
+            intervalMs: cfg.intervalMs,
+            messagesPerDevice: cfg.messagesPerDevice,
+            rampUpMs: cfg.rampUpMs,
+          });
+          setSimStatusByConn((prev) => ({ ...prev, [connId]: st }));
+        } catch (err) {
+          showToast({
+            body: tRef.current("automation.simStartFailed", {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+            type: "error",
+            uniqueID: `sim-start-err-${connId}`,
+          });
+        }
+        return;
+      }
+
+      // Preview-mode lightweight multi-device simulation
+      const oldTimer = previewSimTimersRef.current.get(connId);
+      if (oldTimer !== undefined) {
+        window.clearInterval(oldTimer);
+      }
+      const startedAtMs = Date.now();
+      const targetDevices = Math.max(1, Math.min(100, cfg.deviceCount));
+      let tickSeq = 0;
+      let publishedTotal = 0;
+
+      setSimStatusByConn((prev) => ({
+        ...prev,
+        [connId]: {
+          connectionId: connId,
+          running: true,
+          targetDevices,
+          connectedDevices: targetDevices,
+          failedDevices: 0,
+          publishedCount: 0,
+          errorCount: 0,
+          startedAtMs,
+          elapsedMs: 0,
+        },
+      }));
+
+      const emitPreviewBatch = () => {
+        tickSeq += 1;
+        const nowMs = Date.now();
+        const batch: MqttMessage[] = [];
+        for (let d = 1; d <= targetDevices; d += 1) {
+          const devId = `${cfg.clientIdPrefix || "sim-dev-"}${String(d).padStart(3, "0")}`;
+          const replaceSimVars = (tmpl: string) =>
+            renderPublishTemplateText(
+              tmpl
+                .replace(/\{\{\s*deviceId\s*\}\}/g, devId)
+                .replace(/\{\{\s*deviceIndex\s*\}\}/g, String(d)),
+              { seq: tickSeq, nowMs },
+            );
+          const msg: MqttMessage = {
+            id: `sim-${connId}-${nowMs}-${d}-${tickSeq}`,
+            connectionId: connId,
+            topic: replaceSimVars(cfg.topicTemplate),
+            payload: replaceSimVars(cfg.payloadTemplate),
+            direction: "received",
+            qos: cfg.qos,
+            retained: cfg.retained,
+            timestampMs: nowMs,
+          };
+          batch.push(msg);
+          processIncomingAutomationRef.current(msg);
+        }
+        publishedTotal += batch.length;
+        setMessagesByConn((prev) => ({
+          ...prev,
+          [connId]: capMessageList([...batch.reverse(), ...(prev[connId] ?? [])], messageLimitRef.current),
+        }));
+        const finished = cfg.messagesPerDevice > 0 && tickSeq >= cfg.messagesPerDevice;
+        if (finished) {
+          const timer = previewSimTimersRef.current.get(connId);
+          if (timer !== undefined) {
+            window.clearInterval(timer);
+            previewSimTimersRef.current.delete(connId);
+          }
+        }
+        setSimStatusByConn((prev) => ({
+          ...prev,
+          [connId]: {
+            connectionId: connId,
+            running: !finished,
+            targetDevices,
+            connectedDevices: finished ? 0 : targetDevices,
+            failedDevices: 0,
+            publishedCount: publishedTotal,
+            errorCount: 0,
+            startedAtMs,
+            elapsedMs: Date.now() - startedAtMs,
+          },
+        }));
+      };
+
+      emitPreviewBatch();
+      if (cfg.messagesPerDevice === 0 || cfg.messagesPerDevice > 1) {
+        const timer = window.setInterval(emitPreviewBatch, Math.max(150, cfg.intervalMs));
+        previewSimTimersRef.current.set(connId, timer);
+      }
+    },
+    [hasRuntime, showToast, simConfigByConn],
+  );
+
+  const handleStopSimulatorForConn = useCallback(
+    async (connId: number) => {
+      if (hasRuntime) {
+        const st = await Simulator.stop(connId);
+        setSimStatusByConn((prev) => ({ ...prev, [connId]: st }));
+        showToast({
+          body: tRef.current("automation.simStoppedToast", { count: st.publishedCount }),
+          uniqueID: `sim-stop-${connId}`,
+        });
+        return;
+      }
+
+      const timer = previewSimTimersRef.current.get(connId);
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        previewSimTimersRef.current.delete(connId);
+      }
+      setSimStatusByConn((prev) => {
+        const cur = prev[connId];
+        const next: SimulatorStatus = {
+          connectionId: connId,
+          running: false,
+          targetDevices: cur?.targetDevices ?? 0,
+          connectedDevices: 0,
+          failedDevices: cur?.failedDevices ?? 0,
+          publishedCount: cur?.publishedCount ?? 0,
+          errorCount: cur?.errorCount ?? 0,
+          startedAtMs: cur?.startedAtMs ?? 0,
+          elapsedMs: cur?.elapsedMs ?? 0,
+        };
+        showToast({
+          body: tRef.current("automation.simStoppedToast", { count: next.publishedCount }),
+          uniqueID: `sim-stop-${connId}`,
+        });
+        return { ...prev, [connId]: next };
+      });
+    },
+    [hasRuntime, showToast],
+  );
+
   const handleCopyText = useCallback(
     (text: string, label: string) => {
       if (typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -1703,6 +2125,74 @@ export function App({
       );
     },
     [showToast, t],
+  );
+
+  const handleClearRetainedForConn = useCallback(
+    async (connId: number, topic: string) => {
+      const cleanTopic = topic.trim();
+      if (!cleanTopic) return;
+      if (hasRuntime && (connectionStatesRef.current[connId] ?? "disconnected") !== "connected") {
+        showToast({
+          body: t("topicTree.clearRetainedNeedConnect"),
+          type: "error",
+          uniqueID: `clear-ret-conn-${connId}`,
+        });
+        return;
+      }
+
+      if (!hasRuntime) {
+        const nowMs = Date.now();
+        const clearedMsg: MqttMessage = {
+          id: `pub-clear-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+          connectionId: connId,
+          topic: cleanTopic,
+          payload: "",
+          direction: "published",
+          qos: 1,
+          retained: true,
+          timestampMs: nowMs,
+        };
+        setMessagesByConn((prev) => ({
+          ...prev,
+          [connId]: capMessageList([clearedMsg, ...(prev[connId] ?? [])], messageLimitRef.current),
+        }));
+        showToast({
+          body: t("topicTree.clearedRetainedToast", { topic: cleanTopic }),
+          uniqueID: `clear-ret-ok-${connId}`,
+        });
+        return;
+      }
+
+      try {
+        const saved = await MQTT.publish({
+          connectionId: connId,
+          topic: cleanTopic,
+          payload: "",
+          qos: 1,
+          retained: true,
+        });
+        const converted = toFrontendMessage(saved);
+        setMessagesByConn((prev) => {
+          const current = prev[connId] ?? [];
+          if (current.some((item) => item.id === converted.id)) return prev;
+          return {
+            ...prev,
+            [connId]: capMessageList([converted, ...current], messageLimitRef.current),
+          };
+        });
+        showToast({
+          body: t("topicTree.clearedRetainedToast", { topic: cleanTopic }),
+          uniqueID: `clear-ret-ok-${connId}`,
+        });
+      } catch (err) {
+        showToast({
+          body: err instanceof Error ? err.message : t("topicTree.clearRetainedFailed"),
+          type: "error",
+          uniqueID: `clear-ret-err-${connId}`,
+        });
+      }
+    },
+    [hasRuntime, showToast, t],
   );
 
   const handleSelectTopicScope = useCallback(
@@ -2767,6 +3257,11 @@ export function App({
               ? (topic) => handleFilterByTopicForConn(resolvedConnId, slot, topic)
               : undefined
           }
+          onClearRetained={
+            resolvedConnId !== undefined
+              ? (topic) => handleClearRetainedForConn(resolvedConnId, topic)
+              : undefined
+          }
           sysEntries={paneSysEntries}
           isSysMonitoring={paneSysMonitoring}
           isSysMonitorBusy={paneSysMonitorBusy}
@@ -2843,6 +3338,47 @@ export function App({
           onStopSchedule={() => {
             if (resolvedConnId !== undefined) {
               stopScheduledPublishForConn(resolvedConnId, t("app.scheduleStoppedManual"));
+            }
+          }}
+          automationRules={automationRules}
+          ruleHitCountById={ruleHitCountById}
+          onSaveAutomationRule={handleSaveAutomationRule}
+          onToggleAutomationRule={handleToggleAutomationRule}
+          onDeleteAutomationRule={handleDeleteAutomationRule}
+          automationLogs={
+            resolvedConnId !== undefined ? (automationLogsByConn[resolvedConnId] ?? []) : []
+          }
+          onClearAutomationLogs={() => {
+            if (resolvedConnId !== undefined) {
+              setAutomationLogsByConn((prev) => ({ ...prev, [resolvedConnId]: [] }));
+            }
+          }}
+          simConfig={
+            resolvedConnId !== undefined
+              ? (simConfigByConn[resolvedConnId] ?? DEFAULT_SIMULATOR_DRAFT_CONFIG)
+              : DEFAULT_SIMULATOR_DRAFT_CONFIG
+          }
+          onSimConfigChange={(patch) => {
+            if (resolvedConnId === undefined) return;
+            setSimConfigByConn((prev) => ({
+              ...prev,
+              [resolvedConnId]: {
+                ...(prev[resolvedConnId] ?? DEFAULT_SIMULATOR_DRAFT_CONFIG),
+                ...patch,
+              },
+            }));
+          }}
+          simStatus={
+            resolvedConnId !== undefined ? (simStatusByConn[resolvedConnId] ?? null) : null
+          }
+          onStartSimulator={() => {
+            if (resolvedConnId !== undefined) {
+              return handleStartSimulatorForConn(resolvedConnId);
+            }
+          }}
+          onStopSimulator={() => {
+            if (resolvedConnId !== undefined) {
+              return handleStopSimulatorForConn(resolvedConnId);
             }
           }}
         />
@@ -3148,6 +3684,28 @@ export function App({
             onSettingsChange={onSettingsChange}
             onExportPreview={handlePreviewExport}
             onImportPreview={handlePreviewImport}
+            getClientBackupData={() =>
+              JSON.stringify({
+                settings,
+                automationRules,
+              })
+            }
+            onRestoreClientData={(rawClientJSON) => {
+              try {
+                const parsed = JSON.parse(rawClientJSON) as {
+                  settings?: Partial<AppSettings>;
+                  automationRules?: unknown;
+                };
+                if (parsed.settings && typeof parsed.settings === "object") {
+                  onSettingsChange(parsed.settings);
+                }
+                if (Array.isArray(parsed.automationRules)) {
+                  setAutomationRules(sanitizeAutomationRules(parsed.automationRules));
+                }
+              } catch {
+                // Ignore malformed client preferences section inside backup
+              }
+            }}
             onWorkspaceImported={() => {
               refreshConnections();
               refreshSubscriptions();

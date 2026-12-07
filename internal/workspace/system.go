@@ -184,25 +184,20 @@ func (s *System) ListSystemFonts(_ context.Context) []string {
 	return listInstalledFonts()
 }
 
-// ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON.
-func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
-	if s.db == nil {
-		return "", errors.New("数据库未初始化")
-	}
-
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+func exportWorkspaceBundle(ctx context.Context, db *sql.DB) (workspaceExportBundle, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return "", fmt.Errorf("begin export tx: %w", err)
+		return workspaceExportBundle{}, fmt.Errorf("begin export tx: %w", err)
 	}
 	defer tx.Rollback()
 
 	connFolders, err := listFolders(ctx, tx)
 	if err != nil {
-		return "", fmt.Errorf("export connection folders: %w", err)
+		return workspaceExportBundle{}, fmt.Errorf("export connection folders: %w", err)
 	}
 	conns, err := listConnections(ctx, tx)
 	if err != nil {
-		return "", fmt.Errorf("export connections: %w", err)
+		return workspaceExportBundle{}, fmt.Errorf("export connections: %w", err)
 	}
 
 	topicFolders := []TopicFolder{}
@@ -210,27 +205,27 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 	for _, conn := range conns {
 		tf, err := listTopicFolders(ctx, tx, conn.ID)
 		if err != nil {
-			return "", fmt.Errorf("export topic folders: %w", err)
+			return workspaceExportBundle{}, fmt.Errorf("export topic folders: %w", err)
 		}
 		topicFolders = append(topicFolders, tf...)
 
 		sc, err := listSubscriptions(ctx, tx, conn.ID)
 		if err != nil {
-			return "", fmt.Errorf("export subscriptions: %w", err)
+			return workspaceExportBundle{}, fmt.Errorf("export subscriptions: %w", err)
 		}
 		subs = append(subs, sc...)
 	}
 
 	templateFolders, err := listTemplateFolders(ctx, tx)
 	if err != nil {
-		return "", fmt.Errorf("export template folders: %w", err)
+		return workspaceExportBundle{}, fmt.Errorf("export template folders: %w", err)
 	}
 	templates, err := listPublishTemplates(ctx, tx)
 	if err != nil {
-		return "", fmt.Errorf("export publish templates: %w", err)
+		return workspaceExportBundle{}, fmt.Errorf("export publish templates: %w", err)
 	}
 
-	bundle := workspaceExportBundle{
+	return workspaceExportBundle{
 		SchemaVersion:     1,
 		ExportedAt:        time.Now().UTC().Format(time.RFC3339),
 		ConnectionFolders: connFolders,
@@ -239,6 +234,18 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 		Subscriptions:     subs,
 		TemplateFolders:   templateFolders,
 		PublishTemplates:  templates,
+	}, nil
+}
+
+// ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON.
+func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
+	if s.db == nil {
+		return "", errors.New("数据库未初始化")
+	}
+
+	bundle, err := exportWorkspaceBundle(ctx, s.db)
+	if err != nil {
+		return "", err
 	}
 	encoded, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
@@ -333,6 +340,18 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 	}
 	defer tx.Rollback()
 
+	result, err := importWorkspaceBundleTx(ctx, tx, bundle)
+	if err != nil {
+		return ImportResult{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return ImportResult{}, fmt.Errorf("commit workspace import: %w", err)
+	}
+	return result, nil
+}
+
+func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceImportBundle) (ImportResult, error) {
 	var result ImportResult
 
 	// 1. Import connection folders in topological parent order.
@@ -644,8 +663,5 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 		result.PublishTemplates++
 	}
 
-	if err := tx.Commit(); err != nil {
-		return ImportResult{}, fmt.Errorf("commit workspace import: %w", err)
-	}
 	return result, nil
 }

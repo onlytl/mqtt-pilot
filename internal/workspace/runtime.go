@@ -905,16 +905,10 @@ func decodePropertiesJSON(raw string) *MessageProperties {
 	return normalized
 }
 
-func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (Connection, []Subscription, error) {
-	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return Connection{}, nil, fmt.Errorf("read connection: %w", err)
-	}
-	defer tx.Rollback()
-
+func loadConnectionRow(ctx context.Context, tx *sql.Tx, connectionID int64) (Connection, error) {
 	var item Connection
 	var tlsInt, autoReconnectInt, cleanStartInt, willEnabledInt, willRetainedInt int
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT id, COALESCE(folder_id, 0), name, broker_url, port, client_id, protocol_version,
 		       auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
 		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
@@ -951,16 +945,30 @@ func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (C
 		&item.Notes,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Connection{}, nil, errors.New("连接已不存在")
+		return Connection{}, errors.New("连接已不存在")
 	}
 	if err != nil {
-		return Connection{}, nil, fmt.Errorf("read connection: %w", err)
+		return Connection{}, fmt.Errorf("read connection: %w", err)
 	}
 	item.TLSEnabled = tlsInt != 0
 	item.AutoReconnect = autoReconnectInt != 0
 	item.CleanStart = cleanStartInt != 0
 	item.WillEnabled = willEnabledInt != 0
 	item.WillRetained = willRetainedInt != 0
+	return item, nil
+}
+
+func (m *MQTT) loadConnectionAndSubs(ctx context.Context, connectionID int64) (Connection, []Subscription, error) {
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Connection{}, nil, fmt.Errorf("read connection: %w", err)
+	}
+	defer tx.Rollback()
+
+	item, err := loadConnectionRow(ctx, tx, connectionID)
+	if err != nil {
+		return Connection{}, nil, err
+	}
 
 	subs, err := listSubscriptions(ctx, tx, connectionID)
 	if err != nil {

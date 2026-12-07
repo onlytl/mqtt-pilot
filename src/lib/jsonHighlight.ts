@@ -194,6 +194,20 @@ export function sliceLines(text: string, maxLines: number): SlicedLinesResult {
   };
 }
 
+const JSON_TOKEN_CLASS_MAP: Partial<Record<JsonTokenType, string>> = {
+  key: "tok-key",
+  string: "tok-string",
+  number: "tok-number",
+  boolean: "tok-boolean",
+  null: "tok-null",
+  punct: "tok-punct",
+};
+
+/** Maps a JSON token type to its syntax-highlight CSS class name. */
+export function getJsonTokenClassName(type: JsonTokenType): string | undefined {
+  return JSON_TOKEN_CLASS_MAP[type];
+}
+
 /**
  * Produces a compact single-line O(1) preview snippet for collapsed message headers.
  */

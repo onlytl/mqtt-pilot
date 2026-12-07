@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **MQTT Topic Tree** with topic filtering, payload inspection, message history, and controls to clear retained messages.
+- **Connection Automation** with automatic replies, alerts, and an activity log. Rules can match topic filters and inspect payloads, and replies can use MQTT 5.0 Response Topic and Correlation Data.
+- **MQTT Device Simulator** that publishes templated payloads from multiple simulated clients at configurable intervals.
+- **Workspace Backups** with manual and scheduled snapshots, retention controls, and merge or replace restore modes. Cloud backup and restore support WebDAV and S3-compatible storage.
+
 ## [0.2.1] - 2026-12-07
 
 ### Changed

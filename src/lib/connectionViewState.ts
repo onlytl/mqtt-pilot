@@ -8,6 +8,8 @@ import type {
   PayloadFormat,
 } from "./types";
 
+export type MessageViewMode = "stream" | "tree";
+
 export interface ConnectionViewState {
   topicSelection: ExplorerSelection | null;
   topicSearch: string;
@@ -18,6 +20,7 @@ export interface ConnectionViewState {
   timeRange: MessageTimeRange;
   directionFilter: MessageDirectionFilter;
   payloadFormat: PayloadFormat;
+  messageViewMode: MessageViewMode;
   defaultCollapsed: boolean | null;
   collapseOverrides: Record<string, boolean>;
   expandedLongIds: Record<string, boolean>;
@@ -45,6 +48,7 @@ export const DEFAULT_CONNECTION_VIEW_STATE: ConnectionViewState = {
   timeRange: DEFAULT_TIME_RANGE,
   directionFilter: "all",
   payloadFormat: "json",
+  messageViewMode: "stream",
   defaultCollapsed: null,
   collapseOverrides: {},
   expandedLongIds: {},
@@ -133,6 +137,9 @@ export function sanitizeConnectionViewState(raw: unknown): ConnectionViewState {
       ? src.subscriptionDisplayMode
       : null;
 
+  const messageViewMode: MessageViewMode =
+    src.messageViewMode === "tree" ? "tree" : "stream";
+
   return {
     topicSelection,
     topicSearch: typeof src.topicSearch === "string" ? src.topicSearch : "",
@@ -143,6 +150,7 @@ export function sanitizeConnectionViewState(raw: unknown): ConnectionViewState {
     timeRange,
     directionFilter,
     payloadFormat,
+    messageViewMode,
     defaultCollapsed: typeof src.defaultCollapsed === "boolean" ? src.defaultCollapsed : null,
     collapseOverrides: capBooleanRecord(src.collapseOverrides, MAX_COLLAPSE_OVERRIDES),
     expandedLongIds: capBooleanRecord(src.expandedLongIds, MAX_EXPANDED_LONG_IDS),
