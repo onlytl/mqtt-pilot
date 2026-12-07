@@ -21,12 +21,14 @@ type SupportInfo struct {
 	Arch    string `json:"arch"`
 }
 
-// ImportResult reports how many folders, connections, and subscriptions were imported.
+// ImportResult reports how many folders, connections, subscriptions, and templates were imported.
 type ImportResult struct {
-	Folders       int `json:"folders"`
-	Connections   int `json:"connections"`
-	TopicFolders  int `json:"topicFolders"`
-	Subscriptions int `json:"subscriptions"`
+	Folders          int `json:"folders"`
+	Connections      int `json:"connections"`
+	TopicFolders     int `json:"topicFolders"`
+	Subscriptions    int `json:"subscriptions"`
+	TemplateFolders  int `json:"templateFolders"`
+	PublishTemplates int `json:"publishTemplates"`
 }
 
 type workspaceExportBundle struct {
@@ -36,6 +38,7 @@ type workspaceExportBundle struct {
 	Connections       []Connection       `json:"connections"`
 	TopicFolders      []TopicFolder      `json:"topicFolders"`
 	Subscriptions     []Subscription     `json:"subscriptions"`
+	TemplateFolders   []TemplateFolder   `json:"templateFolders,omitempty"`
 	PublishTemplates  []PublishTemplate  `json:"publishTemplates,omitempty"`
 }
 
@@ -204,7 +207,6 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 
 	topicFolders := []TopicFolder{}
 	subs := []Subscription{}
-	templates := []PublishTemplate{}
 	for _, conn := range conns {
 		tf, err := listTopicFolders(ctx, tx, conn.ID)
 		if err != nil {
@@ -217,12 +219,15 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("export subscriptions: %w", err)
 		}
 		subs = append(subs, sc...)
+	}
 
-		pt, err := listPublishTemplates(ctx, tx, conn.ID)
-		if err != nil {
-			return "", fmt.Errorf("export publish templates: %w", err)
-		}
-		templates = append(templates, pt...)
+	templateFolders, err := listTemplateFolders(ctx, tx)
+	if err != nil {
+		return "", fmt.Errorf("export template folders: %w", err)
+	}
+	templates, err := listPublishTemplates(ctx, tx)
+	if err != nil {
+		return "", fmt.Errorf("export publish templates: %w", err)
 	}
 
 	bundle := workspaceExportBundle{
@@ -232,6 +237,7 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 		Connections:       conns,
 		TopicFolders:      topicFolders,
 		Subscriptions:     subs,
+		TemplateFolders:   templateFolders,
 		PublishTemplates:  templates,
 	}
 	encoded, err := json.MarshalIndent(bundle, "", "  ")
@@ -299,6 +305,7 @@ type workspaceImportBundle struct {
 	Connections       []importedConnection   `json:"connections"`
 	TopicFolders      []TopicFolder          `json:"topicFolders"`
 	Subscriptions     []importedSubscription `json:"subscriptions"`
+	TemplateFolders   []TemplateFolder       `json:"templateFolders"`
 	PublishTemplates  []PublishTemplate      `json:"publishTemplates"`
 }
 
@@ -537,12 +544,54 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 		result.Subscriptions++
 	}
 
-	// 5. Import publish templates scoped to mapped connections.
-	for _, tpl := range bundle.PublishTemplates {
-		mappedConnID, ok := connMap[tpl.ConnectionID]
-		if !ok {
-			continue
+	// 5. Import global template folders in topological parent order.
+	templateFolderMap := make(map[int64]int64, len(bundle.TemplateFolders))
+	pendingTemplateFolders := append([]TemplateFolder(nil), bundle.TemplateFolders...)
+	for len(pendingTemplateFolders) > 0 {
+		progressed := false
+		next := make([]TemplateFolder, 0, len(pendingTemplateFolders))
+		for _, tf := range pendingTemplateFolders {
+			name := strings.TrimSpace(tf.Name)
+			if name == "" {
+				continue
+			}
+			var parentID int64
+			if tf.ParentID != 0 {
+				mappedParent, ok := templateFolderMap[tf.ParentID]
+				if !ok {
+					next = append(next, tf)
+					continue
+				}
+				parentID = mappedParent
+			}
+			newID, createdCount, err := findOrCreateTemplateFolderPath(ctx, tx, parentID, []string{name})
+			if err != nil {
+				return ImportResult{}, fmt.Errorf("import template folder: %w", err)
+			}
+			templateFolderMap[tf.ID] = newID
+			result.TemplateFolders += createdCount
+			progressed = true
 		}
+		if !progressed {
+			for _, tf := range next {
+				name := strings.TrimSpace(tf.Name)
+				if name == "" {
+					continue
+				}
+				newID, createdCount, err := findOrCreateTemplateFolderPath(ctx, tx, 0, []string{name})
+				if err != nil {
+					return ImportResult{}, fmt.Errorf("import template folder: %w", err)
+				}
+				templateFolderMap[tf.ID] = newID
+				result.TemplateFolders += createdCount
+			}
+			break
+		}
+		pendingTemplateFolders = next
+	}
+
+	// 6. Import global publish templates (compatible with both global and legacy per-connection backups).
+	for _, tpl := range bundle.PublishTemplates {
 		name := strings.TrimSpace(tpl.Name)
 		topic := strings.TrimSpace(tpl.Topic)
 		if name == "" || topic == "" {
@@ -552,24 +601,47 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 		if qos < 0 || qos > 2 {
 			qos = 0
 		}
+		var mappedFolderID int64
+		if tpl.FolderID != 0 {
+			mappedFolderID = templateFolderMap[tpl.FolderID]
+		}
+		normProps, err := normalizeWorkspaceProperties(tpl.Properties)
+		if err != nil {
+			normProps = nil
+		}
+		propsJSON := encodePropertiesJSON(normProps)
 		updatedAt := tpl.UpdatedAt
 		if updatedAt <= 0 {
 			updatedAt = time.Now().UnixMilli()
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO publish_templates (connection_id, name, topic, payload, qos, retained, format, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			mappedConnID,
+			INSERT INTO publish_templates (folder_id, name, topic, payload, qos, retained, format, properties_json, position, updated_at)
+			VALUES (
+				NULLIF(?, 0),
+				?,
+				?,
+				?,
+				?,
+				?,
+				?,
+				?,
+				COALESCE((SELECT MAX(position) + 1 FROM publish_templates WHERE COALESCE(folder_id, 0) = ?), 0),
+				?
+			)`,
+			mappedFolderID,
 			name,
 			topic,
 			tpl.Payload,
 			qos,
 			boolToInt(tpl.Retained),
 			normalizeTemplateFormat(tpl.Format),
+			propsJSON,
+			mappedFolderID,
 			updatedAt,
 		); err != nil {
 			return ImportResult{}, fmt.Errorf("import publish template: %w", err)
 		}
+		result.PublishTemplates++
 	}
 
 	if err := tx.Commit(); err != nil {

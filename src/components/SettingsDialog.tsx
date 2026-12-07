@@ -54,6 +54,8 @@ interface SettingsDialogProps {
     connections: number;
     topicFolders: number;
     subscriptions: number;
+    templateFolders?: number;
+    publishTemplates?: number;
   };
   onWorkspaceImported: () => void;
   onClose: () => void;

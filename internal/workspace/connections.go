@@ -468,6 +468,10 @@ func writeNormalizedPositions(ctx context.Context, tx *sql.Tx, table string, ids
 		query = `UPDATE topic_folders SET position = ? WHERE id = ?`
 	case "subscriptions":
 		query = `UPDATE subscriptions SET position = ? WHERE id = ?`
+	case "template_folders":
+		query = `UPDATE template_folders SET position = ? WHERE id = ?`
+	case "publish_templates":
+		query = `UPDATE publish_templates SET position = ? WHERE id = ?`
 	default:
 		return fmt.Errorf("invalid reorder table: %s", table)
 	}

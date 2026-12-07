@@ -61,12 +61,14 @@ export interface PublishDraft {
 
 export interface PublishTemplateSaveInput {
   id?: number;
+  folderId?: number;
   name: string;
   topic: string;
   payload: string;
   qos: 0 | 1 | 2;
   retained: boolean;
   format: PublishPayloadFormat;
+  properties?: MqttMessageProperties;
 }
 
 export interface ScheduledPublishConfig {

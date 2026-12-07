@@ -57,14 +57,24 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	tplFolder, err := tplSvc.SaveFolder(ctx, TemplateFolder{
+		Name: "压测分组",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tplSvc.Save(ctx, PublishTemplate{
-		ConnectionID: conn.ID,
-		Name:         "心跳压测",
-		Topic:        "sensors/sim",
-		Payload:      `{"seq":{{seq}}}`,
-		QoS:          1,
-		Retained:     true,
-		Format:       "json",
+		FolderID: tplFolder.ID,
+		Name:     "心跳压测",
+		Topic:    "sensors/sim",
+		Payload:  `{"seq":{{seq}}}`,
+		QoS:      1,
+		Retained: true,
+		Format:   "json",
+		Properties: &MessageProperties{
+			ResponseTopic:  "sensors/ack",
+			UserProperties: []UserProperty{{Key: "mode", Value: "sim"}},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +96,7 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Folders != 1 || res.Connections != 1 || res.TopicFolders != 1 || res.Subscriptions != 1 {
+	if res.Folders != 1 || res.Connections != 1 || res.TopicFolders != 1 || res.Subscriptions != 1 || res.TemplateFolders != 1 || res.PublishTemplates != 1 {
 		t.Fatalf("unexpected import counts: %+v", res)
 	}
 
@@ -104,12 +114,15 @@ func TestSystemExportImportAndSupportInfo(t *testing.T) {
 	if len(dstSubs.Subscriptions) != 1 || dstSubs.Subscriptions[0].Alias != "环境温度" || !dstSubs.Subscriptions[0].Enabled || dstSubs.Subscriptions[0].Color != "teal" {
 		t.Fatalf("imported subscription alias, color, or enabled state missing: %+v", dstSubs)
 	}
-	dstTemplates, err := NewTemplates(dstDB).List(ctx, dstConns.Connections[0].ID)
+	dstTplCatalog, err := NewTemplates(dstDB).Catalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dstTemplates) != 1 || dstTemplates[0].Name != "心跳压测" || !dstTemplates[0].Retained {
-		t.Fatalf("imported publish template missing: %+v", dstTemplates)
+	if len(dstTplCatalog.Folders) != 1 || dstTplCatalog.Folders[0].Name != "压测分组" {
+		t.Fatalf("imported template folder missing: %+v", dstTplCatalog)
+	}
+	if len(dstTplCatalog.Templates) != 1 || dstTplCatalog.Templates[0].Name != "心跳压测" || !dstTplCatalog.Templates[0].Retained || dstTplCatalog.Templates[0].FolderID != dstTplCatalog.Folders[0].ID || dstTplCatalog.Templates[0].Properties == nil || dstTplCatalog.Templates[0].Properties.ResponseTopic != "sensors/ack" {
+		t.Fatalf("imported publish template missing or incomplete: %+v", dstTplCatalog)
 	}
 }
 

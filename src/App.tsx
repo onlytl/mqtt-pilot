@@ -30,6 +30,7 @@ import {
   type ConnectionViewState,
 } from "./lib/connectionViewState";
 import { useI18n } from "./lib/i18n";
+import { saveTextFileWithPicker } from "./lib/messageExport";
 import { normalizeMqtt5Properties, renderMqtt5PropertiesVariables } from "./lib/mqtt5Props";
 import {
   collectFolderSubscriptions,
@@ -38,9 +39,14 @@ import {
   isConcretePublishTopic,
   matchesTopicFilter,
 } from "./lib/mqttTopic";
-import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_PUBLISH_TEMPLATES, PREVIEW_SUBSCRIPTIONS } from "./lib/previewData";
+import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS, PREVIEW_TEMPLATE_CATALOG } from "./lib/previewData";
 import { renderPublishTemplateText } from "./lib/publishVariables";
 import type { AppSettings } from "./lib/settings";
+import {
+  EMPTY_TEMPLATE_CATALOG,
+  exportTemplateBundlePreview,
+  importTemplateBundlePreview,
+} from "./lib/templateCatalog";
 import { useAppToast } from "./lib/toast";
 import { normalizeTopicColor, type TopicColor } from "./lib/topicColors";
 import { applyLocalTreeReorder, type TreeReorderPlan } from "./lib/treeOrder";
@@ -83,6 +89,8 @@ import {
   type PublishTemplate,
   type Subscription,
   type SubscriptionCatalog,
+  type TemplateCatalog,
+  type TemplateFolder,
   type TopicFolder,
 } from "./mygo";
 
@@ -277,12 +285,35 @@ export function App({
     saveCollapsedConnectionFolders(collapsedConnFolderIds);
   }, [collapsedConnFolderIds]);
 
-  // Publish drafts, templates, background schedulers & Settings state
+  // Publish drafts, global templates, background schedulers & Settings state
   const [publishDraftsByConn, setPublishDraftsByConn] = useState<Record<number, PublishDraft>>({});
-  const [templatesByConn, setTemplatesByConn] = useState<Record<number, PublishTemplate[]>>(() =>
-    hasRuntime ? {} : PREVIEW_PUBLISH_TEMPLATES,
+  const [templateCatalog, setTemplateCatalog] = useState<TemplateCatalog>(() =>
+    hasRuntime ? EMPTY_TEMPLATE_CATALOG : PREVIEW_TEMPLATE_CATALOG,
   );
+  const [collapsedTemplateFolderIds, setCollapsedTemplateFolderIds] = useState<number[]>(() => {
+    try {
+      const raw = localStorage.getItem("mqtt-pilot.templateCollapsedFolders.v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed)
+        ? parsed.filter((id): id is number => typeof id === "number" && Number.isFinite(id) && id > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [templateRevision, setTemplateRevision] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "mqtt-pilot.templateCollapsedFolders.v1",
+        JSON.stringify(collapsedTemplateFolderIds),
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [collapsedTemplateFolderIds]);
   const [scheduleConfigByConn, setScheduleConfigByConn] = useState<
     Record<number, ScheduledPublishConfig>
   >({});
@@ -619,29 +650,24 @@ export function App({
     [updateActiveViewState],
   );
 
-  // Load persisted publish templates for all visible panes in desktop runtime
+  // Load persisted global publish templates & folders in desktop runtime
   useEffect(() => {
-    if (!hasRuntime || visibleConnIds.length === 0) return;
+    if (!hasRuntime) return;
     const request = new AbortController();
-    for (const connId of visibleConnIds) {
-      void Templates.list.with({ signal: request.signal })(connId).then(
-        (items) => {
-          if (request.signal.aborted) return;
-          setTemplatesByConn((prev) => ({ ...prev, [connId]: items }));
-        },
-        () => {},
-      );
-    }
+    void Templates.catalog.with({ signal: request.signal })().then(
+      (cat) => {
+        if (request.signal.aborted) return;
+        setTemplateCatalog(cat);
+      },
+      () => {},
+    );
     return () => request.abort();
-  }, [hasRuntime, visibleConnIds, templateRevision]);
+  }, [hasRuntime, templateRevision]);
 
   const publishDraft =
     selectedConnectionId !== undefined
       ? (publishDraftsByConn[selectedConnectionId] ?? defaultPublishDraft)
       : defaultPublishDraft;
-
-  const activeTemplates =
-    selectedConnectionId !== undefined ? (templatesByConn[selectedConnectionId] ?? []) : [];
 
   const activeScheduleConfig =
     selectedConnectionId !== undefined
@@ -1856,59 +1882,123 @@ export function App({
     };
   }, []);
 
-  const handleSavePublishTemplateForConn = useCallback(
-    async (connId: number, tplInput: PublishTemplateSaveInput) => {
+  const refreshTemplateCatalog = useCallback(async () => {
+    if (!hasRuntime) return;
+    const next = await Templates.catalog();
+    setTemplateCatalog(next);
+  }, [hasRuntime]);
+
+  const handleToggleTemplateFolderExpanded = useCallback((folderId: number, expanded: boolean) => {
+    setCollapsedTemplateFolderIds((prev) => {
+      const has = prev.includes(folderId);
+      if (expanded) {
+        return has ? prev.filter((id) => id !== folderId) : prev;
+      }
+      return has ? prev : [...prev, folderId];
+    });
+  }, []);
+
+  const handleReorderTemplates = useCallback(
+    async (plan: TreeReorderPlan) => {
+      const previousCatalog = templateCatalog;
+      const reordered = applyLocalTreeReorder(
+        templateCatalog.folders,
+        templateCatalog.templates,
+        plan,
+      );
+      setTemplateCatalog({ folders: reordered.folders, templates: reordered.entries });
+
+      if (plan.targetParentId > 0) {
+        setCollapsedTemplateFolderIds((prev) =>
+          prev.includes(plan.targetParentId)
+            ? prev.filter((id) => id !== plan.targetParentId)
+            : prev,
+        );
+      }
+
+      if (!hasRuntime) return;
+      try {
+        await Templates.reorder(plan);
+      } catch (err) {
+        setTemplateCatalog(previousCatalog);
+        showToast({
+          body: err instanceof Error ? err.message : t("templates.reorderFailed"),
+          type: "error",
+          uniqueID: "tpl-reorder-err",
+        });
+      }
+    },
+    [hasRuntime, showToast, t, templateCatalog],
+  );
+
+  const handleSavePublishTemplate = useCallback(
+    async (tplInput: PublishTemplateSaveInput) => {
       const name = tplInput.name.trim();
       const topic = tplInput.topic.trim();
       if (!name) throw new Error(t("app.errTemplateName"));
       if (!topic) throw new Error(t("app.errTemplateTopic"));
+      const folderId = tplInput.folderId ?? 0;
+      const normProps = normalizeMqtt5Properties(tplInput.properties);
 
       if (!hasRuntime) {
-        const saved: PublishTemplate = {
-          id: tplInput.id && tplInput.id > 0 ? tplInput.id : nextId(),
-          connectionId: connId,
-          name,
-          topic,
-          payload: tplInput.payload,
-          qos: tplInput.qos,
-          retained: tplInput.retained,
-          format: tplInput.format,
-          updatedAt: Date.now(),
-        };
-        setTemplatesByConn((prev) => {
-          const current = prev[connId] ?? [];
-          const next =
-            tplInput.id && tplInput.id > 0
-              ? current.map((item) => (item.id === saved.id ? saved : item))
-              : [saved, ...current];
-          next.sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
-          return { ...prev, [connId]: next };
+        let savedItem: PublishTemplate | undefined;
+        setTemplateCatalog((prev) => {
+          const isUpdate = Boolean(tplInput.id && tplInput.id > 0);
+          const existing = isUpdate ? prev.templates.find((item) => item.id === tplInput.id) : undefined;
+          const siblings = prev.templates.filter((item) => item.folderId === folderId);
+          const maxPos = siblings.reduce((m, item) => Math.max(m, item.position), -1);
+          savedItem = {
+            id: existing ? existing.id : nextId(),
+            folderId,
+            name,
+            topic,
+            payload: tplInput.payload,
+            qos: tplInput.qos,
+            retained: tplInput.retained,
+            format: tplInput.format,
+            properties: normProps,
+            position:
+              existing && existing.folderId === folderId ? existing.position : maxPos + 1,
+            updatedAt: Date.now(),
+          };
+          const nextTemplates = existing
+            ? prev.templates.map((item) => (item.id === savedItem!.id ? savedItem! : item))
+            : [...prev.templates, savedItem];
+          return { ...prev, templates: nextTemplates };
         });
-        showToast({ body: t("app.templateSaved", { name: saved.name }), uniqueID: `tpl-save-${saved.id}` });
-        return saved;
+        if (savedItem) {
+          showToast({
+            body: t("app.templateSaved", { name: savedItem.name }),
+            uniqueID: `tpl-save-${savedItem.id}`,
+          });
+        }
+        return savedItem;
       }
 
       const saved = await Templates.save({
         id: tplInput.id ?? 0,
-        connectionId: connId,
+        folderId,
         name,
         topic,
         payload: tplInput.payload,
         qos: tplInput.qos,
         retained: tplInput.retained,
         format: tplInput.format,
+        properties: normProps as GoMessageProperties | undefined,
+        position: 0,
         updatedAt: Date.now(),
       });
-      setTemplatesByConn((prev) => {
-        const current = prev[connId] ?? [];
-        const exists = current.some((item) => item.id === saved.id);
-        const next = exists
-          ? current.map((item) => (item.id === saved.id ? saved : item))
-          : [saved, ...current];
-        next.sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id);
-        return { ...prev, [connId]: next };
+      setTemplateCatalog((prev) => {
+        const exists = prev.templates.some((item) => item.id === saved.id);
+        const nextTemplates = exists
+          ? prev.templates.map((item) => (item.id === saved.id ? saved : item))
+          : [...prev.templates, saved];
+        return { ...prev, templates: nextTemplates };
       });
-      showToast({ body: t("app.templateSaved", { name: saved.name }), uniqueID: `tpl-save-${saved.id}` });
+      showToast({
+        body: t("app.templateSaved", { name: saved.name }),
+        uniqueID: `tpl-save-${saved.id}`,
+      });
       return saved;
     },
     [hasRuntime, showToast, t],
@@ -1916,10 +2006,9 @@ export function App({
 
   const handleDeletePublishTemplate = useCallback(
     async (tpl: PublishTemplate) => {
-      const connId = tpl.connectionId;
       if (hasRuntime) {
         try {
-          await Templates.delete(connId, tpl.id);
+          await Templates.delete(tpl.id);
         } catch (err) {
           showToast({
             body: err instanceof Error ? err.message : t("app.templateDeleteFailed"),
@@ -1929,13 +2018,219 @@ export function App({
           return;
         }
       }
-      setTemplatesByConn((prev) => ({
+      setTemplateCatalog((prev) => ({
         ...prev,
-        [connId]: (prev[connId] ?? []).filter((item) => item.id !== tpl.id),
+        templates: prev.templates.filter((item) => item.id !== tpl.id),
       }));
       showToast({ body: t("app.templateDeleted", { name: tpl.name }), uniqueID: `tpl-del-${tpl.id}` });
     },
     [hasRuntime, showToast, t],
+  );
+
+  const handleBatchDeletePublishTemplates = useCallback(
+    async (templateIds: number[]) => {
+      if (templateIds.length === 0) return;
+      let deleted = templateIds.length;
+      if (hasRuntime) {
+        deleted = await Templates.batchDelete(templateIds);
+        await refreshTemplateCatalog();
+      } else {
+        const dropSet = new Set(templateIds);
+        setTemplateCatalog((prev) => ({
+          ...prev,
+          templates: prev.templates.filter((item) => !dropSet.has(item.id)),
+        }));
+      }
+      showToast({
+        body: t("templates.batchDeleteSuccess", { count: deleted }),
+        uniqueID: "tpl-batch-del",
+      });
+    },
+    [hasRuntime, refreshTemplateCatalog, showToast, t],
+  );
+
+  const handleSaveTemplateFolder = useCallback(
+    async (folder: { id?: number; parentId: number; name: string }): Promise<TemplateFolder> => {
+      const name = folder.name.trim();
+      if (!name) throw new Error(t("templates.errNeedFolderName"));
+      if (!hasRuntime) {
+        let savedFolder: TemplateFolder | undefined;
+        setTemplateCatalog((prev) => {
+          const nextFolders = [...prev.folders];
+          if (folder.id && folder.id > 0) {
+            const idx = nextFolders.findIndex((f) => f.id === folder.id);
+            if (idx >= 0) {
+              savedFolder = { ...nextFolders[idx]!, parentId: folder.parentId, name };
+              nextFolders[idx] = savedFolder;
+            }
+          }
+          if (!savedFolder) {
+            const siblings = nextFolders.filter((f) => f.parentId === folder.parentId);
+            const pos = siblings.reduce((m, f) => Math.max(m, f.position), -1) + 1;
+            savedFolder = { id: nextId(), parentId: folder.parentId, name, position: pos };
+            nextFolders.push(savedFolder);
+          }
+          return { ...prev, folders: nextFolders };
+        });
+        showToast({
+          body: t("templates.folderSaved", { name }),
+          uniqueID: `tpl-folder-save-${savedFolder?.id ?? name}`,
+        });
+        return savedFolder!;
+      }
+
+      const saved = await Templates.saveFolder({
+        id: folder.id ?? 0,
+        parentId: folder.parentId,
+        name,
+        position: 0,
+      });
+      await refreshTemplateCatalog();
+      showToast({
+        body: t("templates.folderSaved", { name: saved.name }),
+        uniqueID: `tpl-folder-save-${saved.id}`,
+      });
+      return saved;
+    },
+    [hasRuntime, refreshTemplateCatalog, showToast, t],
+  );
+
+  const handleDeleteTemplateFolder = useCallback(
+    async (folder: TemplateFolder) => {
+      if (hasRuntime) {
+        await Templates.deleteFolder(folder.id);
+        await refreshTemplateCatalog();
+      } else {
+        setTemplateCatalog((prev) => {
+          const parentId = folder.parentId;
+          return {
+            folders: prev.folders
+              .filter((f) => f.id !== folder.id)
+              .map((f) => (f.parentId === folder.id ? { ...f, parentId } : f)),
+            templates: prev.templates.map((item) =>
+              item.folderId === folder.id ? { ...item, folderId: parentId } : item,
+            ),
+          };
+        });
+      }
+      showToast({
+        body: t("templates.folderDeleted", { name: folder.name }),
+        uniqueID: `tpl-folder-del-${folder.id}`,
+      });
+    },
+    [hasRuntime, refreshTemplateCatalog, showToast, t],
+  );
+
+  const handleMoveTemplatesToFolder = useCallback(
+    async (templateIds: number[], targetFolderId: number) => {
+      if (templateIds.length === 0) return;
+      let moved = templateIds.length;
+      if (hasRuntime) {
+        moved = await Templates.moveToFolder({
+          templateIds,
+          targetFolderId,
+        });
+        await refreshTemplateCatalog();
+      } else {
+        const moveSet = new Set(templateIds);
+        const nowMs = Date.now();
+        setTemplateCatalog((prev) => {
+          let nextPos =
+            prev.templates
+              .filter((item) => item.folderId === targetFolderId)
+              .reduce((m, item) => Math.max(m, item.position), -1) + 1;
+          return {
+            ...prev,
+            templates: prev.templates.map((item) => {
+              if (!moveSet.has(item.id)) return item;
+              return { ...item, folderId: targetFolderId, position: nextPos++, updatedAt: nowMs };
+            }),
+          };
+        });
+      }
+      showToast({ body: t("templates.moveSuccess", { count: moved }), uniqueID: "tpl-move-ok" });
+    },
+    [hasRuntime, refreshTemplateCatalog, showToast, t],
+  );
+
+  const handleExportTemplates = useCallback(
+    async (templateIds: number[]) => {
+      if (
+        (templateIds.length === 0 && templateCatalog.templates.length === 0) ||
+        (templateIds.length > 0 &&
+          templateCatalog.templates.every((tpl) => !templateIds.includes(tpl.id)))
+      ) {
+        showToast({ body: t("templates.exportEmpty"), type: "error", uniqueID: "tpl-export-empty" });
+        return;
+      }
+      const rawJson = hasRuntime
+        ? await Templates.exportBundle(templateIds)
+        : exportTemplateBundlePreview(templateCatalog, templateIds);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const res = await saveTextFileWithPicker({
+        title: t("templates.exportDialogTitle"),
+        defaultName: `mqtt-pilot-templates-${dateStr}.json`,
+        extension: "json",
+        content: rawJson,
+        mimeType: "application/json;charset=utf-8",
+        fileDescription: t("common.fileDescription", { ext: "JSON" }),
+      });
+      if (!res.saved) return;
+      showToast({
+        body: res.path
+          ? t("templates.exportSuccessPath", { path: res.path })
+          : t("templates.exportSuccess"),
+        uniqueID: "tpl-export-ok",
+      });
+    },
+    [hasRuntime, showToast, t, templateCatalog],
+  );
+
+  const handleImportTemplates = useCallback(
+    async (targetFolderId: number, rawJSON: string) => {
+      if (hasRuntime) {
+        const res = await Templates.importBundle(targetFolderId, rawJSON);
+        await refreshTemplateCatalog();
+        if (res.templates === 0 && res.folders === 0) {
+          showToast({ body: t("templates.importEmpty"), type: "error", uniqueID: "tpl-import-empty" });
+          return;
+        }
+        showToast({
+          body:
+            res.folders > 0
+              ? t("templates.importSuccessWithFolders", {
+                  templates: res.templates,
+                  folders: res.folders,
+                })
+              : t("templates.importSuccess", { templates: res.templates }),
+          uniqueID: "tpl-import-ok",
+        });
+        return;
+      }
+
+      const { catalog: nextCat, result } = importTemplateBundlePreview(
+        templateCatalog,
+        targetFolderId,
+        rawJSON,
+        nextId,
+      );
+      if (result.templates === 0 && result.folders === 0) {
+        showToast({ body: t("templates.importEmpty"), type: "error", uniqueID: "tpl-import-empty" });
+        return;
+      }
+      setTemplateCatalog(nextCat);
+      showToast({
+        body:
+          result.folders > 0
+            ? t("templates.importSuccessWithFolders", {
+                templates: result.templates,
+                folders: result.folders,
+              })
+            : t("templates.importSuccess", { templates: result.templates }),
+        uniqueID: "tpl-import-ok",
+      });
+    },
+    [hasRuntime, refreshTemplateCatalog, showToast, t, templateCatalog],
   );
 
   const handleClearMessagesForConn = useCallback(
@@ -2057,13 +2352,9 @@ export function App({
   function handlePreviewExport(): string {
     const topicFolders: TopicFolder[] = [];
     const subscriptions: Subscription[] = [];
-    const publishTemplates: PublishTemplate[] = [];
     for (const subCat of Object.values(previewSubsByConn)) {
       topicFolders.push(...subCat.folders);
       subscriptions.push(...subCat.subscriptions);
-    }
-    for (const list of Object.values(templatesByConn)) {
-      publishTemplates.push(...list);
     }
     return JSON.stringify(
       {
@@ -2073,7 +2364,8 @@ export function App({
         connections: catalog.connections,
         topicFolders,
         subscriptions,
-        publishTemplates,
+        templateFolders: templateCatalog.folders,
+        publishTemplates: templateCatalog.templates,
       },
       null,
       2,
@@ -2086,6 +2378,7 @@ export function App({
       connections?: Connection[];
       topicFolders?: TopicFolder[];
       subscriptions?: Subscription[];
+      templateFolders?: TemplateFolder[];
       publishTemplates?: PublishTemplate[];
     };
     const folderMap = new Map<number, number>();
@@ -2150,23 +2443,38 @@ export function App({
     }
     setPreviewSubsByConn((prev) => ({ ...prev, ...subsPatch }));
 
-    const tplPatch: Record<number, PublishTemplate[]> = {};
+    const tplFolderMap = new Map<number, number>();
+    const nextTplFolders: TemplateFolder[] = [];
+    for (const tf of parsed.templateFolders ?? []) {
+      const id = nextId();
+      tplFolderMap.set(tf.id, id);
+      nextTplFolders.push({
+        ...tf,
+        id,
+        parentId: tf.parentId ? (tplFolderMap.get(tf.parentId) ?? 0) : 0,
+        position: tf.position ?? 0,
+      });
+    }
+    const nextTemplates: PublishTemplate[] = [];
     for (const tpl of parsed.publishTemplates ?? []) {
-      const cid = connMap.get(tpl.connectionId);
-      if (!cid || !tpl.name?.trim() || !tpl.topic?.trim()) continue;
-      tplPatch[cid] ??= [];
-      tplPatch[cid]!.push({
+      if (!tpl.name?.trim() || !tpl.topic?.trim()) continue;
+      nextTemplates.push({
         ...tpl,
         id: nextId(),
-        connectionId: cid,
+        folderId: tpl.folderId ? (tplFolderMap.get(tpl.folderId) ?? 0) : 0,
         qos: tpl.qos === 1 || tpl.qos === 2 ? tpl.qos : 0,
         retained: Boolean(tpl.retained),
         format: tpl.format === "plaintext" ? "plaintext" : "json",
+        properties: normalizeMqtt5Properties(tpl.properties as MqttMessageProperties | undefined),
+        position: tpl.position ?? nextTemplates.length,
         updatedAt: tpl.updatedAt || Date.now(),
       });
     }
-    if (Object.keys(tplPatch).length > 0) {
-      setTemplatesByConn((prev) => ({ ...prev, ...tplPatch }));
+    if (nextTplFolders.length > 0 || nextTemplates.length > 0) {
+      setTemplateCatalog((prev) => ({
+        folders: [...prev.folders, ...nextTplFolders],
+        templates: [...prev.templates, ...nextTemplates],
+      }));
     }
 
     return {
@@ -2174,6 +2482,8 @@ export function App({
       connections: newConns.length,
       topicFolders: tfMap.size,
       subscriptions: subCount,
+      templateFolders: tplFolderMap.size,
+      publishTemplates: nextTemplates.length,
     };
   }
 
@@ -2221,8 +2531,6 @@ export function App({
       resolvedConnId !== undefined
         ? (publishDraftsByConn[resolvedConnId] ?? defaultPublishDraft)
         : defaultPublishDraft;
-    const paneTemplates =
-      resolvedConnId !== undefined ? (templatesByConn[resolvedConnId] ?? []) : [];
     const paneScheduleConfig =
       resolvedConnId !== undefined
         ? (scheduleConfigByConn[resolvedConnId] ?? DEFAULT_SCHEDULE_CONFIG)
@@ -2370,13 +2678,18 @@ export function App({
               handleFillPublishForConn(resolvedConnId, slot, topic, payload, qos, props);
             }
           }}
-          publishTemplates={paneTemplates}
-          onSavePublishTemplate={(tplInput) =>
-            resolvedConnId !== undefined
-              ? handleSavePublishTemplateForConn(resolvedConnId, tplInput)
-              : Promise.resolve(undefined)
-          }
-          onDeletePublishTemplate={(tpl) => void handleDeletePublishTemplate(tpl)}
+          templateCatalog={templateCatalog}
+          collapsedTemplateFolderIds={collapsedTemplateFolderIds}
+          onToggleTemplateFolderExpanded={handleToggleTemplateFolderExpanded}
+          onReorderTemplates={(plan) => void handleReorderTemplates(plan)}
+          onSavePublishTemplate={handleSavePublishTemplate}
+          onDeletePublishTemplate={handleDeletePublishTemplate}
+          onBatchDeletePublishTemplates={handleBatchDeletePublishTemplates}
+          onSaveTemplateFolder={handleSaveTemplateFolder}
+          onDeleteTemplateFolder={handleDeleteTemplateFolder}
+          onMoveTemplatesToFolder={handleMoveTemplatesToFolder}
+          onExportTemplates={handleExportTemplates}
+          onImportTemplates={handleImportTemplates}
           scheduleConfig={paneScheduleConfig}
           onScheduleConfigChange={(patch) => {
             if (resolvedConnId === undefined) return;

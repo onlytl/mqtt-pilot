@@ -136,7 +136,7 @@ bun run build:web
 - [x] **Payload Time-Series Visualization**: Plot numeric payload fields over time per topic
 - [x] **Multi-Connection Tabs & Split View**: Keep multiple connection panes open side by side or in tabs
 - [x] **Broker `$SYS` Monitor**: Dedicated view for parsing and displaying `$SYS/#` broker metrics
-- [ ] **Cross-Connection Template Management**: Copy, group, and import/export publish templates across connections
+- [x] **Shared Template Library & Batch Management**: Global cross-connection publish templates with multi-level folders, drag-and-drop reordering, context menus, batch actions, and JSON import/export
 - [ ] **Cross-Platform Packaging & Auto-Update**: Installer and bundle workflows for Windows, macOS (`.dmg`), and Linux (`AppImage` / `.deb`)
 
 ## Contributing

@@ -60,6 +60,7 @@ import {
 import type { DefaultMessageDisplay } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
 import { normalizeTopicColor, resolveMessageTopicColor } from "../lib/topicColors";
+import type { TreeReorderPlan } from "../lib/treeOrder";
 import type {
   ConnectionStatus,
   MessageDirectionFilter,
@@ -73,7 +74,13 @@ import type {
   ScheduledPublishConfig,
   ScheduledPublishStatus,
 } from "../lib/types";
-import type { Connection, PublishTemplate, SubscriptionCatalog } from "../mygo";
+import type {
+  Connection,
+  PublishTemplate,
+  SubscriptionCatalog,
+  TemplateCatalog,
+  TemplateFolder,
+} from "../mygo";
 import type { ExplorerSelection } from "./ExplorerTree";
 import { BrokerSysPanel } from "./BrokerSysPanel";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
@@ -122,9 +129,22 @@ interface MessagePaneProps {
     qos: 0 | 1 | 2,
     properties?: MqttMessageProperties,
   ) => void;
-  publishTemplates: PublishTemplate[];
+  templateCatalog: TemplateCatalog;
+  collapsedTemplateFolderIds: readonly number[];
+  onToggleTemplateFolderExpanded: (folderId: number, expanded: boolean) => void;
+  onReorderTemplates: (plan: TreeReorderPlan) => void;
   onSavePublishTemplate: (input: PublishTemplateSaveInput) => Promise<PublishTemplate | undefined>;
   onDeletePublishTemplate: (tpl: PublishTemplate) => void | Promise<void>;
+  onBatchDeletePublishTemplates: (templateIds: number[]) => Promise<void>;
+  onSaveTemplateFolder: (folder: {
+    id?: number;
+    parentId: number;
+    name: string;
+  }) => Promise<TemplateFolder>;
+  onDeleteTemplateFolder: (folder: TemplateFolder) => Promise<void>;
+  onMoveTemplatesToFolder: (templateIds: number[], targetFolderId: number) => Promise<void>;
+  onExportTemplates: (templateIds: number[]) => Promise<void>;
+  onImportTemplates: (targetFolderId: number, rawJSON: string) => Promise<void>;
   scheduleConfig: ScheduledPublishConfig;
   onScheduleConfigChange: (patch: Partial<ScheduledPublishConfig>) => void;
   scheduleStatus: ScheduledPublishStatus;
@@ -170,9 +190,18 @@ export function MessagePane({
   onClearPublish,
   onPublish,
   onFillPublish,
-  publishTemplates,
+  templateCatalog,
+  collapsedTemplateFolderIds,
+  onToggleTemplateFolderExpanded,
+  onReorderTemplates,
   onSavePublishTemplate,
   onDeletePublishTemplate,
+  onBatchDeletePublishTemplates,
+  onSaveTemplateFolder,
+  onDeleteTemplateFolder,
+  onMoveTemplatesToFolder,
+  onExportTemplates,
+  onImportTemplates,
   scheduleConfig,
   onScheduleConfigChange,
   scheduleStatus,
@@ -1401,9 +1430,18 @@ export function MessagePane({
               format={publishDraft.format}
               properties={publishDraft.properties}
               isConnected={isConnected}
-              templates={publishTemplates}
+              templateCatalog={templateCatalog}
+              collapsedTemplateFolderIds={collapsedTemplateFolderIds}
+              onToggleTemplateFolderExpanded={onToggleTemplateFolderExpanded}
+              onReorderTemplates={onReorderTemplates}
               onSaveTemplate={onSavePublishTemplate}
               onDeleteTemplate={onDeletePublishTemplate}
+              onBatchDeleteTemplates={onBatchDeletePublishTemplates}
+              onSaveTemplateFolder={onSaveTemplateFolder}
+              onDeleteTemplateFolder={onDeleteTemplateFolder}
+              onMoveTemplatesToFolder={onMoveTemplatesToFolder}
+              onExportTemplates={onExportTemplates}
+              onImportTemplates={onImportTemplates}
               scheduleConfig={scheduleConfig}
               onScheduleConfigChange={onScheduleConfigChange}
               scheduleStatus={scheduleStatus}

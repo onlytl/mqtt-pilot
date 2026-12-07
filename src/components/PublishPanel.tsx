@@ -21,10 +21,12 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n";
-import { countActiveMqtt5Properties } from "../lib/mqtt5Props";
+import { countActiveMqtt5Properties, normalizeMqtt5Properties } from "../lib/mqtt5Props";
 import { formatJsonPayload } from "../lib/mqttTopic";
 import { formatPublishVariableTooltip } from "../lib/publishVariables";
+import { buildTemplateFolderOptions } from "../lib/templateCatalog";
 import { useAppToast } from "../lib/toast";
+import type { TreeReorderPlan } from "../lib/treeOrder";
 import type {
   MqttMessageProperties,
   PublishPayloadFormat,
@@ -32,7 +34,11 @@ import type {
   ScheduledPublishConfig,
   ScheduledPublishStatus,
 } from "../lib/types";
-import type { PublishTemplate } from "../mygo";
+import type {
+  PublishTemplate,
+  TemplateCatalog,
+  TemplateFolder,
+} from "../mygo";
 import { ExplorerDialog } from "./ExplorerDialog";
 import { JsonPayloadEditor } from "./JsonPayloadEditor";
 import { PublishTemplateDialog } from "./PublishTemplateDialog";
@@ -47,9 +53,22 @@ interface PublishPanelProps {
   properties?: MqttMessageProperties;
   disabled?: boolean;
   isConnected: boolean;
-  templates: PublishTemplate[];
+  templateCatalog: TemplateCatalog;
+  collapsedTemplateFolderIds: readonly number[];
+  onToggleTemplateFolderExpanded: (folderId: number, expanded: boolean) => void;
+  onReorderTemplates: (plan: TreeReorderPlan) => void;
   onSaveTemplate: (input: PublishTemplateSaveInput) => Promise<PublishTemplate | undefined>;
   onDeleteTemplate: (tpl: PublishTemplate) => void | Promise<void>;
+  onBatchDeleteTemplates: (templateIds: number[]) => Promise<void>;
+  onSaveTemplateFolder: (folder: {
+    id?: number;
+    parentId: number;
+    name: string;
+  }) => Promise<TemplateFolder>;
+  onDeleteTemplateFolder: (folder: TemplateFolder) => Promise<void>;
+  onMoveTemplatesToFolder: (templateIds: number[], targetFolderId: number) => Promise<void>;
+  onExportTemplates: (templateIds: number[]) => Promise<void>;
+  onImportTemplates: (targetFolderId: number, rawJSON: string) => Promise<void>;
   scheduleConfig: ScheduledPublishConfig;
   onScheduleConfigChange: (patch: Partial<ScheduledPublishConfig>) => void;
   scheduleStatus: ScheduledPublishStatus;
@@ -88,9 +107,18 @@ export function PublishPanel({
   properties,
   disabled = false,
   isConnected,
-  templates,
+  templateCatalog,
+  collapsedTemplateFolderIds,
+  onToggleTemplateFolderExpanded,
+  onReorderTemplates,
   onSaveTemplate,
   onDeleteTemplate,
+  onBatchDeleteTemplates,
+  onSaveTemplateFolder,
+  onDeleteTemplateFolder,
+  onMoveTemplatesToFolder,
+  onExportTemplates,
+  onImportTemplates,
   scheduleConfig,
   onScheduleConfigChange,
   scheduleStatus,
@@ -113,9 +141,16 @@ export function PublishPanel({
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [templateName, setTemplateName] = useState("");
+  const [templateFolderId, setTemplateFolderId] = useState(0);
   const [saveMode, setSaveMode] = useState<"update" | "new">("new");
   const [savePending, setSavePending] = useState(false);
   const [saveError, setSaveError] = useState("");
+
+  const templates = templateCatalog.templates;
+  const folderSelectOptions = useMemo(
+    () => buildTemplateFolderOptions(templateCatalog.folders, 0, t("templates.ungroupedFolder")),
+    [templateCatalog.folders, t],
+  );
 
   const isMqtt5 = protocolVersion === "5.0";
   const activePropsCount = countActiveMqtt5Properties(properties);
@@ -163,6 +198,11 @@ export function PublishPanel({
     }
     onRetainedChange(tpl.retained);
     onFormatChange(tpl.format === "plaintext" ? "plaintext" : "json");
+    if (isMqtt5) {
+      const nextProps = normalizeMqtt5Properties(tpl.properties as MqttMessageProperties | undefined);
+      onPropertiesChange(nextProps);
+      setPropsExpanded(countActiveMqtt5Properties(nextProps) > 0);
+    }
     setActiveTemplateId(tpl.id);
     showToast({
       body: t("templates.appliedToast", { name: tpl.name }),
@@ -183,6 +223,7 @@ export function PublishPanel({
         .filter(Boolean)
         .pop() || t("templates.untitled"));
     setTemplateName(defaultName);
+    setTemplateFolderId(activeTemplate?.folderId ?? 0);
     setSaveMode(activeTemplate ? "update" : "new");
     setSaveError("");
     setSaveDialogOpen(true);
@@ -195,12 +236,14 @@ export function PublishPanel({
     try {
       const saved = await onSaveTemplate({
         id: saveMode === "update" && activeTemplate ? activeTemplate.id : undefined,
+        folderId: templateFolderId,
         name: templateName,
         topic,
         payload,
         qos,
         retained,
         format,
+        properties: isMqtt5 ? normalizeMqtt5Properties(properties) : undefined,
       });
       if (saved) {
         setActiveTemplateId(saved.id);
@@ -707,6 +750,20 @@ export function PublishPanel({
             isDisabled={savePending}
           />
 
+          <Selector
+            label={t("templates.folderField")}
+            size="sm"
+            options={folderSelectOptions}
+            value={String(templateFolderId)}
+            isDisabled={savePending}
+            onChange={(val) => {
+              const num = Number(val);
+              if (Number.isFinite(num) && num >= 0) {
+                setTemplateFolderId(num);
+              }
+            }}
+          />
+
           <div className="template-save-preview">
             <span>{t("templates.topicPreview")}</span>
             <code>{topic.trim()}</code>
@@ -716,10 +773,19 @@ export function PublishPanel({
 
       {templateDialogOpen ? (
         <PublishTemplateDialog
-          templates={templates}
+          catalog={templateCatalog}
           activeTemplateId={activeTemplate?.id ?? null}
+          collapsedFolderIds={collapsedTemplateFolderIds}
+          onToggleFolderExpanded={onToggleTemplateFolderExpanded}
+          onReorderTemplates={onReorderTemplates}
           onSaveTemplate={onSaveTemplate}
           onDeleteTemplate={handleDeleteTemplateFromDialog}
+          onBatchDeleteTemplates={onBatchDeleteTemplates}
+          onSaveTemplateFolder={onSaveTemplateFolder}
+          onDeleteTemplateFolder={onDeleteTemplateFolder}
+          onMoveTemplatesToFolder={onMoveTemplatesToFolder}
+          onExportTemplates={onExportTemplates}
+          onImportTemplates={onImportTemplates}
           onApplyTemplate={applyTemplate}
           onClose={() => setTemplateDialogOpen(false)}
         />

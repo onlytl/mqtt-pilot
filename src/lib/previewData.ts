@@ -1,4 +1,4 @@
-import type { ConnectionCatalog, PublishTemplate, SubscriptionCatalog } from "../mygo";
+import type { ConnectionCatalog, PublishTemplate, SubscriptionCatalog, TemplateCatalog } from "../mygo";
 import type { MqttMessage } from "./types";
 
 export const PREVIEW_CONNECTIONS: ConnectionCatalog = {
@@ -272,11 +272,16 @@ export const PREVIEW_MESSAGES: Record<number, MqttMessage[]> = {
   ],
 };
 
-export const PREVIEW_PUBLISH_TEMPLATES: Record<number, PublishTemplate[]> = {
-  101: [
+export const PREVIEW_TEMPLATE_CATALOG: TemplateCatalog = {
+  folders: [
+    { id: 8001, parentId: 0, name: "产线遥测", position: 0 },
+    { id: 8003, parentId: 8001, name: "温湿度传感器", position: 0 },
+    { id: 8002, parentId: 0, name: "设备指令", position: 1 },
+  ],
+  templates: [
     {
       id: 9001,
-      connectionId: 101,
+      folderId: 8003,
       name: "PLC 温湿度模拟帧",
       topic: "factory/line-a/telemetry/temp",
       payload: JSON.stringify(
@@ -292,11 +297,15 @@ export const PREVIEW_PUBLISH_TEMPLATES: Record<number, PublishTemplate[]> = {
       qos: 1,
       retained: false,
       format: "json",
+      properties: {
+        userProperties: [{ key: "source", value: "simulator" }],
+      },
+      position: 0,
       updatedAt: now - 300_000,
     },
     {
       id: 9002,
-      connectionId: 101,
+      folderId: 8002,
       name: "设备心跳巡检指令",
       topic: "factory/line-a/cmd",
       payload: JSON.stringify(
@@ -311,7 +320,24 @@ export const PREVIEW_PUBLISH_TEMPLATES: Record<number, PublishTemplate[]> = {
       qos: 1,
       retained: false,
       format: "json",
+      properties: {
+        responseTopic: "factory/line-a/cmd/reply",
+        correlationData: "{{uuid}}",
+      },
+      position: 0,
       updatedAt: now - 600_000,
+    },
+    {
+      id: 9003,
+      folderId: 0,
+      name: "快速健康检查",
+      topic: "factory/health/ping",
+      payload: "PING",
+      qos: 0,
+      retained: false,
+      format: "plaintext",
+      position: 0,
+      updatedAt: now - 900_000,
     },
   ],
 };

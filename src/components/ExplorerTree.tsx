@@ -156,6 +156,7 @@ interface ExplorerTreeProps<F extends FolderItem, E extends LeafItem> {
   emptyLabel: string;
   isDisabled?: boolean;
   onSelect: (node: ExplorerNode<F, E>) => void;
+  onDoubleClickEntry?: (entry: E) => void;
   actions: (node: ExplorerNode<F, E>) => ContextMenuOption[];
   emptyActions?: () => ContextMenuOption[];
 }
@@ -184,6 +185,7 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
   emptyLabel,
   isDisabled = false,
   onSelect,
+  onDoubleClickEntry,
   actions,
   emptyActions,
 }: ExplorerTreeProps<F, E>) {
@@ -547,11 +549,20 @@ export function ExplorerTree<F extends FolderItem, E extends LeafItem>({
         else setMenuTarget(null);
       }}
     >
-      <div
+        <div
         ref={canvasRef}
         className={`explorer-context-canvas${dragState?.dropRoot ? " is-drop-root" : ""}`}
         onPointerDownCapture={handlePointerDownCapture}
         onClickCapture={handleClickCapture}
+        onDoubleClick={(event) => {
+          if (isDisabled || !onDoubleClickEntry) return;
+          const targetEl = event.target instanceof Element ? event.target : null;
+          if (targetEl?.closest("button[aria-expanded]")) return;
+          const { node } = nodeAt(event.target);
+          if (node?.kind === "entry") {
+            onDoubleClickEntry(node.item);
+          }
+        }}
       >
         {items.length === 0 ? (
           <div className="sidebar-empty" role="status">

@@ -57,12 +57,14 @@ export interface ConnectionStateEvent {
   error: string;
 }
 
-/** ImportResult reports how many folders, connections, and subscriptions were imported. */
+/** ImportResult reports how many folders, connections, subscriptions, and templates were imported. */
 export interface ImportResult {
   folders: number;
   connections: number;
   topicFolders: number;
   subscriptions: number;
+  templateFolders: number;
+  publishTemplates: number;
 }
 
 /** MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages. */
@@ -90,6 +92,12 @@ export interface MessageProperties {
   userProperties?: UserProperty[];
 }
 
+/** MoveTemplatesRequest moves one or more saved templates to a target folder (0 for ungrouped root). */
+export interface MoveTemplatesRequest {
+  templateIds: number[];
+  targetFolderId: number;
+}
+
 /** PublishRequest describes a single MQTT publish invocation from the UI. */
 export interface PublishRequest {
   connectionId: number;
@@ -100,16 +108,18 @@ export interface PublishRequest {
   properties?: MessageProperties;
 }
 
-/** PublishTemplate stores a reusable MQTT publish preset scoped to one saved connection. */
+/** PublishTemplate stores a reusable MQTT publish preset in the shared global template library. */
 export interface PublishTemplate {
   id: number;
-  connectionId: number;
+  folderId: number;
   name: string;
   topic: string;
   payload: string;
   qos: number;
   retained: boolean;
   format: string;
+  properties?: MessageProperties;
+  position: number;
   updatedAt: number;
 }
 
@@ -159,6 +169,26 @@ export interface SupportInfo {
   version: string;
   os: string;
   arch: string;
+}
+
+/** TemplateCatalog is a consistent snapshot of all template folders and publish templates. */
+export interface TemplateCatalog {
+  folders: TemplateFolder[];
+  templates: PublishTemplate[];
+}
+
+/** TemplateFolder is a global grouping directory in the shared publish template library. */
+export interface TemplateFolder {
+  id: number;
+  parentId: number;
+  name: string;
+  position: number;
+}
+
+/** TemplateImportResult reports how many template folders and templates were imported. */
+export interface TemplateImportResult {
+  folders: number;
+  templates: number;
 }
 
 /** TopicFolder is a directory within one saved connection's subscription tree. */
@@ -222,14 +252,30 @@ export const Subscriptions = {
   setSubscriptionEnabled: bind<[number, number, boolean], Subscription>("Subscriptions.SetSubscriptionEnabled", (connectionID: number, id: number, enabled: boolean) => [connectionID, id, enabled]),
 } as const;
 
-/** Templates manages persisted publish templates in SQLite. */
+/** Templates manages persisted publish templates and folders in SQLite. */
 export const Templates = {
-  /** Delete removes one publish template belonging to connectionID. */
-  delete: bind<[number, number], void>("Templates.Delete", (connectionID: number, id: number) => [connectionID, id]),
-  /** List returns all saved publish templates for connectionID ordered most recently updated first. */
-  list: bind<[number], PublishTemplate[]>("Templates.List", (connectionID: number) => [connectionID]),
-  /** Save creates or updates a publish template scoped to its connection. */
+  /** BatchDelete removes multiple publish templates in a single transaction. */
+  batchDelete: bind<[number[]], number>("Templates.BatchDelete", (ids: number[]) => [ids]),
+  /** Catalog returns the global folder tree and all saved publish templates. */
+  catalog: bind<[], TemplateCatalog>("Templates.Catalog", () => []),
+  /** Delete removes one publish template by ID. */
+  delete: bind<[number], void>("Templates.Delete", (id: number) => [id]),
+  /** DeleteFolder moves its direct child folders and templates to the parent directory and removes the folder atomically. */
+  deleteFolder: bind<[number], void>("Templates.DeleteFolder", (id: number) => [id]),
+  /** ExportBundle serializes all templates (or only templateIDs and their ancestor folders) as JSON. */
+  exportBundle: bind<[number[]], string>("Templates.ExportBundle", (templateIDs: number[]) => [templateIDs]),
+  /** ImportBundle imports publish templates and grouping folders from JSON into targetFolderID. */
+  importBundle: bind<[number, string], TemplateImportResult>("Templates.ImportBundle", (targetFolderID: number, rawJSON: string) => [targetFolderID, rawJSON]),
+  /** List returns all saved publish templates ordered by tree position and name. */
+  list: bind<[], PublishTemplate[]>("Templates.List", () => []),
+  /** MoveToFolder moves the selected templates into targetFolderID (or 0 for ungrouped root). */
+  moveToFolder: bind<[MoveTemplatesRequest], number>("Templates.MoveToFolder", (req: MoveTemplatesRequest) => [req]),
+  /** Reorder moves a template folder or template entry into targetParentId and updates sibling positions. */
+  reorder: bind<[ReorderNodeRequest], void>("Templates.Reorder", (req: ReorderNodeRequest) => [req]),
+  /** Save creates or updates a publish template in the global library. */
   save: bind<[PublishTemplate], PublishTemplate>("Templates.Save", (tpl: PublishTemplate) => [tpl]),
+  /** SaveFolder creates or updates a publish template grouping folder. */
+  saveFolder: bind<[TemplateFolder], TemplateFolder>("Templates.SaveFolder", (folder: TemplateFolder) => [folder]),
 } as const;
 
 /** MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages. */
