@@ -2,6 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Divider } from "@astryxdesign/core/Divider";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import {
+  ArrowUpCircle,
   Columns2,
   Copy,
   FolderPlus,
@@ -20,7 +21,7 @@ import { memo, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import type { TreeReorderPlan } from "../lib/treeOrder";
 import type { ConnectionStatus } from "../lib/types";
-import type { Connection, ConnectionCatalog, ConnectionFolder } from "../mygo";
+import type { Connection, ConnectionCatalog, ConnectionFolder, UpdateInfo } from "../mygo";
 import {
   ExplorerAction,
   ExplorerSearch,
@@ -49,6 +50,11 @@ interface ConnectionSidebarProps {
   onCreateFolder: (parentId?: number) => void;
   onCreateConnection: (folderId?: number) => void;
   onCopyBrokerUrl: (connection: Connection) => void;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  onCheckUpdate: () => void;
+  onOpenUpdateDialog: () => void;
   onSettings: () => void;
   onRetry: () => void;
   onCollapse: () => void;
@@ -72,6 +78,11 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
   onCreateFolder,
   onCreateConnection,
   onCopyBrokerUrl,
+  appVersion,
+  updateInfo,
+  checkingUpdate,
+  onCheckUpdate,
+  onOpenUpdateDialog,
   onSettings,
   onRetry,
   onCollapse,
@@ -333,6 +344,28 @@ export const ConnectionSidebar = memo(function ConnectionSidebar({
             <Settings size={14} strokeWidth={1.7} className="sidebar-settings-icon" aria-hidden="true" />
             <span>{t("settings.open")}</span>
           </button>
+
+          {updateInfo?.available ? (
+            <button
+              type="button"
+              className="sidebar-update-pill"
+              title={t("update.availableTooltip", { version: updateInfo.latestVersion })}
+              onClick={onOpenUpdateDialog}
+            >
+              <ArrowUpCircle size={12} strokeWidth={2} aria-hidden="true" />
+              <span>{t("update.newVersionBtn")}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="sidebar-version-tag"
+              title={t("update.versionTooltip", { version: appVersion })}
+              disabled={checkingUpdate}
+              onClick={onCheckUpdate}
+            >
+              <span>v{appVersion}</span>
+            </button>
+          )}
         </div>
       </div>
     </aside>

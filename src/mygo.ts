@@ -200,6 +200,29 @@ export interface TopicFolder {
   position: number;
 }
 
+/** UpdateInfo describes the running version, latest published release, and install mode. */
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  available: boolean;
+  canSelfUpdate: boolean;
+  releaseNotes: string;
+  publishedAt: string;
+  releaseUrl: string;
+  downloadUrl: string;
+  assetName: string;
+  source: string;
+}
+
+/** UpdateProgressEvent reports self-update download/install stages to the frontend. */
+export interface UpdateProgressEvent {
+  stage: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+  error?: string;
+}
+
 /** UserProperty represents an MQTT 5.0 UTF-8 key-value user property. */
 export interface UserProperty {
   key: string;
@@ -332,6 +355,18 @@ export const System = {
   toggleDevTools: bind<[], boolean>("System.ToggleDevTools", () => []),
 } as const;
 
+/** Updater checks GitHub Releases / MyGo signed manifests and installs or opens updates. */
+export const Updater = {
+  /** Check inspects the native signed MyGo update feed when enabled, or falls back to GitHub Releases. */
+  check: bind<[], UpdateInfo>("Updater.Check", () => []),
+  /** CurrentVersion returns the running application version without a leading "v". */
+  currentVersion: bind<[], string>("Updater.CurrentVersion", () => []),
+  /** Install installs the pending signed native update and relaunches, or opens the installer download URL. */
+  install: bind<[], void>("Updater.Install", () => []),
+  /** OpenURL validates and opens an HTTPS release or download URL in the user's system browser. */
+  openURL: bind<[string], void>("Updater.OpenURL", (rawURL: string) => [rawURL]),
+} as const;
+
 // ---- Events ----
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
@@ -339,4 +374,5 @@ export const events = {
   mqttMessage: event<Message>("mqtt:message"),
   mqttSysMessage: event<Message>("mqtt:sysMessage"),
   mqttState: event<ConnectionStateEvent>("mqtt:state"),
+  updateProgress: event<UpdateProgressEvent>("update:progress"),
 } as const;

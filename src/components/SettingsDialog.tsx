@@ -8,6 +8,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import {
+  ArrowUpCircle,
   Bell,
   Check,
   Copy,
@@ -15,6 +16,7 @@ import {
   Download,
   Info,
   Palette,
+  RefreshCw,
   SlidersHorizontal,
   Terminal,
   Upload,
@@ -38,7 +40,7 @@ import {
   type SubscriptionDisplayMode,
 } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
-import { System, type SupportInfo } from "../mygo";
+import { System, type SupportInfo, type UpdateInfo } from "../mygo";
 import { AppIcon } from "./AppIcon";
 
 export type { Appearance } from "../lib/settings";
@@ -47,6 +49,11 @@ type SettingsSection = "appearance" | "features" | "data" | "about";
 
 interface SettingsDialogProps {
   settings: AppSettings;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  onCheckUpdate: () => void;
+  onOpenUpdateDialog: () => void;
   onSettingsChange: (patch: Partial<AppSettings>) => void;
   onExportPreview?: () => string;
   onImportPreview?: (rawJSON: string) => {
@@ -63,6 +70,11 @@ interface SettingsDialogProps {
 
 export default function SettingsDialog({
   settings,
+  appVersion,
+  updateInfo,
+  checkingUpdate,
+  onCheckUpdate,
+  onOpenUpdateDialog,
   onSettingsChange,
   onExportPreview,
   onImportPreview,
@@ -77,7 +89,7 @@ export default function SettingsDialog({
   const [section, setSection] = useState<SettingsSection>("appearance");
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   const [supportInfo, setSupportInfo] = useState<SupportInfo>({
-    version: "0.1.0",
+    version: appVersion,
     os: typeof navigator !== "undefined" ? navigator.platform || "Web" : "Web",
     arch: "x64",
   });
@@ -769,6 +781,67 @@ export default function SettingsDialog({
                     />
                   </div>
                 </div>
+
+                <div className="settings-group-heading">{t("settings.features.updateGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">
+                        {t("settings.features.autoCheckUpdates")}
+                      </span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.autoCheckUpdatesDesc")}
+                      </span>
+                    </div>
+                    <Switch
+                      label={t("settings.features.autoCheckUpdates")}
+                      isLabelHidden
+                      size="sm"
+                      value={settings.autoCheckUpdates}
+                      onChange={(autoCheckUpdates) => onSettingsChange({ autoCheckUpdates })}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.checkUpdates")}</span>
+                      <span className="settings-row-desc">
+                        {t("settings.features.checkUpdatesDesc", { version: appVersion })}
+                      </span>
+                    </div>
+                    <div className="settings-update-action-wrap">
+                      {updateInfo?.available ? (
+                        <Button
+                          label={t("settings.features.newVersionFound", {
+                            version: updateInfo.latestVersion,
+                          })}
+                          icon={<ArrowUpCircle size={13} strokeWidth={1.85} aria-hidden="true" />}
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            onClose();
+                            onOpenUpdateDialog();
+                          }}
+                        />
+                      ) : (
+                        <Button
+                          label={
+                            checkingUpdate
+                              ? t("settings.features.checkingUpdates")
+                              : t("settings.features.checkUpdatesBtn")
+                          }
+                          icon={<RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />}
+                          variant="secondary"
+                          size="sm"
+                          isLoading={checkingUpdate}
+                          onClick={onCheckUpdate}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             ) : null}
 
@@ -833,6 +906,33 @@ export default function SettingsDialog({
                     <div className="settings-about-title-row">
                       <h3>{t("settings.about.title")}</h3>
                       <Badge variant="neutral" label={`v${supportInfo.version}`} />
+                      {updateInfo?.available ? (
+                        <Button
+                          label={t("settings.features.newVersionFound", {
+                            version: updateInfo.latestVersion,
+                          })}
+                          icon={<ArrowUpCircle size={12} strokeWidth={1.85} aria-hidden="true" />}
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            onClose();
+                            onOpenUpdateDialog();
+                          }}
+                        />
+                      ) : (
+                        <Button
+                          label={
+                            checkingUpdate
+                              ? t("settings.features.checkingUpdates")
+                              : t("settings.features.checkUpdatesBtn")
+                          }
+                          icon={<RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />}
+                          variant="ghost"
+                          size="sm"
+                          isLoading={checkingUpdate}
+                          onClick={onCheckUpdate}
+                        />
+                      )}
                     </div>
                     <p>{t("settings.about.subtitle")}</p>
                   </div>

@@ -22,6 +22,7 @@ export interface AppSettings {
   notificationPosition: NotificationPosition;
   notificationDurationMs: number;
   notificationMaxVisible: number;
+  autoCheckUpdates: boolean;
   developerMode: boolean;
 }
 
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notificationPosition: "bottomEnd",
   notificationDurationMs: 5000,
   notificationMaxVisible: 3,
+  autoCheckUpdates: true,
   developerMode: false,
 };
 
@@ -135,6 +137,10 @@ export function loadSettings(): AppSettings {
         Number.isFinite(parsed.notificationMaxVisible)
           ? Math.min(5, Math.max(1, Math.round(parsed.notificationMaxVisible)))
           : DEFAULT_SETTINGS.notificationMaxVisible,
+      autoCheckUpdates:
+        typeof parsed.autoCheckUpdates === "boolean"
+          ? parsed.autoCheckUpdates
+          : DEFAULT_SETTINGS.autoCheckUpdates,
       developerMode:
         typeof parsed.developerMode === "boolean"
           ? parsed.developerMode

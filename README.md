@@ -121,6 +121,20 @@ bun test
 bun run build:web
 ```
 
+### Releasing a New Version (GitHub Actions Cross-Platform Pipeline)
+
+Pushing a semver tag (`v*`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build Windows (NSIS installer & portable `.zip`), macOS (`.dmg` for `arm64` & `amd64`), and Linux (`.AppImage`, `.deb`, `.rpm`, `PKGBUILD`, `.tar.gz`), generate `SHA256SUMS.txt`, and publish the GitHub Release using notes from [`CHANGELOG.md`](./CHANGELOG.md):
+
+```bash
+# Bump version (patch | minor | major | X.Y.Z), update CHANGELOG.md, verify tests, commit, and create tag
+bun run release minor
+
+# Push commit & tag to trigger the cross-platform GitHub Release workflow (or pass --push above)
+git push origin HEAD --follow-tags
+```
+
+> **Signed In-App Updates (Optional):** Run `go tool mygo keygen` once, store `mygo-update.pub` in GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY` and `mygo-update.key` in Repository Secret `MYGO_UPDATER_PRIVATE_KEY` to enable verified delta/self-updates inside the desktop app. Without those keys, the app still notifies users on new releases and opens the direct asset download / GitHub Release page.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -137,7 +151,7 @@ bun run build:web
 - [x] **Multi-Connection Tabs & Split View**: Keep multiple connection panes open side by side or in tabs
 - [x] **Broker `$SYS` Monitor**: Dedicated view for parsing and displaying `$SYS/#` broker metrics
 - [x] **Shared Template Library & Batch Management**: Global cross-connection publish templates with multi-level folders, drag-and-drop reordering, context menus, batch actions, and JSON import/export
-- [ ] **Cross-Platform Packaging & Auto-Update**: Installer and bundle workflows for Windows, macOS (`.dmg`), and Linux (`AppImage` / `.deb`)
+- [x] **Cross-Platform Packaging & Auto-Update**: GitHub Actions release pipeline for Windows, macOS (`.dmg`), and Linux (`AppImage` / `.deb` / `.rpm`) plus built-in update checking & installation
 
 ## Contributing
 

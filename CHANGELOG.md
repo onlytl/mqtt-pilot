@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to **MQTT Pilot** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- **Auto-Update Experience**:
+  - Background update check on launch (configurable via **Settings → Features → Auto-check updates on launch**) and manual **Check Now** action in **Settings → Features** and **About Us**.
+  - Version indicator (`vX.Y.Z`) beside **Settings** in the connection sidebar footer; switches to a highlighted **Update / 新版本** badge when a newer release is found.
+  - Native **Update Dialog** displaying version transition, release date, changelog notes, live download/install progress bar, signed MyGo in-app self-update support (`Install & Restart`), and browser fallback.
+- **Cross-Platform CI & GitHub Release Pipeline**:
+  - Added `.github/workflows/ci.yml` for automated TypeScript, Vite, Bun test, Go vet, and CGO-free Go test checks.
+  - Added `.github/workflows/release.yml` triggered by `v*` tags (and manual dispatch) to build Windows (`*-setup-*.exe` NSIS installer + `-portable.zip`), macOS (`.dmg` for Apple Silicon & Intel), and Linux (`.AppImage`, `.deb`, `.rpm`, `PKGBUILD`, `.tar.gz`), plus `SHA256SUMS.txt`.
+  - Added `bun run release <patch|minor|major|X.Y.Z> [--push]` helper script (`scripts/release.ts`) to bump versions, update `CHANGELOG.md`, run verification suites, commit, and tag releases in one command.
+- **Global Shared Publish Templates**:
+  - Unified publish templates into a global cross-connection library with multi-level folder trees, drag-and-drop reordering, context menus, batch management, and JSON import/export.
+- **MQTT 5.0 Extended Properties & Session / Will Configuration**:
+  - Added connection-level Clean Start / Clean Session, Session Expiry Interval, authentication method collapsing, and Last Will & Testament (LWT) configuration.
+  - Added MQTT 5.0 Message Expiry Interval, Response Topic, Correlation Data, User Properties, and Topic Alias editing plus one-click reply prefill on incoming message cards.
+- **Multi-Connection Tabs & Split Workspace**:
+  - Added multi-connection tab bar, side-by-side split pane workspace, Broker `$SYS/#` monitor drawer, and numeric payload time-series charts.
+
+## [0.1.0] - 2026-12-02
+
+### Added
+- Compact three-column desktop workbench powered by Go + MyGo + React with resizable and collapsible Connections, Topics, and Publish Drawer panels.
+- SQLite-backed connection and subscription catalogs supporting multi-level folders, drag-and-drop sorting, TLS/SSL connections, MQTT 5.0 & 3.1.1, and pre-save connectivity testing.
+- Virtualized message stream with JSON / Plaintext / Base64 / Hex decoding, search/topic filters, message export, scheduled publishing, and bilingual (`zh-CN` / `en-US`) Settings center.

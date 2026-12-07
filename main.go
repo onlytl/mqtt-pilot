@@ -20,13 +20,16 @@ import (
 
 const (
 	appName    = "mqtt-pilot"
-	appVersion = "0.1.0"
+	githubRepo = "onlytl/mqtt-pilot"
 )
 
 var (
+	appVersion = "0.1.0"
+
 	mqttMessageEvent    = mygo.NewEvent[workspace.Message]("mqtt:message")
 	mqttSysMessageEvent = mygo.NewEvent[workspace.Message]("mqtt:sysMessage")
 	mqttStateEvent      = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
+	updateProgressEvent = mygo.NewEvent[workspace.UpdateProgressEvent]("update:progress")
 
 	devModeEnabled atomic.Bool
 	mainWindowMu   sync.RWMutex
@@ -35,6 +38,24 @@ var (
 	exportDirMu   sync.Mutex
 	lastExportDir string
 )
+
+func resolveAppVersion() string {
+	if v := strings.TrimPrefix(strings.TrimSpace(mygo.App.Version()), "v"); v != "" {
+		return v
+	}
+	return strings.TrimPrefix(strings.TrimSpace(appVersion), "v")
+}
+
+type mygoNativeUpdateAdapter struct {
+	up *mygo.Update
+}
+
+func (a mygoNativeUpdateAdapter) Version() string { return a.up.Version }
+func (a mygoNativeUpdateAdapter) Notes() string   { return a.up.Notes }
+func (a mygoNativeUpdateAdapter) Date() time.Time { return a.up.Date }
+func (a mygoNativeUpdateAdapter) Install(ctx context.Context, onProgress func(downloaded, total int64)) error {
+	return a.up.Install(ctx, onProgress)
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -81,6 +102,7 @@ func run() error {
 		mygo.Bind(workspace.NewTemplates(nil))
 		mygo.Bind(workspace.NewMQTT(nil, nil, nil))
 		mygo.Bind(workspace.NewSystem(nil, appVersion))
+		mygo.Bind(workspace.NewUpdater(githubRepo, appVersion, nil))
 		return mygo.App.Run()
 	}
 
@@ -124,7 +146,7 @@ func run() error {
 
 	tplSvc := workspace.NewTemplates(db)
 
-	sysSvc := workspace.NewSystemWithDevTools(db, appVersion, &devModeEnabled, &workspace.DevToolsHooks{
+	sysSvc := workspace.NewSystemWithDevTools(db, resolveAppVersion(), &devModeEnabled, &workspace.DevToolsHooks{
 		Open: func() {
 			if page := currentMainPage(); page != nil {
 				page.OpenDevTools()
@@ -200,11 +222,31 @@ func run() error {
 		SetAppIcon: applyNativeAppIcon,
 	})
 
+	updaterSvc := workspace.NewUpdater(githubRepo, appVersion, &workspace.UpdaterHooks{
+		CurrentVersion: resolveAppVersion,
+		NativeEnabled:  mygo.Updater.Enabled,
+		NativeCheck: func(ctx context.Context) (workspace.NativeUpdateHandle, error) {
+			up, err := mygo.Updater.Check(ctx)
+			if err != nil || up == nil {
+				return nil, err
+			}
+			return mygoNativeUpdateAdapter{up: up}, nil
+		},
+		Relaunch: func() {
+			mygo.App.Relaunch()
+		},
+		OpenExternal: mygo.Shell.OpenExternal,
+		OnProgress: func(ev workspace.UpdateProgressEvent) {
+			_ = updateProgressEvent.Broadcast(ev)
+		},
+	})
+
 	mygo.Bind(connSvc)
 	mygo.Bind(subSvc)
 	mygo.Bind(tplSvc)
 	mygo.Bind(mqttSvc)
 	mygo.Bind(sysSvc)
+	mygo.Bind(updaterSvc)
 	return mygo.App.Run()
 }
 

@@ -121,6 +121,20 @@ bun test
 bun run build:web
 ```
 
+### 发布新版本（GitHub Actions 全平台构建）
+
+推送语义化版本标签（`v*`）会自动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 构建 Windows（NSIS 安装包与便携版 `.zip`）、macOS（`arm64` / `amd64` `.dmg`）与 Linux（`.AppImage`、`.deb`、`.rpm`、`PKGBUILD`、`.tar.gz`），生成 `SHA256SUMS.txt` 并从 [`CHANGELOG.md`](./CHANGELOG.md) 提取更新说明自动发布 Release：
+
+```bash
+# 一键升级版本号（patch | minor | major | X.Y.Z）、更新 CHANGELOG.md、执行测试并提交打标
+bun run release minor
+
+# 推送提交与标签触发全平台流水线（也可直接在上面命令追加 --push）
+git push origin HEAD --follow-tags
+```
+
+> **应用内签名自更新（可选配置）：** 执行一次 `go tool mygo keygen` 生成签名密钥对，将公钥 `mygo-update.pub` 写入 GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY`，将私钥 `mygo-update.key` 写入 Repository Secret `MYGO_UPDATER_PRIVATE_KEY` 即可启用应用内一键签名更新与重启；未配置密钥时，桌面端仍会自动检测新版本并引导浏览器直接下载对应平台安装包。
+
 ## 常用快捷键
 
 | 快捷键 | 功能 |
@@ -137,7 +151,7 @@ bun run build:web
 - [x] **多连接并行标签与分屏工作区**：支持同时打开多个连接会话标签并列查看消息流与发布面板
 - [x] **Broker 系统主题面板**：对 `$SYS/#` 系统运行指标提供结构化解析与状态展示
 - [x] **模板与配置批量管理**：支持跨连接共享全局发布模板库、多级分组目录、拖拽排序、右键菜单、批量操作与 JSON 导入/导出
-- [ ] **跨平台发布产物与自动更新**：完善 Windows 安装包、macOS `.dmg` 与 Linux AppImage / `.deb` 打包流水线
+- [x] **跨平台发布产物与自动更新**：完善 Windows 安装包/便携版、macOS `.dmg` 与 Linux `.AppImage` / `.deb` / `.rpm` 构建流水线及内置自动更新
 
 ## 参与贡献
 

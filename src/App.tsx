@@ -3,7 +3,7 @@ import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { PanelLeftOpen, Settings, X } from "lucide-react";
+import { ArrowUpCircle, PanelLeftOpen, Settings, X } from "lucide-react";
 import { isMyGo, runtime } from "mygo-runtime";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppIcon } from "./components/AppIcon";
@@ -82,6 +82,7 @@ import {
   MQTT,
   Subscriptions,
   Templates,
+  Updater,
   type Connection,
   type ConnectionCatalog,
   type Message as GoMessage,
@@ -92,6 +93,8 @@ import {
   type TemplateCatalog,
   type TemplateFolder,
   type TopicFolder,
+  type UpdateInfo,
+  type UpdateProgressEvent,
 } from "./mygo";
 
 const emptyCatalog: ConnectionCatalog = { folders: [], connections: [] };
@@ -101,6 +104,7 @@ const emptySysEntries: ReadonlyMap<string, BrokerSysEntry> = new Map();
 const ConnectionDialog = lazy(() => import("./components/ConnectionDialog"));
 const SubscriptionDialog = lazy(() => import("./components/SubscriptionDialog"));
 const SettingsDialog = lazy(() => import("./components/SettingsDialog"));
+const UpdateDialog = lazy(() => import("./components/UpdateDialog"));
 
 const defaultPublishDraft: PublishDraft = {
   topic: "factory/line-a/cmd",
@@ -322,6 +326,17 @@ export function App({
   >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const fallbackAppVersion =
+    typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim() ? __APP_VERSION__.trim() : "0.1.0";
+  const [appVersion, setAppVersion] = useState(fallbackAppVersion);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const checkingUpdateRef = useRef(false);
+  const autoCheckedOnLaunchRef = useRef(false);
+
   const connectionStatesRef = useRef(connectionStates);
   connectionStatesRef.current = connectionStates;
   const catalogRef = useRef(catalog);
@@ -355,6 +370,124 @@ export function App({
       return changed ? next : prev;
     });
   }, [messageRetentionLimit]);
+
+  // Load application version and subscribe to update download/install progress events
+  useEffect(() => {
+    if (!hasRuntime) return;
+    void Updater.currentVersion().then(
+      (ver) => {
+        const clean = ver.trim();
+        if (clean) setAppVersion(clean);
+      },
+      () => {},
+    );
+    return events.updateProgress.on((ev) => {
+      setUpdateProgress(ev);
+    });
+  }, [hasRuntime]);
+
+  const handleCheckForUpdates = useCallback(
+    async (silent = false) => {
+      if (!hasRuntime) {
+        if (!silent) {
+          showToast({
+            body: tRef.current("update.previewCheckHint", { version: appVersion }),
+            type: "info",
+            uniqueID: "update-preview-hint",
+          });
+        }
+        return;
+      }
+      if (checkingUpdateRef.current) return;
+      checkingUpdateRef.current = true;
+      setCheckingUpdate(true);
+      try {
+        const info = await Updater.check();
+        setUpdateInfo(info);
+        if (info.currentVersion?.trim()) {
+          setAppVersion(info.currentVersion.trim());
+        }
+        if (info.available) {
+          if (!silent) {
+            setUpdateDialogOpen(true);
+          } else {
+            showToast({
+              body: tRef.current("update.availableBannerToast", { version: info.latestVersion }),
+              type: "info",
+              uniqueID: "update-available",
+            });
+          }
+        } else if (!silent) {
+          showToast({
+            body: tRef.current("update.upToDateToast", {
+              version: info.currentVersion?.trim() || appVersion,
+            }),
+            type: "info",
+            uniqueID: "update-up-to-date",
+          });
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast({
+            body: tRef.current("update.checkFailedToast", {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+            type: "error",
+            uniqueID: "update-check-error",
+          });
+        }
+      } finally {
+        checkingUpdateRef.current = false;
+        setCheckingUpdate(false);
+      }
+    },
+    [appVersion, hasRuntime, showToast],
+  );
+
+  // Auto-check for updates shortly after startup when enabled in Settings
+  useEffect(() => {
+    if (!hasRuntime || !settings.autoCheckUpdates || autoCheckedOnLaunchRef.current) return;
+    autoCheckedOnLaunchRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleCheckForUpdates(true);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [hasRuntime, settings.autoCheckUpdates, handleCheckForUpdates]);
+
+  const handleOpenUpdateURL = useCallback(
+    async (rawURL: string) => {
+      const target = rawURL.trim();
+      if (!target) return;
+      if (hasRuntime) {
+        await Updater.openURL(target);
+      } else {
+        window.open(target, "_blank", "noopener,noreferrer");
+      }
+    },
+    [hasRuntime],
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo || updateInstalling) return;
+    if (!hasRuntime || !updateInfo.canSelfUpdate) {
+      await handleOpenUpdateURL(updateInfo.downloadUrl || updateInfo.releaseUrl);
+      return;
+    }
+    setUpdateInstalling(true);
+    setUpdateProgress({ stage: "downloading", downloaded: 0, total: 0, percent: 0 });
+    try {
+      await Updater.install();
+    } catch (err) {
+      showToast({
+        body: tRef.current("update.installFailedToast", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "update-install-error",
+      });
+      setUpdateInstalling(false);
+    }
+  }, [hasRuntime, handleOpenUpdateURL, showToast, updateInfo, updateInstalling]);
 
   // Load connection catalog in MyGo desktop runtime
   useEffect(() => {
@@ -2779,6 +2912,11 @@ export function App({
                     onCreateFolder={createConnFolder}
                     onCreateConnection={createConnection}
                     onCopyBrokerUrl={(conn) => handleCopyText(conn.brokerUrl, t("connections.brokerUrlLabel"))}
+                    appVersion={appVersion}
+                    updateInfo={updateInfo}
+                    checkingUpdate={checkingUpdate}
+                    onCheckUpdate={() => void handleCheckForUpdates(false)}
+                    onOpenUpdateDialog={() => setUpdateDialogOpen(true)}
                     onSettings={() => setSettingsOpen(true)}
                     onRetry={refreshConnections}
                     onCollapse={() => connectionsPanel.collapse()}
@@ -2798,6 +2936,22 @@ export function App({
                   </Tooltip>
                   <span className="collapsed-rail-title">{t("connections.title")}</span>
                   <div className="collapsed-rail-footer">
+                    {updateInfo?.available ? (
+                      <Tooltip
+                        content={t("update.availableTooltip", { version: updateInfo.latestVersion })}
+                        placement="end"
+                      >
+                        <Button
+                          label={t("update.newVersionBtn")}
+                          icon={<ArrowUpCircle size={14} strokeWidth={1.8} aria-hidden="true" />}
+                          variant="ghost"
+                          size="sm"
+                          isIconOnly
+                          className="collapsed-rail-update-btn"
+                          onClick={() => setUpdateDialogOpen(true)}
+                        />
+                      </Tooltip>
+                    ) : null}
                     <Tooltip content={t("settings.open")} placement="end">
                       <Button
                         label={t("settings.open")}
@@ -2983,6 +3137,14 @@ export function App({
         <Suspense fallback={null}>
           <SettingsDialog
             settings={settings}
+            appVersion={appVersion}
+            updateInfo={updateInfo}
+            checkingUpdate={checkingUpdate}
+            onCheckUpdate={() => void handleCheckForUpdates(false)}
+            onOpenUpdateDialog={() => {
+              setSettingsOpen(false);
+              setUpdateDialogOpen(true);
+            }}
             onSettingsChange={onSettingsChange}
             onExportPreview={handlePreviewExport}
             onImportPreview={handlePreviewImport}
@@ -2992,6 +3154,20 @@ export function App({
               setTemplateRevision((v) => v + 1);
             }}
             onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {updateDialogOpen && updateInfo ? (
+        <Suspense fallback={null}>
+          <UpdateDialog
+            updateInfo={updateInfo}
+            appIconColor={settings.appIconColor}
+            installing={updateInstalling}
+            progress={updateProgress}
+            onInstall={() => void handleInstallUpdate()}
+            onOpenReleasePage={() => void handleOpenUpdateURL(updateInfo.releaseUrl)}
+            onClose={() => setUpdateDialogOpen(false)}
           />
         </Suspense>
       ) : null}

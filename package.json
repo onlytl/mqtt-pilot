@@ -1,5 +1,6 @@
 {
   "name": "mqtt-pilot",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +9,7 @@
     "dev:android": "mygo dev -platform android",
     "build": "mygo build",
     "generate": "mygo generate",
+    "release": "bun run scripts/release.ts",
     "astryx": "astryx",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",

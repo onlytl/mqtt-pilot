@@ -9,6 +9,24 @@ export interface ChangelogEntry {
 /** Reserved structured changelog entries rendered in Settings -> About Us. */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "v0.2.0",
+    date: "2026-12-07",
+    highlights: {
+      "zh-CN": [
+        "新增应用自动更新能力：支持启动自动检查、手动检查、侧边栏版本指示与「新版本」提示弹窗及签名自更新",
+        "新增 GitHub Actions 全平台构建与发布流水线（Windows 安装包/便携版、macOS `.dmg`、Linux `.AppImage`/`.deb`/`.rpm`）与一键发版脚本",
+        "支持多连接并行标签与分屏工作区、Broker `$SYS/#` 监控面板与消息字段时序图",
+        "支持全局跨连接共享模板库（多级分组、拖拽排序、右键菜单与导入导出）、会话/遗嘱配置及 MQTT 5.0 扩展属性",
+      ],
+      "en-US": [
+        "Added in-app auto-update checking, sidebar version/update indicator, release notes dialog, and signed MyGo self-update support",
+        "Added GitHub Actions cross-platform release pipeline (Windows installer/portable ZIP, macOS `.dmg`, Linux `.AppImage`/`.deb`/`.rpm`) and one-command release helper",
+        "Added multi-connection tabs, side-by-side split workspace, Broker `$SYS/#` monitor, and numeric payload time-series visualization",
+        "Added global multi-level publish templates with drag-and-drop, context menus, session/LWT configuration, and full MQTT 5.0 properties",
+      ],
+    },
+  },
+  {
     version: "v0.1.0",
     date: "2026-12-02",
     highlights: {

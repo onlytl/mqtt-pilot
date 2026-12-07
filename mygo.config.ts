@@ -1,9 +1,15 @@
 import { defineConfig } from "mygo-cli";
+import pkg from "./package.json" with { type: "json" };
+
+const updaterPublicKey = process.env.MYGO_UPDATER_PUBLIC_KEY?.trim();
 
 export default defineConfig({
-  name: "mqtt-pilot",
+  name: "MQTT Pilot",
+  slug: "mqtt-pilot",
   identifier: "com.example.mqttpilot",
-  version: "0.1.0",
+  version: pkg.version,
+  copyright: "© 2026 MQTT Pilot Contributors",
+  license: "MIT",
   icon: "resources/icon.png",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
@@ -13,9 +19,41 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
-  // Phones: `mygo dev -platform ios` and `-platform android` run the app on a
-  // simulator, an emulator or a device (`mygo devices` lists them, and
-  // `mygo doctor` tells what is missing). What devices and stores need:
-  // ios: { team: "ABCDE12345", infoPlist: { NSCameraUsageDescription: "Scan receipts." } },
-  // android: { keystore: "upload.jks", keyAlias: "upload", permissions: ["CAMERA"] },
+  windows: {
+    displayName: "MQTT Pilot",
+    installDirName: "MQTT Pilot",
+    ...(process.env.WINDOWS_CERTIFICATE_FILE
+      ? { certificate: process.env.WINDOWS_CERTIFICATE_FILE }
+      : {}),
+  },
+  macos: {
+    dmgTitle: "MQTT Pilot",
+    ...(process.env.MACOS_SIGNING_IDENTITY
+      ? { signingIdentity: process.env.MACOS_SIGNING_IDENTITY }
+      : {}),
+    ...(process.env.NOTARY_KEYCHAIN
+      ? {
+          notarize: {
+            keychainProfile: "notary",
+            keychain: process.env.NOTARY_KEYCHAIN,
+          },
+        }
+      : {}),
+  },
+  linux: {
+    maintainer: "MQTT Pilot Maintainers <onlytl.dev@gmail.com>",
+    comment: "Cross-platform desktop MQTT 5.0 / 3.1.1 client",
+    categories: ["Development", "Utility"],
+    command: "mqtt-pilot",
+    formats: ["deb", "rpm", "pkgbuild"],
+  },
+  ...(updaterPublicKey
+    ? {
+        updates: {
+          publicKey: updaterPublicKey,
+          github: "onlytl/mqtt-pilot",
+          changelog: "CHANGELOG.md",
+        },
+      }
+    : {}),
 });

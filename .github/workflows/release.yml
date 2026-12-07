@@ -1,0 +1,288 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Keep GitHub Release as draft after uploading artifacts"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Prepare Release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Resolve version & release notes
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            PKG_VER="$(bun -e 'const pkg = await Bun.file("package.json").json(); process.stdout.write(pkg.version);')"
+            TAG="v${PKG_VER}"
+          fi
+          VERSION="${TAG#v}"
+
+          PKG_VER="$(bun -e 'const pkg = await Bun.file("package.json").json(); process.stdout.write(pkg.version);')"
+          if [ "$PKG_VER" != "$VERSION" ]; then
+            echo "Error: Tag $TAG (version $VERSION) does not match package.json version ($PKG_VER)."
+            exit 1
+          fi
+
+          bun -e '
+            const fs = await import("node:fs");
+            const ver = process.argv[1];
+            let changelog = "";
+            try { changelog = fs.readFileSync("CHANGELOG.md", "utf8"); } catch {}
+            const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const re = new RegExp(`^## \\s*(?:\\[${escaped}\\]|${escaped})(?:\\s.*)?$`, "m");
+            const match = re.exec(changelog);
+            let body = "";
+            if (match) {
+              const after = changelog.slice(match.index + match[0].length);
+              const nextHeading = after.search(/^##\s+/m);
+              body = (nextHeading === -1 ? after : after.slice(0, nextHeading)).trim();
+            }
+            if (body) {
+              fs.writeFileSync("/tmp/release-notes.md", body + "\n");
+            }
+          ' "$VERSION"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ -s /tmp/release-notes.md ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --draft --title "MQTT Pilot $TAG" --notes-file /tmp/release-notes.md
+            else
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --draft --title "MQTT Pilot $TAG"
+            fi
+          else
+            EXTRA_ARGS=()
+            if [ "${{ github.event_name }}" = "push" ]; then
+              EXTRA_ARGS+=(--verify-tag)
+            fi
+            if [ -s /tmp/release-notes.md ]; then
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --draft "${EXTRA_ARGS[@]}" --title "MQTT Pilot $TAG" --notes-file /tmp/release-notes.md
+            else
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --draft "${EXTRA_ARGS[@]}" --title "MQTT Pilot $TAG" --generate-notes
+            fi
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            platform: "darwin/arm64,darwin/amd64"
+          - name: Windows
+            os: ubuntu-latest
+            platform: "windows/amd64,windows/arm64"
+          - name: Linux
+            os: ubuntu-latest
+            platform: "linux/amd64,linux/arm64"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Windows cross-packaging tools (NSIS & zip)
+        if: matrix.name == 'Windows'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis osslsigncode zip
+
+      - name: Build platform bundles
+        id: mygo_build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PUBLIC_KEY: ${{ vars.MYGO_UPDATER_PUBLIC_KEY }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          MYGO_MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MYGO_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MYGO_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MYGO_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          MYGO_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MYGO_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${MYGO_UPDATER_PRIVATE_KEY:-}" ] && [ -n "${MYGO_UPDATER_PUBLIC_KEY:-}" ]; then
+            echo "signed_updates=true" >> "$GITHUB_OUTPUT"
+            bun run build -- -platform "${{ matrix.platform }}" -upload
+          else
+            echo "signed_updates=false" >> "$GITHUB_OUTPUT"
+            echo "Note: MYGO_UPDATER_PRIVATE_KEY / MYGO_UPDATER_PUBLIC_KEY not configured; building installers without MyGo delta manifests."
+            bun run build -- -platform "${{ matrix.platform }}"
+          fi
+
+      - name: Package Windows portable ZIPs
+        if: matrix.name == 'Windows'
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p release-assets
+          for arch in amd64 arm64; do
+            DIR="build/windows-${arch}"
+            if [ -d "$DIR" ]; then
+              OUT_ZIP="$(pwd)/release-assets/mqtt-pilot-${VERSION}-windows-${arch}-portable.zip"
+              (
+                cd "$DIR"
+                zip -r -9 "$OUT_ZIP" . -x '*-setup-*.exe' '*.ps1' '*.json' '*.delta' '*.tar.gz'
+              )
+            fi
+          done
+
+      - name: Package Linux AppImages
+        if: matrix.name == 'Linux'
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p release-assets tools
+          curl -fSL -o tools/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x tools/appimagetool-x86_64.AppImage
+          curl -fSL -o tools/runtime-aarch64 \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-aarch64
+
+          for arch in amd64 arm64; do
+            DIR="build/linux-${arch}"
+            if [ ! -f "$DIR/mqtt-pilot" ]; then
+              echo "Skipping missing $DIR/mqtt-pilot"
+              continue
+            fi
+
+            APPDIR="$(pwd)/build/appdir-${arch}"
+            rm -rf "$APPDIR"
+            mkdir -p "$APPDIR/usr/bin"
+            cp "$DIR/mqtt-pilot" "$APPDIR/usr/bin/mqtt-pilot"
+            chmod +x "$APPDIR/usr/bin/mqtt-pilot"
+
+            cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/mqtt-pilot" "$@"
+          EOF
+            chmod +x "$APPDIR/AppRun"
+
+            ICON_SRC="$DIR/mqtt-pilot.png"
+            if [ ! -f "$ICON_SRC" ]; then
+              ICON_SRC="resources/icon.png"
+            fi
+            cp "$ICON_SRC" "$APPDIR/mqtt-pilot.png"
+            cp "$ICON_SRC" "$APPDIR/.DirIcon"
+
+            cat > "$APPDIR/mqtt-pilot.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=MQTT Pilot
+          Comment=Lightweight Native MQTT Desktop Client
+          Exec=mqtt-pilot
+          Icon=mqtt-pilot
+          Categories=Development;Network;Utility;
+          Terminal=false
+          EOF
+
+            OUT_APPIMAGE="$(pwd)/release-assets/mqtt-pilot-${VERSION}-linux-${arch}.AppImage"
+            if [ "$arch" = "amd64" ]; then
+              ARCH=x86_64 ./tools/appimagetool-x86_64.AppImage --appimage-extract-and-run \
+                "$APPDIR" "$OUT_APPIMAGE"
+            else
+              ARCH=aarch64 ./tools/appimagetool-x86_64.AppImage --appimage-extract-and-run \
+                --runtime-file ./tools/runtime-aarch64 "$APPDIR" "$OUT_APPIMAGE"
+            fi
+          done
+
+      - name: Upload release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare.outputs.tag }}"
+          shopt -s nullglob
+
+          FILES=()
+          if [ -d release-assets ]; then
+            for f in release-assets/*; do
+              [ -f "$f" ] && FILES+=("$f")
+            done
+          fi
+
+          if [ "${{ steps.mygo_build.outputs.signed_updates }}" != "true" ]; then
+            for dir in build/*; do
+              [ -d "$dir" ] || continue
+              for ext in "*.dmg" "*-setup-*.exe" "*.deb" "*.rpm" "*.tar.gz"; do
+                for f in "$dir"/$ext; do
+                  [ -f "$f" ] && FILES+=("$f")
+                done
+              done
+            done
+          fi
+
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            gh release upload "$TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "No extra artifacts found to upload."
+          fi
+
+  publish:
+    name: Generate Checksums & Publish
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate SHA256SUMS.txt and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p checksums-dir
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D checksums-dir
+          rm -f checksums-dir/SHA256SUMS.txt
+          (
+            cd checksums-dir
+            sha256sum * > ../SHA256SUMS.txt
+          )
+          gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.draft }}" != "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi

@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Verify (${{ runner.os }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check UI strings for hardcoded CJK
+        run: |
+          if grep -rnP '[\x{4e00}-\x{9fff}]' src/components/*.tsx src/App.tsx src/main.tsx; then
+            echo "Found hardcoded CJK characters in UI components. Move them to src/lib/i18n.ts."
+            exit 1
+          fi
+
+      - name: Typecheck frontend
+        run: bun run typecheck
+
+      - name: Run frontend unit tests
+        run: bun test
+
+      - name: Build frontend bundle
+        run: bun run build:web
+
+      - name: Run Go vet
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+
+      - name: Run Go unit tests
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
