@@ -67,6 +67,20 @@ The release includes `SHA256SUMS.txt`. On first launch, create a connection, use
 - Use English or Simplified Chinese and a light, dark, or system theme. Customize the app icon color, animations, interface and payload fonts, notifications, and the in-memory message limit per connection.
 - Check for updates on launch or manually, review the bundled changelog in **Settings → About**, and install signed releases in the app when available. Settings also provide copyable support information and Developer Mode.
 
+## Screenshots
+
+### Time-series chart
+
+![MQTT Pilot plotting two numeric payload fields above the live message stream](./docs/screenshots/en-US/time-series-chart.png)
+
+### Topic tree
+
+![MQTT Pilot browsing a topic hierarchy and the selected topic’s recent messages](./docs/screenshots/en-US/topic-tree.png)
+
+### Automatic replies
+
+![MQTT Pilot’s Automation and Simulator panel showing an automatic acknowledgment rule and its match count](./docs/screenshots/en-US/automatic-replies.png)
+
 ## Tech Stack
 
 | Layer | Technology | Role |
