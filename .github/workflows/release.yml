@@ -82,10 +82,10 @@ jobs:
             fi
             if [ -s /tmp/release-notes.md ]; then
               gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-                --draft "${EXTRA_ARGS[@]}" --title "MQTT Pilot $TAG" --notes-file /tmp/release-notes.md
+                --draft ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} --title "MQTT Pilot $TAG" --notes-file /tmp/release-notes.md
             else
               gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-                --draft "${EXTRA_ARGS[@]}" --title "MQTT Pilot $TAG" --generate-notes
+                --draft ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} --title "MQTT Pilot $TAG" --generate-notes
             fi
           fi
 

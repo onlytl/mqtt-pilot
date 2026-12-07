@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Verify (${{ runner.os }})
+    name: Verify
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
