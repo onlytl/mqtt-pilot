@@ -24,7 +24,7 @@ const (
 )
 
 var (
-	appVersion = "0.3.0"
+	appVersion = "0.3.1"
 
 	mqttMessageEvent     = mygo.NewEvent[workspace.Message]("mqtt:message")
 	mqttSysMessageEvent  = mygo.NewEvent[workspace.Message]("mqtt:sysMessage")
