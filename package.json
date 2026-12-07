@@ -13,6 +13,7 @@
     "astryx": "astryx",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
+    "build:site": "bun run website/build.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

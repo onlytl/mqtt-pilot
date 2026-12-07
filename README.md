@@ -6,6 +6,8 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
+[Project website](https://onlytl.github.io/mqtt-pilot/) · [User guide](https://onlytl.github.io/mqtt-pilot/en/docs/)
+
 [![Version](https://img.shields.io/badge/version-v0.3.1-blue.svg)](./CHANGELOG.md)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
