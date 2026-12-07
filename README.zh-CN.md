@@ -133,7 +133,7 @@ bun run release minor
 git push origin HEAD --follow-tags
 ```
 
-> **应用内签名自更新（可选配置）：** 执行一次 `go tool mygo keygen` 生成签名密钥对，将公钥 `mygo-update.pub` 写入 GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY`，将私钥 `mygo-update.key` 写入 Repository Secret `MYGO_UPDATER_PRIVATE_KEY` 即可启用应用内一键签名更新与重启；未配置密钥时，桌面端仍会自动检测新版本并引导浏览器直接下载对应平台安装包。
+> **应用内签名自更新（可选配置）：** 执行一次 `bunx mygo keygen` 生成签名密钥对，将公钥 `mygo-update.pub` 写入 GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY`，将私钥 `mygo-update.key` 写入 Repository Secret `MYGO_UPDATER_PRIVATE_KEY` 即可启用应用内一键签名更新与重启；未配置密钥时，桌面端仍会自动检测新版本并引导浏览器直接下载对应平台安装包。
 
 ## 常用快捷键
 

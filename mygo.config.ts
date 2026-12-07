@@ -1,7 +1,8 @@
 import { defineConfig } from "mygo-cli";
 import pkg from "./package.json" with { type: "json" };
 
-const updaterPublicKey = process.env.MYGO_UPDATER_PUBLIC_KEY?.trim();
+const updaterPublicKey =
+  process.env.MYGO_UPDATER_PUBLIC_KEY?.trim() || "OLhbpo3H6jo6l/XGny5UiCVPburEXTIDRrF8+N3mcCA=";
 
 export default defineConfig({
   name: "MQTT Pilot",

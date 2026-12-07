@@ -133,7 +133,7 @@ bun run release minor
 git push origin HEAD --follow-tags
 ```
 
-> **Signed In-App Updates (Optional):** Run `go tool mygo keygen` once, store `mygo-update.pub` in GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY` and `mygo-update.key` in Repository Secret `MYGO_UPDATER_PRIVATE_KEY` to enable verified delta/self-updates inside the desktop app. Without those keys, the app still notifies users on new releases and opens the direct asset download / GitHub Release page.
+> **Signed In-App Updates (Optional):** Run `bunx mygo keygen` once, store `mygo-update.pub` in GitHub Repository Variable `MYGO_UPDATER_PUBLIC_KEY` and `mygo-update.key` in Repository Secret `MYGO_UPDATER_PRIVATE_KEY` to enable verified delta/self-updates inside the desktop app. Without those keys, the app still notifies users on new releases and opens the direct asset download / GitHub Release page.
 
 ## Keyboard Shortcuts
 
