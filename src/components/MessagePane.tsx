@@ -181,6 +181,7 @@ interface MessagePaneProps {
   codecConfig?: PayloadCodecConfig;
   codecVersion?: number;
   onOpenCodecManager?: (tab?: CodecDialogTab) => void;
+  focusSearchSignal?: number;
 }
 
 export function MessagePane({
@@ -247,6 +248,7 @@ export function MessagePane({
   codecConfig,
   codecVersion = 0,
   onOpenCodecManager,
+  focusSearchSignal = 0,
 }: MessagePaneProps) {
   const { t, locale } = useI18n();
   const showToast = useAppToast();
@@ -315,6 +317,16 @@ export function MessagePane({
   const expandedLongIds = viewState.expandedLongIds;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusSearchSignal) return;
+    const input = searchBoxRef.current?.querySelector<HTMLInputElement>("input");
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [focusSearchSignal]);
   const [isScrolledAway, setIsScrolledAway] = useState(false);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
   const [diffOpenIds, setDiffOpenIds] = useState<Record<string, boolean>>({});
@@ -1105,7 +1117,7 @@ export function MessagePane({
                 }
               }}
             />
-            <div className="message-search-box">
+            <div ref={searchBoxRef} className="message-search-box">
               <TextInput
                 type="search"
                 label={t("messages.searchInputLabel")}

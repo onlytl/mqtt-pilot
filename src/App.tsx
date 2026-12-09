@@ -3,7 +3,7 @@ import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
 import { ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { ArrowUpCircle, PanelLeftOpen, Settings, X } from "lucide-react";
+import { ArrowUpCircle, Keyboard, PanelLeftOpen, Search, Settings, X } from "lucide-react";
 import { isMyGo, runtime } from "mygo-runtime";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppIcon } from "./components/AppIcon";
@@ -34,6 +34,16 @@ import {
   isSysTopic,
   type BrokerSysEntry,
 } from "./lib/brokerSys";
+import {
+  formatShortcutTokens,
+  isEditableEventTarget,
+  isMacPlatform,
+  loadRecentCommandIds,
+  matchesShortcut,
+  recordRecentCommandId,
+  SHORTCUT_BY_ID,
+  type CommandPaletteItem,
+} from "./lib/commandPalette";
 import {
   encodePublishPayload,
   findMatchingCodecBinding,
@@ -98,6 +108,7 @@ import type {
   ScheduledPublishStatus,
 } from "./lib/types";
 import {
+  Backup,
   Connections,
   events,
   MQTT,
@@ -129,6 +140,8 @@ const SubscriptionDialog = lazy(() => import("./components/SubscriptionDialog"))
 const SettingsDialog = lazy(() => import("./components/SettingsDialog"));
 const UpdateDialog = lazy(() => import("./components/UpdateDialog"));
 const CodecManagerDialog = lazy(() => import("./components/CodecManagerDialog"));
+const CommandPaletteDialog = lazy(() => import("./components/CommandPaletteDialog"));
+const ShortcutsDialog = lazy(() => import("./components/ShortcutsDialog"));
 
 const defaultPublishDraft: PublishDraft = {
   topic: "factory/line-a/cmd",
@@ -263,6 +276,11 @@ export function App({
   const [codecVersion, setCodecVersion] = useState(0);
   const [codecDialogOpen, setCodecDialogOpen] = useState(false);
   const [codecDialogTab, setCodecDialogTab] = useState<CodecDialogTab>("bindings");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [recentCommandIds, setRecentCommandIds] = useState<string[]>(() => loadRecentCommandIds());
+  const [focusSearchSignal, setFocusSearchSignal] = useState(0);
+  const isMac = useMemo(() => isMacPlatform(), []);
 
   const handleCodecConfigChange = useCallback((nextRaw: PayloadCodecConfig) => {
     const next = sanitizePayloadCodecConfig(nextRaw);
@@ -3176,6 +3194,522 @@ export function App({
     };
   }
 
+  const handleQuickBackupNow = useCallback(async () => {
+    if (!hasRuntime) {
+      showToast({ body: t("palette.backupDesktopOnly"), uniqueID: "palette-backup-preview" });
+      return;
+    }
+    try {
+      const clientDataJson = JSON.stringify({
+        settings,
+        automationRules,
+        payloadCodecs: codecConfig,
+      });
+      await Backup.createNow(clientDataJson);
+      showToast({ body: t("palette.backupCreatedToast"), uniqueID: "palette-backup-ok" });
+    } catch (err) {
+      showToast({
+        body: t("settings.backup.createFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "palette-backup-err",
+      });
+    }
+  }, [automationRules, codecConfig, hasRuntime, settings, showToast, t]);
+
+  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
+    const items: CommandPaletteItem[] = [];
+    const activeConn = selectedConnection;
+    const activeConnId = selectedConnectionId;
+    const activePaneSlot: PaneSlot =
+      tabsState.splitOpen && tabsState.focusedPane === "secondary" ? "secondary" : "primary";
+    const activePanePanel =
+      activePaneSlot === "secondary" ? secondaryPublishPanel : publishPanel;
+
+    // 1. Connections
+    for (const conn of catalog.connections) {
+      const status = connectionStates[conn.id] ?? "disconnected";
+      const proto = conn.protocolVersion === "3.1.1" ? "MQTT 3.1.1" : "MQTT 5.0";
+      items.push({
+        id: `conn:${conn.id}`,
+        category: "connections",
+        title: conn.name,
+        subtitle: `${conn.brokerUrl}:${conn.port} · ${proto}`,
+        keywords: [conn.brokerUrl, conn.clientId, proto, status],
+        statusDot: status,
+        active: activeConnId === conn.id,
+        onRun: () => {
+          setTabsState((prev) => openConnectionTab(prev, conn.id));
+          setSelection({ kind: "entry", id: conn.id });
+          if (topicsPanel.isCollapsed) topicsPanel.expand();
+        },
+        onAltRun: () => {
+          setTabsState((prev) => openSplitView(prev, conn.id));
+          setSelection({ kind: "entry", id: conn.id });
+          if (topicsPanel.isCollapsed) topicsPanel.expand();
+        },
+      });
+    }
+
+    // 2. Subscriptions on active connection
+    if (activeConnId !== undefined && topicCatalog.subscriptions.length > 0) {
+      for (const sub of topicCatalog.subscriptions) {
+        const displayTitle = sub.alias ? `${sub.alias} (${sub.topicFilter})` : sub.topicFilter;
+        items.push({
+          id: `sub:${activeConnId}:${sub.id}`,
+          category: "topics",
+          title: displayTitle,
+          subtitle: t("palette.topicSubtitle", { qos: sub.qos }),
+          keywords: [sub.topicFilter, sub.alias, "topic", "filter"],
+          onRun: () => {
+            if (!handleFilterByTopicForConn(activeConnId, activePaneSlot, sub.topicFilter)) {
+              updateViewStateForConn(activeConnId, {
+                messageViewMode: "stream",
+                messageSearch: sub.topicFilter,
+                searchMode: "text",
+              });
+            }
+          },
+        });
+      }
+    }
+
+    // 3. Quick Actions
+    items.push({
+      id: "act:newConn",
+      category: "actions",
+      title: t("palette.actionNewConn"),
+      keywords: ["connection", "create", "broker", "new"],
+      shortcut: SHORTCUT_BY_ID.newConnection,
+      onRun: () => createConnection(0),
+    });
+
+    if (activeConnId !== undefined && activeConn) {
+      const isConnected = (connectionStates[activeConnId] ?? "disconnected") === "connected";
+      const isPaused = Boolean(pausedByConn[activeConnId]);
+
+      items.push(
+        {
+          id: "act:newSub",
+          category: "actions",
+          title: t("palette.actionNewSub"),
+          keywords: ["subscription", "topic", "new"],
+          onRun: () => createSubscription(0),
+        },
+        {
+          id: "act:toggleConnect",
+          category: "actions",
+          title: isConnected
+            ? t("palette.actionDisconnectCurrent", { name: activeConn.name })
+            : t("palette.actionConnectCurrent", { name: activeConn.name }),
+          keywords: ["connect", "disconnect", activeConn.name],
+          shortcut: SHORTCUT_BY_ID.toggleConnect,
+          onRun: () => void handleToggleConnect(activeConn),
+        },
+        {
+          id: "act:togglePublish",
+          category: "actions",
+          title: t("palette.actionTogglePublish"),
+          keywords: ["publish", "drawer", "send"],
+          shortcut: SHORTCUT_BY_ID.togglePublish,
+          onRun: () => {
+            if (activePanePanel.isCollapsed) activePanePanel.expand();
+            else activePanePanel.collapse();
+          },
+        },
+        {
+          id: "act:toggleTree",
+          category: "actions",
+          title: t("palette.actionToggleTopicTree"),
+          keywords: ["tree", "stream", "topic", "view"],
+          shortcut: SHORTCUT_BY_ID.toggleTopicTree,
+          onRun: () => {
+            const curMode = activeViewState.messageViewMode ?? "stream";
+            updateViewStateForConn(activeConnId, {
+              messageViewMode: curMode === "tree" ? "stream" : "tree",
+            });
+          },
+        },
+        {
+          id: "act:togglePause",
+          category: "actions",
+          title: isPaused ? t("palette.actionResumeReceive") : t("palette.actionPauseReceive"),
+          keywords: ["pause", "resume", "receive"],
+          shortcut: SHORTCUT_BY_ID.togglePause,
+          onRun: () => handleToggleReceivePausedForConn(activeConnId, !isPaused),
+        },
+        {
+          id: "act:focusSearch",
+          category: "actions",
+          title: t("palette.actionFocusSearch"),
+          keywords: ["search", "filter", "find"],
+          shortcut: SHORTCUT_BY_ID.focusSearch,
+          onRun: () => setFocusSearchSignal((n) => n + 1),
+        },
+        {
+          id: "act:clearMessages",
+          category: "actions",
+          title: t("palette.actionClearMessages"),
+          keywords: ["clear", "messages", "reset"],
+          shortcut: SHORTCUT_BY_ID.clearMessages,
+          onRun: () => void handleClearMessagesForConn(activeConnId),
+        },
+        {
+          id: "act:toggleSplit",
+          category: "actions",
+          title: t("palette.actionToggleSplit"),
+          keywords: ["split", "pane", "compare"],
+          shortcut: SHORTCUT_BY_ID.toggleSplit,
+          onRun: () =>
+            setTabsState((prev) =>
+              prev.splitOpen ? closeSplitView(prev) : openSplitView(prev, activeConnId),
+            ),
+        },
+      );
+
+      if (tabsState.splitOpen) {
+        items.push(
+          {
+            id: "act:swapPanes",
+            category: "actions",
+            title: t("palette.actionSwapPanes"),
+            keywords: ["swap", "split", "panes"],
+            onRun: () => setTabsState((prev) => swapSplitPanes(prev)),
+          },
+          {
+            id: "act:splitOrient",
+            category: "actions",
+            title: t("palette.actionToggleSplitOrientation"),
+            keywords: ["orientation", "horizontal", "vertical", "split"],
+            onRun: () => setTabsState((prev) => toggleSplitOrientation(prev)),
+          },
+        );
+      }
+    }
+
+    items.push(
+      {
+        id: "act:openCodecs",
+        category: "actions",
+        title: t("palette.actionOpenCodecs"),
+        keywords: ["protobuf", "msgpack", "cbor", "sparkplug", "codec", "binary"],
+        shortcut: SHORTCUT_BY_ID.openCodecs,
+        onRun: () => handleOpenCodecManager("bindings"),
+      },
+      {
+        id: "act:toggleConnSidebar",
+        category: "actions",
+        title: t("palette.actionToggleConnSidebar"),
+        keywords: ["sidebar", "connections", "toggle"],
+        shortcut: SHORTCUT_BY_ID.toggleConnectionsSidebar,
+        onRun: () => {
+          if (connectionsPanel.isCollapsed) connectionsPanel.expand();
+          else connectionsPanel.collapse();
+        },
+      },
+      {
+        id: "act:toggleTopicSidebar",
+        category: "actions",
+        title: t("palette.actionToggleTopicSidebar"),
+        keywords: ["sidebar", "topics", "subscriptions", "toggle"],
+        onRun: () => {
+          if (topicsPanel.isCollapsed) topicsPanel.expand();
+          else topicsPanel.collapse();
+        },
+      },
+      {
+        id: "act:backupNow",
+        category: "actions",
+        title: t("palette.actionBackupNow"),
+        keywords: ["backup", "snapshot", "export"],
+        onRun: () => void handleQuickBackupNow(),
+      },
+      {
+        id: "act:settings",
+        category: "actions",
+        title: t("palette.actionOpenSettings"),
+        keywords: ["settings", "preferences", "cloud"],
+        shortcut: SHORTCUT_BY_ID.settings,
+        onRun: () => setSettingsOpen(true),
+      },
+      {
+        id: "act:shortcuts",
+        category: "actions",
+        title: t("palette.actionOpenShortcuts"),
+        keywords: ["shortcuts", "keyboard", "help", "keys"],
+        shortcut: SHORTCUT_BY_ID.shortcutsHelp,
+        onRun: () => setShortcutsOpen(true),
+      },
+    );
+
+    // 4. Preferences & Message Format
+    items.push(
+      {
+        id: "pref:theme:system",
+        category: "preferences",
+        title: t("palette.prefThemeSystem"),
+        keywords: ["theme", "system", "appearance"],
+        active: settings.appearance === "system",
+        onRun: () => onSettingsChange({ appearance: "system" }),
+      },
+      {
+        id: "pref:theme:light",
+        category: "preferences",
+        title: t("palette.prefThemeLight"),
+        keywords: ["theme", "light", "appearance"],
+        active: settings.appearance === "light",
+        onRun: () => onSettingsChange({ appearance: "light" }),
+      },
+      {
+        id: "pref:theme:dark",
+        category: "preferences",
+        title: t("palette.prefThemeDark"),
+        keywords: ["theme", "dark", "appearance"],
+        active: settings.appearance === "dark",
+        onRun: () => onSettingsChange({ appearance: "dark" }),
+      },
+      {
+        id: "pref:lang:zh-CN",
+        category: "preferences",
+        title: t("palette.prefLangZh"),
+        keywords: ["language", "chinese", "zh-cn"],
+        active: settings.language === "zh-CN",
+        onRun: () => onSettingsChange({ language: "zh-CN" }),
+      },
+      {
+        id: "pref:lang:en-US",
+        category: "preferences",
+        title: t("palette.prefLangEn"),
+        keywords: ["language", "english", "en-us"],
+        active: settings.language === "en-US",
+        onRun: () => onSettingsChange({ language: "en-US" }),
+      },
+    );
+
+    if (activeConnId !== undefined) {
+      const formatChoices: { id: typeof activeViewState.payloadFormat; label: string }[] = [
+        { id: "auto", label: t("messages.payloadFormatAuto") },
+        { id: "json", label: "JSON" },
+        { id: "plaintext", label: "Plaintext" },
+        { id: "base64", label: "Base64" },
+        { id: "hex", label: "Hex" },
+        { id: "protobuf", label: "Protobuf" },
+        { id: "msgpack", label: "MessagePack" },
+        { id: "cbor", label: "CBOR" },
+        { id: "sparkplug_b", label: "Sparkplug B" },
+      ];
+      for (const fmt of formatChoices) {
+        items.push({
+          id: `pref:fmt:${fmt.id}`,
+          category: "preferences",
+          title: t("palette.prefFormat", { format: fmt.label }),
+          keywords: ["format", "decode", fmt.label, fmt.id],
+          active: activeViewState.payloadFormat === fmt.id,
+          onRun: () => updateViewStateForConn(activeConnId, { payloadFormat: fmt.id }),
+        });
+      }
+    }
+
+    return items;
+  }, [
+    activeViewState,
+    catalog.connections,
+    connectionStates,
+    connectionsPanel,
+    createConnection,
+    createSubscription,
+    handleClearMessagesForConn,
+    handleFilterByTopicForConn,
+    handleOpenCodecManager,
+    handleQuickBackupNow,
+    handleToggleConnect,
+    handleToggleReceivePausedForConn,
+    onSettingsChange,
+    pausedByConn,
+    publishPanel,
+    secondaryPublishPanel,
+    selectedConnection,
+    selectedConnectionId,
+    settings.language,
+    settings.appearance,
+    t,
+    tabsState.focusedPane,
+    tabsState.splitOpen,
+    topicCatalog.subscriptions,
+    topicsPanel,
+    updateViewStateForConn,
+  ]);
+
+  useEffect(() => {
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+
+      const blockingModalOpen = Boolean(
+        connDialog || subDialog || settingsOpen || updateDialogOpen || codecDialogOpen,
+      );
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.palette!, isMac)) {
+        if (blockingModalOpen) return;
+        event.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.shortcutsHelp!, isMac)) {
+        if (blockingModalOpen) return;
+        event.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (blockingModalOpen || paletteOpen || shortcutsOpen) {
+        return;
+      }
+
+      if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (!isEditableEventTarget(event.target)) {
+          event.preventDefault();
+          setShortcutsOpen(true);
+        }
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.settings!, isMac)) {
+        event.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.newConnection!, isMac)) {
+        event.preventDefault();
+        createConnection(0);
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.toggleConnectionsSidebar!, isMac)) {
+        event.preventDefault();
+        if (connectionsPanel.isCollapsed) connectionsPanel.expand();
+        else connectionsPanel.collapse();
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.openCodecs!, isMac)) {
+        event.preventDefault();
+        handleOpenCodecManager("bindings");
+        return;
+      }
+
+      // Mod+1..9 switches to open tab by 1-based position.
+      const hasModOnly = isMac
+        ? event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+        : event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+      if (hasModOnly && event.key >= "1" && event.key <= "9") {
+        const targetTabId = tabsState.openTabIds[Number(event.key) - 1];
+        if (targetTabId !== undefined) {
+          event.preventDefault();
+          setTabsState((prev) => selectTabFromBar(prev, targetTabId));
+        }
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.closeTab!, isMac)) {
+        if (focusedTabConnId !== null) {
+          event.preventDefault();
+          setTabsState((prev) => closeConnectionTab(prev, focusedTabConnId));
+        }
+        return;
+      }
+
+      if (selectedConnectionId === undefined) return;
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.toggleSplit!, isMac)) {
+        event.preventDefault();
+        setTabsState((prev) =>
+          prev.splitOpen ? closeSplitView(prev) : openSplitView(prev, selectedConnectionId),
+        );
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.focusSearch!, isMac)) {
+        event.preventDefault();
+        setFocusSearchSignal((n) => n + 1);
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.togglePublish!, isMac)) {
+        event.preventDefault();
+        const panePanel =
+          tabsState.splitOpen && tabsState.focusedPane === "secondary"
+            ? secondaryPublishPanel
+            : publishPanel;
+        if (panePanel.isCollapsed) panePanel.expand();
+        else panePanel.collapse();
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.toggleTopicTree!, isMac)) {
+        event.preventDefault();
+        const curMode = activeViewState.messageViewMode ?? "stream";
+        updateViewStateForConn(selectedConnectionId, {
+          messageViewMode: curMode === "tree" ? "stream" : "tree",
+        });
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.toggleConnect!, isMac)) {
+        if (selectedConnection) {
+          event.preventDefault();
+          void handleToggleConnect(selectedConnection);
+        }
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.togglePause!, isMac)) {
+        event.preventDefault();
+        const isPaused = Boolean(pausedByConn[selectedConnectionId]);
+        handleToggleReceivePausedForConn(selectedConnectionId, !isPaused);
+        return;
+      }
+
+      if (matchesShortcut(event, SHORTCUT_BY_ID.clearMessages!, isMac)) {
+        event.preventDefault();
+        void handleClearMessagesForConn(selectedConnectionId);
+      }
+    };
+
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, [
+    activeViewState.messageViewMode,
+    codecDialogOpen,
+    connDialog,
+    connectionsPanel,
+    createConnection,
+    focusedTabConnId,
+    handleClearMessagesForConn,
+    handleOpenCodecManager,
+    handleToggleConnect,
+    handleToggleReceivePausedForConn,
+    isMac,
+    paletteOpen,
+    pausedByConn,
+    publishPanel,
+    secondaryPublishPanel,
+    selectedConnection,
+    selectedConnectionId,
+    settingsOpen,
+    shortcutsOpen,
+    subDialog,
+    tabsState.focusedPane,
+    tabsState.openTabIds,
+    tabsState.splitOpen,
+    updateDialogOpen,
+    updateViewStateForConn,
+  ]);
+
   const connectionByIdMap = useMemo(() => {
     const map = new Map<number, Connection>();
     for (const c of catalog.connections) {
@@ -3351,6 +3885,11 @@ export function App({
           codecConfig={codecConfig}
           codecVersion={codecVersion}
           onOpenCodecManager={handleOpenCodecManager}
+          focusSearchSignal={
+            (tabsState.splitOpen ? tabsState.focusedPane === slot : slot === "primary")
+              ? focusSearchSignal
+              : 0
+          }
           publishOpen={!panePublish.isCollapsed}
           onTogglePublish={(open) => (open ? panePublish.expand() : panePublish.collapse())}
           publishPanel={panePublish}
@@ -3465,7 +4004,36 @@ export function App({
           </div>
         </div>
 
+        <div className="titlebar-center">
+          <button
+            type="button"
+            className="titlebar-command-trigger"
+            aria-label={t("palette.title")}
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Search size={12} strokeWidth={1.85} aria-hidden="true" />
+            <span className="titlebar-command-text">{t("palette.triggerPlaceholder")}</span>
+            <span className="titlebar-command-kbds">
+              {formatShortcutTokens(SHORTCUT_BY_ID.palette!, isMac).map((tok, i) => (
+                <kbd key={i} className="titlebar-kbd">
+                  {tok}
+                </kbd>
+              ))}
+            </span>
+          </button>
+        </div>
+
         <div className="titlebar-right">
+          <Tooltip content={t("shortcuts.tooltip")} placement="below">
+            <button
+              type="button"
+              className="titlebar-action-btn"
+              aria-label={t("shortcuts.title")}
+              onClick={() => setShortcutsOpen(true)}
+            >
+              <Keyboard size={14} strokeWidth={1.7} aria-hidden="true" />
+            </button>
+          </Tooltip>
           {hasWindowControls ? <WindowControls /> : null}
         </div>
       </header>
@@ -3814,6 +4382,25 @@ export function App({
             onChange={handleCodecConfigChange}
             onClose={() => setCodecDialogOpen(false)}
           />
+        </Suspense>
+      ) : null}
+
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPaletteDialog
+            items={paletteItems}
+            recentIds={recentCommandIds}
+            onExecuted={(item) =>
+              setRecentCommandIds((prev) => recordRecentCommandId(item.id, prev))
+            }
+            onClose={() => setPaletteOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {shortcutsOpen ? (
+        <Suspense fallback={null}>
+          <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
         </Suspense>
       ) : null}
     </div>
