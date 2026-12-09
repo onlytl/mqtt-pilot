@@ -1,0 +1,65 @@
+.studio{min-width:0;margin:0;position:relative;border:1px solid #7ce0af63;border-radius:25px;padding:11px;background:linear-gradient(150deg,#16432fba,#0a1c14b8);box-shadow:0 22px 80px #020e09a8,inset 0 0 40px #60eaaa13;animation:rise .75s .08s both}
+.stage{container-type:inline-size;position:relative;isolation:isolate;overflow:hidden;border:1px solid #7ce0af23;border-radius:17px;background:radial-gradient(ellipse at 50% 50%,#194a33,#0d2218 72%)}
+.stage::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 41%,#62eda015 50%,transparent 59%);animation:scan 5.5s infinite;pointer-events:none}
+.stagetop{position:absolute;top:15px;inset-inline:15px;display:flex;justify-content:space-between;gap:8px;color:#cce5d6;font:650 .69rem/1.4 ui-monospace,monospace;letter-spacing:.045em;z-index:1}
+.status{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.dot,.sim-indicator{width:6px;height:6px;border-radius:50%;background:#89f7ba;display:inline-block;flex:none}
+.dot{animation:beacon 2.1s ease-in-out infinite;box-shadow:0 0 8px #8af4bc88}
+.scene{height:clamp(258px,calc(54.4cqw + 44px),418px);display:grid;place-items:center;padding:35px 8px 10px;color:#dbeee4}
+.scene .network-map{width:100%;height:100%;min-height:0;max-height:374px;animation:diagram-enter .45s both}
+.demo-fallback{max-width:26ch;text-align:center;color:#bad8c6}
+.studio-strip{padding:10px 3px 0}.phase-list{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.phase{display:flex;justify-content:center;align-items:center;gap:7px;min-height:35px;color:#b7d3c4;border:1px solid transparent;border-radius:8px;font-size:.75rem;white-space:nowrap;transition:color .28s,border-color .28s,background .28s}
+.phase b{font:700 .65rem ui-monospace,monospace;opacity:.72}
+.phase.active{color:#edfff2;background:#59db9a18;border-color:#90edba52}
+.phase-track{height:2px;margin-top:8px;background:#b4edcd22;border-radius:2px;overflow:hidden}
+.phase-track i{display:block;height:100%;transform:scaleX(0);transform-origin:left;background:linear-gradient(90deg,#51ce96,#c6f49a)}
+.telemetry{padding:11px 4px 2px;display:flex;justify-content:space-between;gap:8px;color:#c1d9ca;font:.72rem/1.4 ui-monospace,monospace}
+.telemetry code{color:#bdf099;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.telemetry span{flex:none}
+.map-label{fill:#effff4;font-size:14px;font-weight:750}.map-sub{fill:#b6d2c2;font-size:10.5px}
+.map-head{fill:#c5ddcf;font-size:12.5px;font-weight:700}.map-foot{fill:#9edbc0;font:10px ui-monospace,monospace;letter-spacing:2px}
+.broker-name{fill:#e7ffef;font:700 13px ui-monospace,monospace}
+.route-base{fill:none;stroke-width:1.3;opacity:.34}.route-glow{fill:none;stroke-width:2;stroke-dasharray:9 31;animation:route-move 2.2s linear infinite;animation-delay:var(--offset);opacity:.79}
+.stream-packet{filter:drop-shadow(0 0 5px currentColor)}.orbit{transform-origin:340px 195px;animation:orbit-round 12s linear infinite}
+.broker-wave{transform-box:fill-box;transform-origin:center;animation:broker-wave 3.6s ease-out infinite}
+.node-pulse .map-shell{animation:ring-edge 4.2s ease-in-out infinite;animation-delay:var(--offset)}
+.activity-feed{display:grid;gap:7px;width:min(100%,550px);max-height:100%;overflow:hidden;padding:9px}
+.activity-feed .row{display:grid;grid-template-columns:68px minmax(0,1fr) 49px;align-items:center;gap:6px;padding:11px 8px;background:#123323;border:1px solid #a4e0bb29;border-radius:8px;color:#e4f8ec;font:.69rem ui-monospace,monospace;animation:rise .37s both;animation-delay:calc(var(--i,0)*50ms)}
+.activity-feed strong{color:#d3f5a4}.activity-feed .row>span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-view{width:min(100%,35rem);display:grid;gap:9px;padding:6px 8px;color:#e5fff0}
+.sim-group{min-width:0;border:1px solid #88dbaa53;background:linear-gradient(117deg,#193b2cf0,#0c241ad9);border-radius:14px;padding:11px 13px}
+.sim-head{display:flex;align-items:baseline;justify-content:space-between;gap:5px 8px;flex-wrap:wrap;margin-bottom:8px}
+.sim-head strong{font-size:.94rem}.sim-head span{font-size:.72rem;color:#c4e4d0}
+.sim-devices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sim-card,.rule-step{min-width:0;border:1px solid #90dfb043;background:#081a13b3;border-radius:9px;padding:6px 8px}
+.sim-card-title{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.sim-card code,.rule-step code,.sim-note code{font:.72rem ui-monospace,monospace;color:#b7f4d0;white-space:nowrap}
+.sim-card small{display:block;margin-top:4px;font-size:.68rem;color:#c2dfce}
+.sim-note{font-size:.72rem;line-height:1.4;color:#c8e4d4;margin-top:7px}
+.rule-group{background:linear-gradient(117deg,#233e27,#0c241a)}
+.rule-steps{display:grid;grid-template-columns:minmax(0,1fr) 20px minmax(0,1fr);align-items:center;gap:6px}
+.rule-step{display:grid;gap:3px;font-size:.72rem;color:#deeee3}
+.rule-link{height:1px;background:#78b892;position:relative}
+.rule-link::after{position:absolute;content:"";right:0;top:-2px;width:4px;height:4px;rotate:-45deg;border-right:1px solid #9ddcb8;border-bottom:1px solid #9ddcb8}
+.rule-hit{border-color:#a5e29886;background:#234433}.rule-replied{border-color:#c5ef91a0}.sending{animation:sim-send .85s ease-out both}
+.motion-idle *,.motion-idle .stage::after{animation-play-state:paused!important}
+@keyframes scan{0%{transform:translateY(-72%);opacity:0}21%{opacity:.8}84%,100%{transform:translateY(70%);opacity:0}}
+@keyframes beacon{50%{box-shadow:0 0 13px 3px #82f9bb44}}
+@keyframes diagram-enter{from{opacity:.22;translate:0 5px}to{opacity:1;translate:0 0}}
+@keyframes route-move{to{stroke-dashoffset:-80}}
+@keyframes orbit-round{to{transform:rotate(360deg)}}
+@keyframes broker-wave{0%{transform:scale(.86);opacity:.55}85%,100%{transform:scale(2.2);opacity:0}}
+@keyframes ring-edge{0%,72%,100%{stroke-opacity:.6}19%{stroke:var(--signal);stroke-opacity:1}36%{stroke-opacity:.6}}
+@keyframes sim-send{0%{box-shadow:inset 0 0 16px #8ef8b950;border-color:#a3f8c7}100%{box-shadow:none}}
+@media(max-width:620px){
+ .studio{padding:7px;border-radius:18px}.stage{border-radius:12px}.scene{height:clamp(276px,calc(54.4cqw + 44px),418px);padding:32px 2px 6px}.stagetop{font-size:.58rem;inset-inline:9px;top:12px}
+ .phase{font-size:.66rem;gap:4px}.phase b{font-size:.58rem}.telemetry{font-size:.63rem}
+ .map-label{font-size:16px}.map-sub{font-size:13px}.map-head{font-size:15px}.broker-name{font-size:15px}.map-foot{display:none}
+ .sim-view{padding:3px 5px}.sim-group{padding:8px 6px}.sim-card,.rule-step{padding:5px 4px}.sim-card code,.rule-step code{font-size:.64rem}.sim-card small{font-size:.63rem}
+}
+@media(prefers-reduced-motion:reduce){.stream-packet,.orbit,.broker-wave,.phase-track,.stage::after{display:none}}
+
+.message-payload{grid-column:1/-1;min-width:0;display:flex;gap:8px;align-items:baseline;padding-top:6px;border-top:1px solid #a4e0bb26;color:#c9e6d5}
+.message-payload>span{color:#a8cbb7;flex:none}
+.message-payload code{overflow-wrap:anywhere;min-width:0;color:#ddf7e8;font:inherit}
+@media(max-width:620px){.activity-feed{gap:5px;padding:6px}.activity-feed .row{padding:8px 6px}.message-payload{padding-top:5px;gap:6px}}
