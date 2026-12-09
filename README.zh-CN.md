@@ -77,7 +77,7 @@
 
 [![播放演示：MQTT Pilot 实时消息列表与分组订阅](./website/public/media/01-live-messages.webp)](https://onlytl.github.io/mqtt-pilot/#recording)
 
-[在官网播放](https://onlytl.github.io/mqtt-pilot/#recording) · [打开 MP4](https://onlytl.github.io/mqtt-pilot/media/desktop-demo.mp4)
+[在官网播放](https://onlytl.github.io/mqtt-pilot/#recording) · [打开 MP4](https://onlytl.github.io/mqtt-pilot/assets/media/desktop-demo.mp4)
 
 ### 遥测时序曲线
 
