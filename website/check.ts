@@ -1,0 +1,236 @@
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "dist");
+const prefix = (process.env.PAGES_BASE_PATH ?? "/mqtt-pilot").replace(/\/+$/, "");
+const routes = ["", "download/", "docs/", "changelog/"];
+const mandatoryDocIds = ["quickstart", "connections", "messages", "publishing", "automation", "backups", "support"];
+const errors: string[] = [];
+const check = (condition: unknown, issue: string) => {
+  if (!condition) errors.push(issue);
+};
+type Tag = { name: string; attrs: Map<string, string> };
+type Page = { file: string; route: string; tags: Tag[]; ids: Set<string> };
+
+const entities: Record<string, string> = {
+  amp: "&", quot: '"', apos: "'", lt: "<", gt: ">",
+};
+function unescape(s: string) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt);/gi, (full, key: string) => {
+    if (!key.startsWith("#")) return entities[key.toLowerCase()] ?? full;
+    const num = key[1]?.toLowerCase() === "x" ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+    return num >= 0 && num <= 0x10ffff ? String.fromCodePoint(num) : full;
+  });
+}
+
+function parseTags(html: string): Tag[] {
+  // Exclude raw-text contents but keep their opening tags (particularly script src).
+  const body = html.replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/(<(?:script|style)\b(?:"[^"]*"|'[^']*'|[^'">])*>)[\s\S]*?<\/(?:script|style)\s*>/gi, "$1");
+  return [...body.matchAll(/<([a-z][\w:-]*)(\s(?:"[^"]*"|'[^']*'|[^'">])*)?\s*\/?>/gi)].map((tag) => ({
+    name: tag[1].toLowerCase(),
+    attrs: new Map([...(tag[2] ?? "").matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)]
+      .map((attr) => [attr[1].toLowerCase(), unescape(attr[2] ?? attr[3] ?? attr[4] ?? "")])),
+  }));
+}
+
+async function walk(dir = ""): Promise<string[]> {
+  const entries = await readdir(join(root, dir), { withFileTypes: true });
+  return (await Promise.all(entries.map((entry) => {
+    const file = dir + entry.name;
+    return entry.isDirectory() ? walk(file + "/") : [file];
+  }))).flat();
+}
+
+const files = new Set(await walk());
+for (const asset of ["site.css", "site.js", "demo.css", "demo.js", "download.js"]) {
+  const file = "assets/" + asset;
+  check(files.has(file) && (await stat(join(root, file))).size > 0, "Missing or empty " + file);
+}
+const pages = new Map<string, Page>();
+for (const file of files) {
+  if (!file.endsWith(".html")) continue;
+  const route = file.endsWith("index.html") ? file.slice(0, -"index.html".length) : file;
+  const text = await readFile(join(root, file), "utf8");
+  const tags = parseTags(text);
+  const ids = new Set<string>();
+  for (const tag of tags) {
+    const id = tag.attrs.get("id");
+    if (!id) continue;
+    check(!ids.has(id), file + ": duplicate id " + id);
+    ids.add(id);
+  }
+  pages.set(file, { file, route, tags, ids });
+}
+
+const mainCanonical = pages.get("index.html")?.tags.find((t) => t.attrs.get("rel") === "canonical")?.attrs.get("href");
+let origin = "https://onlytl.github.io";
+try {
+  const canonical = new URL(mainCanonical ?? "");
+  check(canonical.protocol === "https:", "Home canonical must use HTTPS");
+  origin = canonical.origin;
+} catch {
+  check(false, "Home page needs an absolute canonical URL");
+}
+const publicURLs = new Set<string>();
+const github = "https://github.com/onlytl/mqtt-pilot";
+const assetLinks = new Map<string, string>();
+const localeAssets = new Map<string, Set<string>>();
+
+function siteURL(route: string) {
+  return origin + prefix + "/" + route;
+}
+
+for (const locale of ["zh-CN", "en"]) {
+  const languageRoute = locale === "en" ? "en/" : "";
+  const oppositeLocale = locale === "en" ? "zh-CN" : "en";
+  const oppositeRoute = locale === "en" ? "" : "en/";
+  for (const route of routes) {
+    const file = languageRoute + route + "index.html";
+    const page = pages.get(file);
+    check(page, "Missing " + file);
+    if (!page) continue;
+    const canonical = siteURL(languageRoute + route);
+    const attr = (name: string, key: string, value: string, out: string) =>
+      page.tags.find((t) => t.name === name && t.attrs.get(key) === value)?.attrs.get(out);
+    publicURLs.add(canonical);
+    check(page.tags.find((t) => t.name === "html")?.attrs.get("lang") === locale, file + ": incorrect document language");
+    check(attr("link", "rel", "canonical", "href") === canonical, file + ": incorrect canonical URL");
+    for (const [lang, at] of [[locale, languageRoute], [oppositeLocale, oppositeRoute]]) {
+      check(page.tags.some((t) => t.name === "link" && t.attrs.get("rel") === "alternate" &&
+        t.attrs.get("hreflang") === lang && t.attrs.get("href") === siteURL(at + route)), file + ": missing alternate " + lang);
+    }
+    check(page.tags.some((t) => t.name === "a" && t.attrs.get("hreflang") === oppositeLocale &&
+      t.attrs.get("href") === prefix + "/" + oppositeRoute + route), file + ": language switch doesn't link to the matching page");
+    check(attr("meta", "property", "og:url", "content") === canonical, file + ": incorrect social preview URL");
+    for (const property of ["og:title", "og:description"]) {
+      check(attr("meta", "property", property, "content"), file + ": missing " + property);
+    }
+    check(attr("meta", "name", "description", "content"), file + ": missing meta description");
+    if (route === "") {
+      check(page.ids.has("download"), file + ": missing legacy #download anchor");
+      const video = page.tags.find((t) => t.name === "video");
+      check(video?.attrs.has("controls") && video.attrs.get("preload") === "none" && !video.attrs.has("autoplay"),
+        file + ": recording must use controls, preload=none, and no autoplay");
+      check(video?.attrs.get("poster"), file + ": recording needs a poster");
+      const media = video?.attrs.get("data-src");
+      check(media?.endsWith(".mp4") && !video?.attrs.has("src") && !page.tags.some((t) => t.name === "source" && t.attrs.get("src")?.endsWith(".mp4")),
+        file + ": load the recording only after activation");
+      check(media && page.tags.some((t) => t.name === "a" && t.attrs.get("href") === media), file + ": recording needs a link fallback");
+      check(page.tags.some((t) => t.name === "button" && t.attrs.has("data-play")), file + ": missing explicit recording play control");
+      for (const locale of ["zh-CN", "en"]) {
+        check(page.tags.some((t) => t.name === "track" && t.attrs.get("kind") === "captions" &&
+          t.attrs.get("srclang") === locale && t.attrs.get("src")?.endsWith(".vtt")), file + ": missing " + locale + " recording captions");
+      }
+    }
+    if (route === "docs/") {
+      for (const id of mandatoryDocIds) check(page.ids.has(id), file + ": missing #" + id);
+    }
+    if (route === "download/") {
+      const bundle = page.tags.filter((t) => t.name === "a" && t.attrs.has("data-release-asset"));
+      check(bundle.length > 0, file + ": no installer links");
+      const localeBundle = new Set<string>();
+      localeAssets.set(locale, localeBundle);
+      const matrix = new Set(page.tags.filter((t) => t.attrs.has("data-download-asset")).map((t) => t.attrs.get("data-os") + "/" + t.attrs.get("data-arch")));
+      for (const os of ["windows", "macos", "linux"]) {
+        for (const arch of ["x64", "arm64"]) check(matrix.has(os + "/" + arch), file + ": missing " + os + "/" + arch);
+      }
+      const checksums = page.tags.find((t) => t.name === "a" && t.attrs.get("class")?.split(/\s+/).includes("download-checksums"))?.attrs.get("href");
+      check(checksums?.startsWith(github + "/releases/download/") && checksums.endsWith("/SHA256SUMS.txt"), file + ": missing official checksum link");
+      for (const a of bundle) {
+        const dest = a.attrs.get("href") ?? "";
+        const name = a.attrs.get("data-release-asset") ?? "";
+        const digest = a.attrs.get("data-sha256") ?? "";
+        check(!!name && dest.startsWith(github + "/releases/download/") && dest.endsWith("/" + encodeURIComponent(name)), file + ": invalid release download " + name);
+        check(/^[0-9a-f]{64}$/.test(digest), file + ": missing SHA-256 for " + name);
+        check(!localeBundle.has(dest), file + ": duplicate package " + name);
+        localeBundle.add(dest);
+        const earlier = assetLinks.get(dest);
+        check(!earlier || digest === earlier, file + ": inconsistent SHA-256 for " + name);
+        assetLinks.set(dest, digest);
+      }
+    }
+  }
+}
+const zhs = localeAssets.get("zh-CN");
+const ens = localeAssets.get("en");
+check(zhs && ens && zhs.size === ens.size && [...zhs].every((a) => ens.has(a)),
+  "Download catalogs must offer the same packages in both languages");
+const missing = pages.get("404.html");
+check(missing?.tags.some((t) => t.name === "meta" && t.attrs.get("name") === "robots" && t.attrs.get("content")?.includes("noindex")),
+  "404.html must exist and declare noindex");
+
+function resolveLocal(page: Page, url: URL) {
+  const path = decodeURIComponent(url.pathname);
+  if (!path.startsWith(prefix + "/")) {
+    check(false, page.file + ": URL escapes the Pages base path: " + url.href);
+    return;
+  }
+  const relative = path.slice(prefix.length + 1);
+  const file = files.has(relative) ? relative : relative.replace(/\/?$/, "/index.html").replace(/^\//, "");
+  check(files.has(file), page.file + ": missing local target " + url.pathname);
+  if (!url.hash || !pages.has(file)) return;
+  const id = decodeURIComponent(url.hash.slice(1));
+  check(pages.get(file)?.ids.has(id), page.file + ": missing local fragment " + url.pathname + url.hash);
+}
+
+for (const page of pages.values()) {
+  for (const t of page.tags) {
+    for (const key of ["href", "src", "poster", "data-src", "srcset"]) {
+      if (!t.attrs.has(key)) continue;
+      const attr = t.attrs.get(key) ?? "";
+      const values = key === "srcset" ? attr.split(/,\s*/).map((value) => value.trim().split(/\s/)[0]) : [attr];
+      for (const value of values) {
+        if (!value || /^(mailto:|tel:|data:)/i.test(value)) continue;
+        try {
+          const url = new URL(value, siteURL(page.route));
+          if (url.origin === origin) resolveLocal(page, url);
+          else check(url.protocol === "https:", page.file + ": unsupported or insecure external URL " + value);
+        } catch {
+          check(false, page.file + ": invalid URL " + value);
+        }
+      }
+    }
+  }
+}
+
+for (const file of files) {
+  if (!file.endsWith(".css")) continue;
+  const css = (await readFile(join(root, file), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const match of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/gi)) {
+    const value = match[1] ?? match[2] ?? match[3] ?? "";
+    if (!value || value.startsWith("#") || value.startsWith("data:")) continue;
+    try {
+      const url = new URL(value, siteURL(file));
+      if (url.origin === origin) {
+        const path = decodeURIComponent(url.pathname);
+        check(path.startsWith(prefix + "/") && files.has(path.slice(prefix.length + 1)), file + ": missing CSS asset " + value);
+      } else {
+        check(url.protocol === "https:", file + ": unsupported or insecure stylesheet asset " + value);
+      }
+    } catch {
+      check(false, file + ": invalid stylesheet URL " + value);
+    }
+  }
+}
+
+check(files.has("sitemap.xml"), "Missing sitemap.xml");
+if (files.has("sitemap.xml")) {
+  const sitemap = await readFile(join(root, "sitemap.xml"), "utf8");
+  const locations = [...sitemap.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => unescape(m[1]));
+  check(locations.length === new Set(locations).size, "sitemap.xml contains duplicate URLs");
+  for (const url of publicURLs) check(locations.includes(url), "sitemap.xml missing " + url);
+  for (const url of locations) check(publicURLs.has(url), "sitemap.xml includes unknown page " + url);
+}
+check(files.has("robots.txt"), "Missing robots.txt");
+if (files.has("robots.txt")) {
+  const robots = await readFile(join(root, "robots.txt"), "utf8");
+  check(robots.split(/\r?\n/).some((line) => line.trim() === "Sitemap: " + siteURL("sitemap.xml")), "robots.txt has no correct sitemap entry");
+}
+
+if (errors.length) {
+  console.error(errors.map((error) => "- " + error).join("\n"));
+  process.exitCode = 1;
+} else {
+  console.log("Verified " + pages.size + " pages, local assets and anchors, and " + assetLinks.size + " release downloads for " + (prefix || "/"));
+}

@@ -1,16 +1,19 @@
 # MQTT Pilot website
 
-Build the static site from the repository root with Bun 1.4 or later.
+The website is a static bilingual site (home, download, docs, changelog). Build it from the repository root with Bun 1.4 or newer:
 
 ```sh
 bun run build:site
+bun run website/check.ts
+bun test website/download.test.ts
 ```
 
-The generated files are written to `website/dist/`. Set `PAGES_BASE_PATH` to an empty string when serving that directory at `/` for local testing. The default path is `/mqtt-pilot` to match the hosted site.
+Output goes to `website/dist/`. The default base path is `/mqtt-pilot`, matching GitHub Pages; use the same value for build and verification. For a server at the domain root, export `PAGES_BASE_PATH=""`. Set `PAGES_SITE_ORIGIN` to the expected origin when generating canonical links and the sitemap for a different host.
 
-- Edit `content.ts` for home page and navigation copy.
-- Edit `guides/zh-CN.md` and `guides/en.md` for the user documentation. Retain each `{#section-id}` so links continue to work in both languages.
-- Edit the repository’s `CHANGELOG.md` to update both changelog pages. Released versions appear automatically on the next deployment.
-- The site uses the app icon and screenshots from `resources/` and `docs/screenshots/`.
+- `content.ts` contains the bilingual home page and navigation copy. The demo in `public/demo.js` is local and does not connect to a broker.
+- `public/media/` contains recordings of the v0.4.1 desktop app with synthetic data. The page does not request the MP4 until playback is requested.
+- `guides/{zh-CN,en}.md` contain the documentation. Preserve heading IDs so old links keep working in both languages.
+- Both changelog pages are generated from the repository's `CHANGELOG.md`.
+- The package list comes from the latest stable GitHub Release and is checked against its SHA-256 manifest. Use `PAGES_OFFLINE=1` for a deterministic build from the pinned snapshot; CI uses `PAGES_REQUIRE_LIVE_RELEASE=1` to fail if live metadata cannot be verified.
 
-The `Project website` workflow builds and publishes the site after relevant changes reach `main`. The publishing source in repository settings is GitHub Actions. [Pages workflow](../.github/workflows/pages.yml)
+The [Pages workflow](../.github/workflows/pages.yml) validates website pull requests without deploying them. Only trusted main builds are deployed, including refreshes triggered by a successful release workflow.

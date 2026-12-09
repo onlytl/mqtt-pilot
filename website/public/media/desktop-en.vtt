@@ -1,0 +1,13 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.000
+Live messages and grouped subscriptions
+
+00:00:04.000 --> 00:00:12.000
+Inspect a telemetry chart and the topic tree
+
+00:00:12.000 --> 00:00:20.000
+The client sends an automatic reply when a request matches a rule
+
+00:00:20.000 --> 00:00:28.000
+Three simulated clients connect and publish at three-second intervals
