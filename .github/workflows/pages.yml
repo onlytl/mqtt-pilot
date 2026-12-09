@@ -55,13 +55,14 @@ jobs:
         id: pages
       - name: Build site and verify links
         env:
-          # Fork PRs still use the real public release assets and don't need credentials.
+          # Build pull requests from the verified snapshot without exposing a token.
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-          PAGES_REQUIRE_LIVE_RELEASE: "1"
+          PAGES_REQUIRE_LIVE_RELEASE: ${{ github.event_name != 'pull_request' && '1' || '0' }}
           GITHUB_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             export PAGES_BASE_PATH=/mqtt-pilot
+            export PAGES_OFFLINE=1
           fi
           bun run build:site
           bun run website/check.ts

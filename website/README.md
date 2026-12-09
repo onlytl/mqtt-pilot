@@ -14,6 +14,6 @@ Output goes to `website/dist/`. The default base path is `/mqtt-pilot`, matching
 - `public/media/` contains recordings of the v0.4.1 desktop app with synthetic data. The page does not request the MP4 until playback is requested.
 - `guides/{zh-CN,en}.md` contain the documentation. Preserve heading IDs so old links keep working in both languages.
 - Both changelog pages are generated from the repository's `CHANGELOG.md`.
-- The package list comes from the latest stable GitHub Release and is checked against its SHA-256 manifest. Use `PAGES_OFFLINE=1` for a deterministic build from the pinned snapshot; CI uses `PAGES_REQUIRE_LIVE_RELEASE=1` to fail if live metadata cannot be verified.
+- The package list comes from the latest stable GitHub Release and is checked against its SHA-256 manifest. Use `PAGES_OFFLINE=1` for a deterministic build from the pinned snapshot; Pull requests use that snapshot without a GitHub token. Deployment builds use `PAGES_REQUIRE_LIVE_RELEASE=1` to fail if live metadata cannot be verified.
 
 The [Pages workflow](../.github/workflows/pages.yml) validates website pull requests without deploying them. Only trusted main builds are deployed, including refreshes triggered by a successful release workflow.
