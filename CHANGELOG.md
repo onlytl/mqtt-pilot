@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- **Binary Payload Codecs**: Built-in Protobuf (schema manager and raw wire inspector), MessagePack, CBOR, and Sparkplug B decoding and publish encoding with topic-level codec bindings.
+- **Global Command Palette & Keyboard Shortcuts**: Added `Ctrl+K` / `Cmd+K` quick launcher for switching connections, executing workspace commands, and opening the keyboard shortcuts reference (`Ctrl+/` or `?`).
+- **Connection Diagnostics Timeline**: Chronological per-connection handshake, `CONNACK`, `SUBACK`/`UNSUB`, reconnect, disconnect, and MQTT 5.0 Reason Code timeline drawer with one-click Markdown and JSON report export.
+- **MQTT 5.0 Completion, TLS Certificate Inspector & WebSocket Headers**: Added `Receive Maximum` and `CONNECT User Properties`, `PUBLISH Content Type` and `Payload Format Indicator`, `SUBSCRIBE No Local` / `Retain As Published` / `Retain Handling`, native certificate picker with X.509 validity and hostname inspection, dev TLS skip-verify switch, and custom WebSocket HTTP headers.
+- **Enhanced Settings, Backup Encryption, Storage Maintenance & Outbound Proxy**: Added payload font size, interface density, timestamp format, long-payload threshold, JSON indentation, connection/publish/startup defaults, SQLite message pruning and `VACUUM`, AES-256-GCM encrypted backups, secret-redacted workspace export, HTTP/HTTPS/SOCKS5 outbound proxy settings for updates and cloud sync, and enriched About support info with pre-filled GitHub Issue reporting.
+
+### Changed
+
+- Added **Expand All / Collapse All** folder actions to the Topics sidebar menu.
+- Added bilingual project website built for GitHub Pages.
+
 ## [0.3.1] - 2026-12-07
 
 ### Fixed
