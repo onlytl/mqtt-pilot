@@ -83,6 +83,8 @@ type SessionCallbacks struct {
 	OnDisconnected func(err error)
 	OnDiagnostic   func(ev DiagnosticEvent)
 	OnMessage      func(msg IncomingMessage)
+	// LoadSubscriptions reads the current desired subscriptions after reconnect.
+	LoadSubscriptions func(context.Context) ([]SubscriptionSpec, error)
 }
 
 // Session manages one live MQTT 5.0 or 3.1.1 client connection.
@@ -91,8 +93,14 @@ type Session struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 
-	mu   sync.Mutex
-	subs map[string]SubscriptionSpec
+	// Serialize reconnect reconciliation and live changes. subs holds the filters
+	// that may be installed on the broker, including unacknowledged attempts.
+	subMu      sync.Mutex
+	subs       map[string]SubscriptionSpec
+	subRetry   map[string]bool
+	linkEpoch  atomic.Uint64
+	readyEpoch atomic.Uint64
+	linkEvents sync.Mutex // Keeps disconnect and completed-reconnect callbacks ordered.
 
 	closing            atomic.Bool
 	initialConnectDone atomic.Bool
@@ -116,6 +124,7 @@ func NewSession(
 		ctx:             sessionCtx,
 		cancel:          cancel,
 		subs:            make(map[string]SubscriptionSpec, len(initialSubs)),
+		subRetry:        make(map[string]bool),
 		cb:              cb,
 	}
 	for _, sub := range initialSubs {
@@ -160,8 +169,6 @@ func intPtr(v int) *int       { return &v }
 func int64Ptr(v int64) *int64 { return &v }
 
 func (s *Session) subsSnapshot() []paho.SubscribeOptions {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make([]paho.SubscribeOptions, 0, len(s.subs))
 	for _, spec := range s.subs {
 		out = append(out, paho.SubscribeOptions{
@@ -176,8 +183,6 @@ func (s *Session) subsSnapshot() []paho.SubscribeOptions {
 }
 
 func (s *Session) subsMapSnapshot() map[string]byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make(map[string]byte, len(s.subs))
 	for filter, spec := range s.subs {
 		out[filter] = spec.QoS
@@ -269,7 +274,7 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 		})
 	}
 
-	cfg.OnConnectionUp = func(cm *autopaho.ConnectionManager, ca *paho.Connack) {
+	cfg.OnConnectionUp = func(_ *autopaho.ConnectionManager, ca *paho.Connack) {
 		if s.closing.Load() {
 			return
 		}
@@ -296,34 +301,13 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 		if !isReconnect {
 			return
 		}
-		go func() {
-			subs := s.subsSnapshot()
-			if len(subs) > 0 {
-				subCtx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
-				sa, subErr := cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
-				cancel()
-				if err := formatSubackError(sa, subErr); err != nil {
-					s.emitDiagnostic(DiagnosticEvent{
-						Stage:   "subscribe",
-						Level:   "error",
-						Summary: fmt.Sprintf("Re-subscribe %d topic(s) failed", len(subs)),
-						Detail:  err.Error(),
-					})
-				} else {
-					s.emitDiagnostic(DiagnosticEvent{
-						Stage:   "subscribe",
-						Level:   "success",
-						Summary: fmt.Sprintf("Re-subscribed %d topic(s) cleanly", len(subs)),
-					})
-				}
-			}
-			if s.cb.OnConnected != nil && !s.closing.Load() {
-				s.cb.OnConnected()
-			}
-		}()
+		s.reconnectSubscriptions()
 	}
 
 	cfg.OnConnectionDown = func() bool {
+		s.linkEvents.Lock()
+		defer s.linkEvents.Unlock()
+		s.linkEpoch.Add(1)
 		if s.closing.Load() {
 			return false
 		}
@@ -423,6 +407,7 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 		})
 	}
 
+	s.readyEpoch.Store(s.linkEpoch.Add(1))
 	s.initialConnectDone.Store(true)
 	return nil
 }
@@ -460,7 +445,7 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 	})
 
 	clientOpts.SetOnConnectHandler(func(c mqtt311.Client) {
-		if !s.initialConnectDone.Load() || s.closing.Load() {
+		if !s.initialConnectDone.Load() || s.closing.Load() || !c.IsConnectionOpen() {
 			return
 		}
 		s.emitDiagnostic(DiagnosticEvent{
@@ -468,22 +453,18 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 			Level:   "success",
 			Summary: "MQTT 3.1.1 reconnected (CONNACK)",
 		})
-		go func() {
-			subs := s.subsMapSnapshot()
-			if len(subs) > 0 {
-				token := c.SubscribeMultiple(subs, nil)
-				token.WaitTimeout(10 * time.Second)
-			}
-			if s.cb.OnConnected != nil && !s.closing.Load() {
-				s.cb.OnConnected()
-			}
-		}()
+		s.reconnectSubscriptions()
 	})
 
-	clientOpts.SetConnectionLostHandler(func(_ mqtt311.Client, lostErr error) {
-		if s.closing.Load() {
+	clientOpts.SetConnectionLostHandler(func(c mqtt311.Client, lostErr error) {
+		s.linkEvents.Lock()
+		defer s.linkEvents.Unlock()
+		// Paho 3.1.1 invokes this asynchronously. Ignore an old loss
+		// callback if transport recovery already completed.
+		if s.closing.Load() || c.IsConnectionOpen() {
 			return
 		}
+		s.linkEpoch.Add(1)
 		detail := ""
 		if lostErr != nil {
 			detail = lostErr.Error()
@@ -562,8 +543,119 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 		}
 	}
 
+	s.readyEpoch.Store(s.linkEpoch.Add(1))
 	s.initialConnectDone.Store(true)
 	return nil
+}
+
+// SyncSubscriptions aligns an open session with the latest saved subscriptions.
+// Offline changes are picked up by the reconnect path instead of failing the save.
+func (s *Session) SyncSubscriptions(ctx context.Context) error {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	epoch := s.linkEpoch.Load()
+	if s.closing.Load() || s.readyEpoch.Load() != epoch {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := s.syncSubscriptions(ctx, false, epoch)
+	if s.linkEpoch.Load() != epoch {
+		// A reconnect will apply the saved state to the new transport.
+		return nil
+	}
+	return err
+}
+
+// reconnectSubscriptions runs outside Paho's callbacks so their event loops can
+// receive acknowledgments while a subscription reconciliation is in flight.
+func (s *Session) reconnectSubscriptions() {
+	s.linkEvents.Lock()
+	epoch := s.linkEpoch.Add(1)
+	s.linkEvents.Unlock()
+	go func() {
+		s.subMu.Lock()
+		if s.closing.Load() || s.linkEpoch.Load() != epoch {
+			s.subMu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+		err := s.syncSubscriptions(ctx, true, epoch)
+		cancel()
+		if err != nil && s.linkEpoch.Load() == epoch {
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage: "subscribe", Level: "error",
+				Summary: "Reconcile subscriptions after reconnect failed", Detail: err.Error(),
+			})
+		}
+
+		s.linkEvents.Lock()
+		defer s.linkEvents.Unlock()
+		notify := s.linkEpoch.Load() == epoch && !s.closing.Load()
+		if notify {
+			s.readyEpoch.Store(epoch)
+		}
+		s.subMu.Unlock()
+		if notify && s.cb.OnConnected != nil {
+			s.cb.OnConnected()
+		}
+	}()
+}
+
+// syncSubscriptions must be called with subMu held. Reapply desired filters on
+// reconnect because the broker may have lost the previous session.
+func (s *Session) syncSubscriptions(ctx context.Context, reconnect bool, epoch uint64) error {
+	desired := make(map[string]SubscriptionSpec, len(s.subs))
+	if s.cb.LoadSubscriptions != nil {
+		specs, err := s.cb.LoadSubscriptions(ctx)
+		if err != nil {
+			return err
+		}
+		for _, spec := range specs {
+			if spec.TopicFilter != "" {
+				desired[spec.TopicFilter] = normalizeSubSpec(spec)
+			}
+		}
+	} else {
+		for filter, spec := range s.subs {
+			desired[filter] = spec
+		}
+	}
+	stale, needed := subscriptionChanges(s.subs, desired, s.subRetry, reconnect)
+	var errs []error
+	for _, filter := range stale {
+		if ctx.Err() != nil || s.linkEpoch.Load() != epoch || s.closing.Load() {
+			return errors.Join(append(errs, ctx.Err())...)
+		}
+		if err := s.unsubscribe(ctx, filter); err != nil {
+			errs = append(errs, fmt.Errorf("unsubscribe %s: %w", filter, err))
+		}
+	}
+	for _, spec := range needed {
+		if ctx.Err() != nil || s.linkEpoch.Load() != epoch || s.closing.Load() {
+			return errors.Join(append(errs, ctx.Err())...)
+		}
+		if err := s.subscribeSpec(ctx, spec); err != nil {
+			errs = append(errs, fmt.Errorf("subscribe %s: %w", spec.TopicFilter, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func subscriptionChanges(current, desired map[string]SubscriptionSpec, retry map[string]bool, reconnect bool) ([]string, []SubscriptionSpec) {
+	var stale []string
+	var needed []SubscriptionSpec
+	for filter := range current {
+		if _, ok := desired[filter]; !ok {
+			stale = append(stale, filter)
+		}
+	}
+	for filter, spec := range desired {
+		if prior, ok := current[filter]; !ok || prior != spec || retry[filter] || reconnect {
+			needed = append(needed, spec)
+		}
+	}
+	return stale, needed
 }
 
 // Subscribe registers and sends a live MQTT SUBSCRIBE request with basic QoS.
@@ -573,24 +665,26 @@ func (s *Session) Subscribe(ctx context.Context, topicFilter string, qos byte) e
 
 // SubscribeSpec registers and sends a live MQTT SUBSCRIBE request with full MQTT 5.0 subscription options.
 func (s *Session) SubscribeSpec(ctx context.Context, spec SubscriptionSpec) error {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	return s.subscribeSpec(ctx, spec)
+}
+
+func (s *Session) subscribeSpec(ctx context.Context, spec SubscriptionSpec) (err error) {
 	if s.closing.Load() {
 		return errors.New("连接已关闭")
 	}
 	spec = normalizeSubSpec(spec)
-	s.mu.Lock()
-	prevSpec, existed := s.subs[spec.TopicFilter]
 	s.subs[spec.TopicFilter] = spec
-	s.mu.Unlock()
-
-	rollback := func() {
-		s.mu.Lock()
-		if existed {
-			s.subs[spec.TopicFilter] = prevSpec
+	// Remember that the broker may have applied a request even if its ACK was lost.
+	// Retrying later brings the broker back to the desired state.
+	defer func() {
+		if err != nil {
+			s.subRetry[spec.TopicFilter] = true
 		} else {
-			delete(s.subs, spec.TopicFilter)
+			delete(s.subRetry, spec.TopicFilter)
 		}
-		s.mu.Unlock()
-	}
+	}()
 
 	opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -625,7 +719,6 @@ func (s *Session) SubscribeSpec(ctx context.Context, spec SubscriptionSpec) erro
 				ReasonName:   rName,
 				ReasonString: rStr,
 			})
-			rollback()
 			return subErr
 		}
 		var rcPtr *int
@@ -656,7 +749,6 @@ func (s *Session) SubscribeSpec(ctx context.Context, spec SubscriptionSpec) erro
 					Summary: fmt.Sprintf("SUBSCRIBE %s failed", spec.TopicFilter),
 					Detail:  err.Error(),
 				})
-				rollback()
 				return err
 			}
 			s.emitDiagnostic(DiagnosticEvent{
@@ -666,11 +758,9 @@ func (s *Session) SubscribeSpec(ctx context.Context, spec SubscriptionSpec) erro
 			})
 			return nil
 		case <-opCtx.Done():
-			rollback()
 			return opCtx.Err()
 		}
 	}
-	rollback()
 	return errors.New("MQTT 客户端尚未就绪")
 }
 
@@ -810,12 +900,22 @@ func formatSubackError(sa *paho.Suback, err error) error {
 
 // Unsubscribe removes a topic filter and sends an MQTT UNSUBSCRIBE request.
 func (s *Session) Unsubscribe(ctx context.Context, topicFilter string) error {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	return s.unsubscribe(ctx, topicFilter)
+}
+
+func (s *Session) unsubscribe(ctx context.Context, topicFilter string) (err error) {
 	if s.closing.Load() {
 		return nil
 	}
-	s.mu.Lock()
-	delete(s.subs, topicFilter)
-	s.mu.Unlock()
+	// Retain the filter on error so it can still be removed from a resumed session.
+	defer func() {
+		if err == nil {
+			delete(s.subs, topicFilter)
+			delete(s.subRetry, topicFilter)
+		}
+	}()
 
 	opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -888,14 +988,14 @@ func (s *Session) PublishWithProperties(
 	defer cancel()
 
 	if s.protocolVersion == "5.0" && s.cm != nil {
-		_, err := s.cm.Publish(opCtx, &paho.Publish{
+		response, err := s.cm.Publish(opCtx, &paho.Publish{
 			Topic:      topic,
 			Payload:    payload,
 			QoS:        qos,
 			Retain:     retained,
 			Properties: toPahoPublishProperties(props),
 		})
-		return err
+		return publishResponseError(response, err)
 	}
 	if s.client != nil {
 		token := s.client.Publish(topic, qos, retained, payload)
@@ -907,6 +1007,20 @@ func (s *Session) PublishWithProperties(
 		}
 	}
 	return errors.New("MQTT 客户端尚未就绪")
+}
+
+// Paho can return a negative QoS 2 PUBREC or PUBCOMP with a nil Go error.
+func publishResponseError(response *paho.PublishResponse, err error) error {
+	if response != nil && response.ReasonCode >= 0x80 {
+		detail := fmt.Sprintf("Broker 拒绝发布 (0x%02X %s)", response.ReasonCode, MQTT5ReasonCodeName(response.ReasonCode))
+		if response.Properties != nil {
+			if reason := strings.TrimSpace(response.Properties.ReasonString); reason != "" {
+				detail += ": " + reason
+			}
+		}
+		return errors.New(detail)
+	}
+	return err
 }
 
 func extractPahoPublishProperties(pp *paho.PublishProperties) *MessageProperties {

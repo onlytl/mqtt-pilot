@@ -1,9 +1,15 @@
 package workspace
 
 import (
+	"context"
+	"fmt"
+	"net"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/eclipse/paho.golang/packets"
 
 	"mqtt-pilot/internal/mqttclient"
 	"mqtt-pilot/internal/storage"
@@ -502,4 +508,170 @@ func TestMigration00012RoundTripAndDiagnostics(t *testing.T) {
 	if len(afterClear) != 0 {
 		t.Fatalf("expected empty diagnostics after ClearDiagnostics, got %d", len(afterClear))
 	}
+}
+
+// This broker fixture models an existing, resumed session by keeping its
+// topic filters across socket connections.
+func TestReconnectReconcilesSavedSubscriptions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "reconnect.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	states := make(chan string, 8)
+	rt := NewMQTT(db, nil, func(ev ConnectionStateEvent) { states <- ev.Status })
+	defer rt.CloseAll()
+	profile, err := NewConnections(db).SaveConnection(ctx, Connection{
+		Name: "Reconnect", BrokerURL: "mqtt://" + listener.Addr().String(),
+		ClientID: "reconnect-test", ProtocolVersion: "5.0",
+		AutoReconnect: true, ReconnectPeriod: 1, SessionExpiryInterval: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subSvc := NewSubscriptions(db)
+	subSvc.SetRuntime(rt)
+	old, err := subSvc.SaveSubscription(ctx, Subscription{
+		ConnectionID: profile.ID, TopicFilter: "test/old", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dropped := make(chan struct{})
+	editsSaved := make(chan struct{})
+	brokerFilters := make(chan map[string]byte, 1)
+	brokerErr := make(chan error, 1)
+	go func() {
+		brokerErr <- serveReconnectTestBroker(ctx, listener, dropped, editsSaved, brokerFilters)
+	}()
+	if err := rt.Connect(ctx, profile.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Drain initial status before dropping the socket.
+	for i, want := range []string{"connecting", "connected"} {
+		select {
+		case got := <-states:
+			if got != want {
+				t.Fatalf("initial state %d = %s, want %s", i, got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	close(dropped)
+	select {
+	case state := <-states:
+		if state != "connecting" {
+			t.Fatalf("lost connection state = %s", state)
+		}
+	case err := <-brokerErr:
+		t.Fatalf("broker: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := subSvc.SetSubscriptionEnabled(ctx, profile.ID, old.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := subSvc.SaveSubscription(ctx, Subscription{
+		ConnectionID: profile.ID, TopicFilter: "test/new", QoS: 1, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	close(editsSaved)
+
+	select {
+	case filters := <-brokerFilters:
+		if !reflect.DeepEqual(filters, map[string]byte{"test/new": 1}) {
+			t.Fatalf("broker retained incorrect filters: %v", filters)
+		}
+	case err := <-brokerErr:
+		t.Fatalf("broker: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+func serveReconnectTestBroker(ctx context.Context, listener net.Listener, drop, resume <-chan struct{}, result chan<- map[string]byte) error {
+	filters := make(map[string]byte)
+	for attempt := 0; attempt < 2; attempt++ {
+		err := func() error {
+			conn, err := listener.Accept()
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			deadline, _ := ctx.Deadline()
+			if err := conn.SetDeadline(deadline); err != nil {
+				return err
+			}
+			if attempt > 0 {
+				select {
+				case <-resume:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			cp, err := packets.ReadPacket(conn)
+			if err != nil {
+				return err
+			}
+			if cp.Type != packets.CONNECT {
+				return fmt.Errorf("expected CONNECT, got %d", cp.Type)
+			}
+			if _, err := (&packets.Connack{SessionPresent: attempt == 1, Properties: &packets.Properties{}}).WriteTo(conn); err != nil {
+				return err
+			}
+			for {
+				cp, err := packets.ReadPacket(conn)
+				if err != nil {
+					return err
+				}
+				switch pkt := cp.Content.(type) {
+				case *packets.Subscribe:
+					reasons := make([]byte, 0, len(pkt.Subscriptions))
+					for _, opt := range pkt.Subscriptions {
+						filters[opt.Topic] = opt.QoS
+						reasons = append(reasons, opt.QoS)
+					}
+					_, err = (&packets.Suback{PacketID: pkt.PacketID, Reasons: reasons, Properties: &packets.Properties{}}).WriteTo(conn)
+				case *packets.Unsubscribe:
+					for _, filter := range pkt.Topics {
+						delete(filters, filter)
+					}
+					_, err = (&packets.Unsuback{PacketID: pkt.PacketID, Reasons: make([]byte, len(pkt.Topics)), Properties: &packets.Properties{}}).WriteTo(conn)
+				default:
+					return fmt.Errorf("unexpected packet: %T", pkt)
+				}
+				if err != nil {
+					return err
+				}
+				if attempt == 0 {
+					select {
+					case <-drop:
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				if len(filters) == 1 && filters["test/new"] == 1 {
+					result <- filters
+					<-ctx.Done()
+					return nil
+				}
+			}
+		}()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

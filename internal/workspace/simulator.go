@@ -61,6 +61,7 @@ type simulatorRun struct {
 	targetDevices int
 	cancel        context.CancelFunc
 	wg            sync.WaitGroup
+	done          chan struct{}
 
 	connectedDevices atomic.Int32
 	failedDevices    atomic.Int32
@@ -110,10 +111,12 @@ type Simulator struct {
 	onStatus func(SimulatorStatus)
 	dial     simDialFunc
 
-	mu       sync.Mutex
-	nextID   uint64
-	runs     map[int64]*simulatorRun
-	statuses map[int64]SimulatorStatus
+	// lifecycle serializes profile changes with starting or stopping runs.
+	lifecycle sync.Mutex
+	mu        sync.Mutex
+	nextID    uint64
+	runs      map[int64]*simulatorRun
+	statuses  map[int64]SimulatorStatus
 }
 
 // NewSimulator constructs a Simulator bound to SQLite connection profiles.
@@ -248,6 +251,8 @@ func clampInt(v, minVal, maxVal int) int {
 
 // Start launches concurrent simulated devices targeting cfg.ConnectionID.
 func (s *Simulator) Start(ctx context.Context, cfg SimulatorConfig) (SimulatorStatus, error) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	if s.db == nil {
 		return SimulatorStatus{}, errors.New("数据库未初始化")
 	}
@@ -309,6 +314,7 @@ func (s *Simulator) Start(ctx context.Context, cfg SimulatorConfig) (SimulatorSt
 		startedAt:     time.Now(),
 		targetDevices: deviceCount,
 		cancel:        cancel,
+		done:          make(chan struct{}),
 	}
 	s.runs[cfg.ConnectionID] = run
 	initialStatus := run.snapshot(true)
@@ -421,6 +427,7 @@ func (s *Simulator) Start(ctx context.Context, cfg SimulatorConfig) (SimulatorSt
 
 	// Coordinator monitors worker completion and pushes throttled live metrics.
 	go func() {
+		defer close(run.done)
 		done := make(chan struct{})
 		go func() {
 			run.wg.Wait()
@@ -468,12 +475,14 @@ func (s *Simulator) stopAndWait(connectionID int64) *simulatorRun {
 		return nil
 	}
 	run.cancel()
-	run.wg.Wait()
+	<-run.done
 	return run
 }
 
 // Stop halts any active simulator run for connectionID and waits for simulated clients to disconnect.
 func (s *Simulator) Stop(_ context.Context, connectionID int64) SimulatorStatus {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	run := s.stopAndWait(connectionID)
 
 	var st SimulatorStatus
@@ -523,8 +532,23 @@ func (s *Simulator) ListStatuses(_ context.Context) []SimulatorStatus {
 	return out
 }
 
+// HoldSimulatorsForWorkspaceReplace stops all runs and prevents new ones
+// from reading profiles until the caller releases the hold after restore.
+func HoldSimulatorsForWorkspaceReplace(s *Simulator) func() {
+	s.lifecycle.Lock()
+	s.stopAll()
+	return s.lifecycle.Unlock
+}
+
 // CloseAll stops every active simulator run during application shutdown.
 func (s *Simulator) CloseAll() {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.stopAll()
+}
+
+// stopAll requires the lifecycle lock.
+func (s *Simulator) stopAll() {
 	s.mu.Lock()
 	runs := make([]*simulatorRun, 0, len(s.runs))
 	for _, r := range s.runs {
@@ -536,6 +560,6 @@ func (s *Simulator) CloseAll() {
 		r.cancel()
 	}
 	for _, r := range runs {
-		r.wg.Wait()
+		<-r.done
 	}
 }

@@ -290,25 +290,8 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 		WillDelayInterval:     uint32(prepared.WillDelayInterval),
 	}
 
-	initialSubs := make([]mqttclient.SubscriptionSpec, 0, len(subs)+1)
-	hasSysFilter := false
-	for _, sub := range subs {
-		if !sub.Enabled {
-			continue
-		}
-		if sub.TopicFilter == "$SYS/#" {
-			hasSysFilter = true
-		}
-		initialSubs = append(initialSubs, toClientSubSpec(sub))
-	}
-
 	m.mu.Lock()
-	if m.sysMonitored[connectionID] && !hasSysFilter {
-		initialSubs = append(initialSubs, mqttclient.SubscriptionSpec{
-			TopicFilter: "$SYS/#",
-			QoS:         0,
-		})
-	}
+	initialSubs := desiredSubscriptionSpecs(subs, m.sysMonitored[connectionID])
 	prev := m.sessions[connectionID]
 	m.nextGen++
 	gen := m.nextGen
@@ -327,6 +310,9 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 		opts,
 		initialSubs,
 		mqttclient.SessionCallbacks{
+			LoadSubscriptions: func(ctx context.Context) ([]mqttclient.SubscriptionSpec, error) {
+				return m.loadDesiredSubscriptions(ctx, connectionID)
+			},
 			OnConnected: func() {
 				m.mu.Lock()
 				cur := m.sessions[connectionID]
@@ -418,7 +404,20 @@ func (m *MQTT) Connect(ctx context.Context, connectionID int64) error {
 		return nil
 	}
 
-	m.emitState(ConnectionStateEvent{ConnectionID: connectionID, Status: "connected"})
+	// Catch saves made after the initial DB read but before the session was registered.
+	if err := session.SyncSubscriptions(ctx); err != nil {
+		m.recordDiagnostic(connectionID, mqttclient.DiagnosticEvent{
+			Stage: "subscribe", Level: "error",
+			Summary: "Reconcile saved subscriptions after connect failed", Detail: err.Error(),
+		})
+	}
+	m.mu.Lock()
+	cur = m.sessions[connectionID]
+	connected := cur != nil && cur.gen == gen && cur.status == "connected"
+	m.mu.Unlock()
+	if connected {
+		m.emitState(ConnectionStateEvent{ConnectionID: connectionID, Status: "connected"})
+	}
 	return nil
 }
 
@@ -460,30 +459,33 @@ func (m *MQTT) SetSysMonitor(ctx context.Context, connectionID int64, enabled bo
 	m.mu.Lock()
 	cur := m.sessions[connectionID]
 	var session *mqttclient.Session
-	if cur != nil && cur.status == "connected" {
+	if cur != nil {
 		session = cur.session
 	}
-	if !enabled {
+	if enabled && (session == nil || cur.status != "connected") {
+		m.mu.Unlock()
+		return errors.New("当前连接尚未建立，请先连接 Broker")
+	}
+	previous := m.sysMonitored[connectionID]
+	if enabled {
+		m.sysMonitored[connectionID] = true
+	} else {
 		delete(m.sysMonitored, connectionID)
 	}
 	m.mu.Unlock()
 
-	if enabled {
-		if session == nil {
-			return errors.New("当前连接尚未建立，请先连接 Broker")
-		}
-		if err := session.Subscribe(ctx, "$SYS/#", 0); err != nil {
-			return fmt.Errorf("订阅 $SYS/# 系统主题失败: %w", err)
-		}
-		m.mu.Lock()
-		m.sysMonitored[connectionID] = true
-		m.mu.Unlock()
-		return nil
-	}
-
-	if session != nil && !m.hasSubscriptionFilter(ctx, connectionID, "$SYS/#") {
-		if err := session.Unsubscribe(ctx, "$SYS/#"); err != nil {
-			return fmt.Errorf("取消订阅 $SYS/# 系统主题失败: %w", err)
+	if session != nil {
+		if err := session.SyncSubscriptions(ctx); err != nil {
+			m.mu.Lock()
+			if m.sessions[connectionID] == cur && m.sysMonitored[connectionID] == enabled {
+				if previous {
+					m.sysMonitored[connectionID] = true
+				} else {
+					delete(m.sysMonitored, connectionID)
+				}
+			}
+			m.mu.Unlock()
+			return fmt.Errorf("同步 $SYS/# 系统主题失败: %w", err)
 		}
 	}
 	return nil
@@ -738,77 +740,69 @@ func matchesTopicFilter(topic, filter string) bool {
 	return len(topicLevels) == len(filterLevels)
 }
 
-// SyncSubscription updates live MQTT subscriptions if connectionID currently has an active session.
+// SyncSubscription applies updated saved subscriptions to the live MQTT session.
 func (m *MQTT) SyncSubscription(ctx context.Context, connectionID int64, oldFilter, newFilter string, qos int) error {
-	return m.syncSubscriptionSpec(ctx, connectionID, oldFilter, mqttclient.SubscriptionSpec{
-		TopicFilter: newFilter,
-		QoS:         byte(qos),
-	})
+	return m.syncSavedSubscriptions(ctx, connectionID)
 }
 
 func (m *MQTT) syncSubscriptionSpec(
 	ctx context.Context,
 	connectionID int64,
-	oldFilter string,
-	spec mqttclient.SubscriptionSpec,
+	_ string,
+	_ mqttclient.SubscriptionSpec,
 ) error {
-	session := m.activeSession(connectionID)
-	if session == nil {
-		return nil
-	}
-	if oldFilter != "" && oldFilter != spec.TopicFilter {
-		if !m.hasSubscriptionFilter(ctx, connectionID, oldFilter) {
-			if err := session.Unsubscribe(ctx, oldFilter); err != nil {
-				return fmt.Errorf("取消旧主题订阅失败: %w", err)
-			}
-		}
-	}
-	if err := session.SubscribeSpec(ctx, spec); err != nil {
-		return fmt.Errorf("向 Broker 订阅主题失败: %w", err)
-	}
-	return nil
+	return m.syncSavedSubscriptions(ctx, connectionID)
 }
 
-// RemoveSubscription unsubscribes a deleted topic filter from the live session if unused.
+// RemoveSubscription removes any topic filter no longer used by saved subscriptions.
 func (m *MQTT) RemoveSubscription(ctx context.Context, connectionID int64, topicFilter string) error {
 	if topicFilter == "" {
 		return nil
 	}
-	if topicFilter == "$SYS/#" && m.isSysMonitored(connectionID) {
-		return nil
+	return m.syncSavedSubscriptions(ctx, connectionID)
+}
+
+func (m *MQTT) syncSavedSubscriptions(ctx context.Context, connectionID int64) error {
+	m.mu.Lock()
+	var session *mqttclient.Session
+	if cur := m.sessions[connectionID]; cur != nil {
+		session = cur.session
 	}
-	session := m.activeSession(connectionID)
+	m.mu.Unlock()
 	if session == nil {
 		return nil
 	}
-	if m.hasSubscriptionFilter(ctx, connectionID, topicFilter) {
-		return nil
-	}
-	if err := session.Unsubscribe(ctx, topicFilter); err != nil {
-		return fmt.Errorf("向 Broker 取消订阅失败: %w", err)
-	}
-	return nil
+	return session.SyncSubscriptions(ctx)
 }
 
-func (m *MQTT) activeSession(connectionID int64) *mqttclient.Session {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cur := m.sessions[connectionID]
-	if cur == nil || cur.status != "connected" {
-		return nil
+func (m *MQTT) loadDesiredSubscriptions(ctx context.Context, connectionID int64) ([]mqttclient.SubscriptionSpec, error) {
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("read subscriptions: %w", err)
 	}
-	return cur.session
+	defer tx.Rollback()
+	subs, err := listSubscriptions(ctx, tx, connectionID)
+	if err != nil {
+		return nil, fmt.Errorf("read subscriptions: %w", err)
+	}
+	return desiredSubscriptionSpecs(subs, m.isSysMonitored(connectionID)), nil
 }
 
-func (m *MQTT) hasSubscriptionFilter(ctx context.Context, connectionID int64, filter string) bool {
-	if m.db == nil {
-		return false
+func desiredSubscriptionSpecs(subs []Subscription, monitorSys bool) []mqttclient.SubscriptionSpec {
+	specs := make([]mqttclient.SubscriptionSpec, 0, len(subs)+1)
+	for _, sub := range subs {
+		if !sub.Enabled {
+			continue
+		}
+		if sub.TopicFilter == "$SYS/#" {
+			monitorSys = false // Keep the explicit subscription's options.
+		}
+		specs = append(specs, toClientSubSpec(sub))
 	}
-	var count int
-	err := m.db.QueryRowContext(ctx, `
-		SELECT COUNT(1) FROM subscriptions WHERE connection_id = ? AND topic_filter = ? AND enabled = 1`,
-		connectionID, filter).Scan(&count)
-	return err == nil && count > 0
+	if monitorSys {
+		specs = append(specs, mqttclient.SubscriptionSpec{TopicFilter: "$SYS/#"})
+	}
+	return specs
 }
 
 func (m *MQTT) hasExplicitSysSubscription(ctx context.Context, connectionID int64, topic string) bool {

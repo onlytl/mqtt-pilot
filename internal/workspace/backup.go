@@ -71,8 +71,10 @@ type RestoreResult struct {
 
 // BackupHooks provides OS folder opening, session tear-down before replace-restore, and UI update notifications.
 type BackupHooks struct {
-	OpenPath        func(path string) error
-	OnBeforeReplace func()
+	OpenPath func(path string) error
+	// OnBeforeReplace may return a function that releases a lifecycle hold
+	// after the restore completes or fails.
+	OnBeforeReplace func() func()
 	OnUpdated       func(overview BackupOverview)
 	OnBackupCreated func(rec BackupRecord)
 }
@@ -712,12 +714,20 @@ func (b *Backup) RestoreWithPassword(ctx context.Context, backupID string, mode 
 	var overview BackupOverview
 	if replaceMode {
 		preRec, ov, created, preErr := b.createBackupLocked(ctx, "pre-restore", "", false, true)
-		if preErr == nil && created {
+		if preErr != nil {
+			return RestoreResult{}, fmt.Errorf("创建恢复前保护备份失败: %w", preErr)
+		}
+		if created {
+			if preRec.ID == "" {
+				return RestoreResult{}, errors.New("未找到恢复前保护备份，已取消覆盖恢复")
+			}
 			preRestoreID = preRec.ID
 			overview = ov
 		}
 		if b.hooks.OnBeforeReplace != nil {
-			b.hooks.OnBeforeReplace()
+			if release := b.hooks.OnBeforeReplace(); release != nil {
+				defer release()
+			}
 		}
 	}
 
@@ -743,7 +753,8 @@ func (b *Backup) RestoreWithPassword(ctx context.Context, backupID string, mode 
 		}
 	}
 
-	imported, err := importWorkspaceBundleTx(ctx, tx, importBundle)
+	connMap := make(map[int64]int64, len(importBundle.Connections))
+	imported, err := importWorkspaceBundleTx(ctx, tx, importBundle, connMap)
 	if err != nil {
 		return RestoreResult{}, err
 	}
@@ -762,8 +773,46 @@ func (b *Backup) RestoreWithPassword(ctx context.Context, backupID string, mode 
 	return RestoreResult{
 		ImportResult:       imported,
 		PreRestoreBackupID: preRestoreID,
-		ClientDataJSON:     clientDataJSON,
+		ClientDataJSON:     remapRestoredClientData(clientDataJSON, connMap),
 	}, nil
+}
+
+// remapRestoredClientData translates connection-scoped rules through the
+// import's ID map. Only explicitly global rules may keep a null connection ID.
+func remapRestoredClientData(raw string, connMap map[int64]int64) string {
+	var data map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &data) != nil || data == nil {
+		return raw
+	}
+	var rules []json.RawMessage
+	if json.Unmarshal(data["automationRules"], &rules) != nil || rules == nil {
+		return raw
+	}
+	mapped := make([]json.RawMessage, 0, len(rules))
+	for _, item := range rules {
+		var rule map[string]json.RawMessage
+		if json.Unmarshal(item, &rule) != nil || rule == nil {
+			continue
+		}
+		scope, ok := rule["connectionId"]
+		if !ok {
+			continue
+		}
+		if string(scope) == "null" {
+			mapped = append(mapped, item)
+			continue
+		}
+		var oldID int64
+		if json.Unmarshal(scope, &oldID) != nil || oldID <= 0 || connMap[oldID] <= 0 {
+			continue
+		}
+		rule["connectionId"], _ = json.Marshal(connMap[oldID])
+		encoded, _ := json.Marshal(rule)
+		mapped = append(mapped, encoded)
+	}
+	data["automationRules"], _ = json.Marshal(mapped)
+	encoded, _ := json.Marshal(data)
+	return string(encoded)
 }
 
 // Delete deletes a stored backup snapshot by ID and returns the refreshed overview.

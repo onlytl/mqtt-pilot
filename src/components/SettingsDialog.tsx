@@ -187,7 +187,7 @@ interface SettingsDialogProps {
   onWorkspaceImported: () => void;
   onMessagesPruned?: (connectionId: number) => void;
   getClientBackupData?: () => string;
-  onRestoreClientData?: (rawClientJSON: string) => void;
+  onRestoreClientData?: (rawClientJSON: string | undefined, mode: "replace" | "merge") => void;
   onClose: () => void;
 }
 
@@ -566,7 +566,7 @@ export default function SettingsDialog({
         showToast({
           body: t(
             mode === "replace"
-              ? "settings.backup.restoreSuccessReplace"
+              ? "settings.backup.restoreSuccessReplaceNoSnapshot"
               : "settings.backup.restoreSuccessMerge",
             {
               connections: res.connections,
@@ -580,9 +580,7 @@ export default function SettingsDialog({
       }
 
       const res = await Backup.restoreWithPassword(backupId, mode, localDecryptPwd);
-      if (res.clientDataJson) {
-        onRestoreClientData?.(res.clientDataJson);
-      }
+      onRestoreClientData?.(res.clientDataJson, mode);
       onWorkspaceImported();
       setConfirmRestoreId(null);
       setLocalDecryptPwd("");
@@ -592,7 +590,9 @@ export default function SettingsDialog({
       showToast({
         body: t(
           mode === "replace"
-            ? "settings.backup.restoreSuccessReplace"
+            ? (res.preRestoreBackupId
+              ? "settings.backup.restoreSuccessReplace"
+              : "settings.backup.restoreSuccessReplaceNoSnapshot")
             : "settings.backup.restoreSuccessMerge",
           {
             connections: res.connections,
@@ -831,9 +831,7 @@ export default function SettingsDialog({
     interactiveCloudOpRef.current = true;
     try {
       const res = await CloudSync.restoreRemoteWithPassword(item.key, mode, remoteDecryptPwd);
-      if (res.clientDataJson) {
-        onRestoreClientData?.(res.clientDataJson);
-      }
+      onRestoreClientData?.(res.clientDataJson, mode);
       onWorkspaceImported();
       setConfirmCloudRestoreKey(null);
       setRemoteDecryptPwd("");
@@ -843,7 +841,9 @@ export default function SettingsDialog({
       showToast({
         body: t(
           mode === "replace"
-            ? "settings.backup.restoreSuccessReplace"
+            ? (res.preRestoreBackupId
+              ? "settings.backup.restoreSuccessReplace"
+              : "settings.backup.restoreSuccessReplaceNoSnapshot")
             : "settings.backup.restoreSuccessMerge",
           {
             connections: res.connections,
