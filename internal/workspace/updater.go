@@ -129,6 +129,23 @@ func NewUpdater(repo, fallbackVersion string, hooks *UpdaterHooks) *Updater {
 	}
 }
 
+// setHTTPClient replaces the outbound HTTP client used for GitHub update checks (unexported so mygo.Bind ignores it).
+func (u *Updater) setHTTPClient(client *http.Client) {
+	if client == nil {
+		return
+	}
+	u.mu.Lock()
+	u.httpClient = client
+	u.mu.Unlock()
+}
+
+func (u *Updater) currentHTTPClient() *http.Client {
+	u.mu.Lock()
+	client := u.httpClient
+	u.mu.Unlock()
+	return client
+}
+
 // CurrentVersion returns the running application version without a leading "v".
 func (u *Updater) CurrentVersion(_ context.Context) string {
 	return u.currentVersion()
@@ -214,7 +231,7 @@ func (u *Updater) checkGitHubRelease(ctx context.Context, current string) (Updat
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "mqtt-pilot/"+current)
 
-	resp, err := u.httpClient.Do(req)
+	resp, err := u.currentHTTPClient().Do(req)
 	if err != nil {
 		return UpdateInfo{}, fmt.Errorf("检查更新失败: %w", err)
 	}

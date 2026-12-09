@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,7 @@ func TestConnectionTreePersistsAndPreservesFolderContents(t *testing.T) {
 		t.Fatalf("unexpected folder snapshot: %+v", catalog.Folders)
 	}
 	connection.FolderID = parent.ID
-	if len(catalog.Connections) != 1 || catalog.Connections[0] != connection {
+	if len(catalog.Connections) != 1 || !reflect.DeepEqual(catalog.Connections[0], connection) {
 		t.Fatalf("connection was not moved and preserved: %+v", catalog.Connections)
 	}
 
@@ -104,7 +105,7 @@ func TestConnectionTreePersistsAndPreservesFolderContents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Connections) != 1 || catalog.Connections[0] != connection {
+	if len(catalog.Connections) != 1 || !reflect.DeepEqual(catalog.Connections[0], connection) {
 		t.Fatalf("connection edit or root move did not persist: %+v", catalog.Connections)
 	}
 	if err := service.DeleteConnection(ctx, connection.ID); err != nil {
@@ -287,7 +288,7 @@ func TestConnectionsSessionAndWillPersistenceAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Connections) != 1 || catalog.Connections[0] != saved {
+	if len(catalog.Connections) != 1 || !reflect.DeepEqual(catalog.Connections[0], saved) {
 		t.Fatalf("listed connection did not match saved LWT profile: %+v", catalog.Connections)
 	}
 }

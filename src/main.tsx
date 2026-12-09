@@ -41,14 +41,23 @@ function ThemedWorkspace() {
     });
   }
 
-  // Apply global font variables, animation toggle, and document language.
+  // Apply global font variables, density, animation toggle, and document language.
   useEffect(() => {
     const docEl = document.documentElement;
     docEl.dataset.animations = settings.animationsEnabled ? "on" : "off";
+    docEl.dataset.density = settings.uiDensity;
     docEl.style.setProperty("--app-ui-font", resolveUiFontCss(settings.uiFont));
     docEl.style.setProperty("--app-message-font", resolveMessageFontCss(settings.messageFont));
+    docEl.style.setProperty("--app-message-font-size", `${settings.messageFontSize}px`);
     docEl.lang = settings.language;
-  }, [settings.animationsEnabled, settings.uiFont, settings.messageFont, settings.language]);
+  }, [
+    settings.animationsEnabled,
+    settings.uiDensity,
+    settings.uiFont,
+    settings.messageFont,
+    settings.messageFontSize,
+    settings.language,
+  ]);
 
   // Sync browser favicon and native desktop window/Dock icon when appIconColor changes.
   useEffect(() => {

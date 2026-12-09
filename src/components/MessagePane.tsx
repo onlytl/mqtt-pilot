@@ -34,6 +34,7 @@ import {
   Radio,
   Search,
   Send,
+  Stethoscope,
   Timer,
   Trash2,
   X,
@@ -63,7 +64,11 @@ import {
   getFolderPath,
   matchesTopicFilter,
 } from "../lib/mqttTopic";
-import type { DefaultMessageDisplay } from "../lib/settings";
+import type {
+  DefaultMessageDisplay,
+  PublishShortcutMode,
+  TimestampFormat,
+} from "../lib/settings";
 import type {
   AutomationLogEntry,
   AutomationRule,
@@ -73,6 +78,7 @@ import { useAppToast } from "../lib/toast";
 import { normalizeTopicColor, resolveMessageTopicColor } from "../lib/topicColors";
 import type { TreeReorderPlan } from "../lib/treeOrder";
 import type {
+  ConnectionDiagnosticEvent,
   ConnectionStatus,
   MessageDirectionFilter,
   MessageSearchMode,
@@ -97,6 +103,7 @@ import type { ExplorerSelection } from "./ExplorerTree";
 import { AutomationPanel } from "./AutomationPanel";
 import { BrokerSysPanel } from "./BrokerSysPanel";
 import type { CodecDialogTab } from "./CodecManagerDialog";
+import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
 import { MessageChartPanel } from "./MessageChartPanel";
 import { PublishPanel } from "./PublishPanel";
@@ -132,6 +139,10 @@ interface MessagePaneProps {
   onClearSysEntries: () => void;
   onDismissSysError: () => void;
   defaultMessageDisplay: DefaultMessageDisplay;
+  timestampFormat?: TimestampFormat;
+  longPayloadThreshold?: number;
+  jsonIndent?: 2 | 4;
+  publishShortcutMode?: PublishShortcutMode;
   publishOpen: boolean;
   onTogglePublish: (open: boolean) => void;
   publishPanel: ResizableRegion;
@@ -182,6 +193,8 @@ interface MessagePaneProps {
   codecVersion?: number;
   onOpenCodecManager?: (tab?: CodecDialogTab) => void;
   focusSearchSignal?: number;
+  diagnosticEvents?: ConnectionDiagnosticEvent[];
+  onClearDiagnostics?: () => void;
 }
 
 export function MessagePane({
@@ -208,6 +221,10 @@ export function MessagePane({
   onClearSysEntries,
   onDismissSysError,
   defaultMessageDisplay,
+  timestampFormat = "full",
+  longPayloadThreshold = 12000,
+  jsonIndent = 2,
+  publishShortcutMode = "ctrlEnter",
   publishOpen,
   onTogglePublish,
   publishPanel,
@@ -249,6 +266,8 @@ export function MessagePane({
   codecVersion = 0,
   onOpenCodecManager,
   focusSearchSignal = 0,
+  diagnosticEvents = [],
+  onClearDiagnostics,
 }: MessagePaneProps) {
   const { t, locale } = useI18n();
   const showToast = useAppToast();
@@ -338,6 +357,8 @@ export function MessagePane({
   const [sysPanelExpanded, setSysPanelExpanded] = useState(false);
   const [automationOpen, setAutomationOpen] = useState(false);
   const [automationExpanded, setAutomationExpanded] = useState(false);
+  const [diagPanelOpen, setDiagPanelOpen] = useState(false);
+  const [diagPanelExpanded, setDiagPanelExpanded] = useState(false);
   const [clockTick, setClockTick] = useState(0);
   const [streamMenuTarget, setStreamMenuTarget] = useState<{
     messageId: string | null;
@@ -374,6 +395,8 @@ export function MessagePane({
     setSysPanelExpanded(false);
     setAutomationOpen(false);
     setAutomationExpanded(false);
+    setDiagPanelOpen(false);
+    setDiagPanelExpanded(false);
   }, [connection?.id]);
 
   const handleToggleChartPanel = useCallback((open: boolean) => {
@@ -383,6 +406,8 @@ export function MessagePane({
       setSysPanelExpanded(false);
       setAutomationOpen(false);
       setAutomationExpanded(false);
+      setDiagPanelOpen(false);
+      setDiagPanelExpanded(false);
     } else {
       setChartExpanded(false);
     }
@@ -395,6 +420,8 @@ export function MessagePane({
       setChartExpanded(false);
       setAutomationOpen(false);
       setAutomationExpanded(false);
+      setDiagPanelOpen(false);
+      setDiagPanelExpanded(false);
     } else {
       setSysPanelExpanded(false);
     }
@@ -407,10 +434,34 @@ export function MessagePane({
       setChartExpanded(false);
       setSysPanelOpen(false);
       setSysPanelExpanded(false);
+      setDiagPanelOpen(false);
+      setDiagPanelExpanded(false);
     } else {
       setAutomationExpanded(false);
     }
   }, []);
+
+  const handleToggleDiagPanel = useCallback((open: boolean) => {
+    setDiagPanelOpen(open);
+    if (open) {
+      setChartOpen(false);
+      setChartExpanded(false);
+      setSysPanelOpen(false);
+      setSysPanelExpanded(false);
+      setAutomationOpen(false);
+      setAutomationExpanded(false);
+    } else {
+      setDiagPanelExpanded(false);
+    }
+  }, []);
+
+  const diagErrorCount = useMemo(
+    () =>
+      diagnosticEvents.filter(
+        (ev) => ev.level === "error" || ev.stage === "error",
+      ).length,
+    [diagnosticEvents],
+  );
 
   const activeConnectionRulesCount = useMemo(() => {
     if (!connection) return 0;
@@ -724,6 +775,9 @@ export function MessagePane({
           payloadFormat={payloadFormat}
           codecConfig={codecConfig}
           codecVersion={codecVersion}
+          timestampFormat={timestampFormat}
+          longPayloadThreshold={longPayloadThreshold}
+          jsonIndent={jsonIndent}
           isCollapsed={isCollapsed}
           isLongExpanded={isLongExpanded}
           isCopied={copiedId === msg.id}
@@ -761,6 +815,9 @@ export function MessagePane({
       payloadFormat,
       codecConfig,
       codecVersion,
+      timestampFormat,
+      longPayloadThreshold,
+      jsonIndent,
       copiedId,
       handleToggleCollapseOne,
       handleToggleLongExpand,
@@ -846,7 +903,7 @@ export function MessagePane({
           onClick: () =>
             handleCopyPayload(
               targetMsg.id,
-              formatMessageForCopy(targetMsg, payloadFormat, codecConfig, codecVersion),
+              formatMessageForCopy(targetMsg, payloadFormat, codecConfig, codecVersion, jsonIndent),
             ),
         },
         {
@@ -1381,6 +1438,19 @@ export function MessagePane({
             tooltip={t("chart.toggleTooltip")}
           />
 
+          <div className="diag-toolbar-btn-wrap">
+            <ToggleButton
+              label={t("diag.title")}
+              icon={<Stethoscope size={14} strokeWidth={1.7} aria-hidden="true" />}
+              size="sm"
+              isIconOnly
+              isPressed={diagPanelOpen}
+              onPressedChange={handleToggleDiagPanel}
+              tooltip={t("diag.toolbarTooltip")}
+            />
+            {diagErrorCount > 0 ? <span className="diag-toolbar-error-dot" aria-hidden="true" /> : null}
+          </div>
+
           <ToggleButton
             label={publishOpen ? t("messages.hidePublish") : t("messages.openPublish")}
             icon={<Send size={14} strokeWidth={1.7} aria-hidden="true" />}
@@ -1516,16 +1586,39 @@ export function MessagePane({
         />
       ) : null}
 
+      {diagPanelOpen ? (
+        <DiagnosticsPanel
+          connection={{
+            id: connection.id,
+            name: connection.name,
+            brokerUrl: connection.brokerUrl,
+            port: connection.port,
+            protocolVersion: connection.protocolVersion,
+            clientId: connection.clientId,
+            tlsEnabled: connection.tlsEnabled,
+            tlsInsecureSkipVerify: connection.tlsInsecureSkipVerify,
+          }}
+          events={diagnosticEvents}
+          isExpanded={diagPanelExpanded}
+          onClear={() => onClearDiagnostics?.()}
+          onToggleExpanded={() => setDiagPanelExpanded((v) => !v)}
+          onClose={() => handleToggleDiagPanel(false)}
+        />
+      ) : null}
+
       {/* Middle Message Stream OR Real-Time Topic Tree */}
       {!(chartOpen && chartExpanded) &&
       !(sysPanelOpen && sysPanelExpanded) &&
-      !(automationOpen && automationExpanded) ? (
+      !(automationOpen && automationExpanded) &&
+      !(diagPanelOpen && diagPanelExpanded) ? (
         messageViewMode === "tree" ? (
           <TopicTreeView
             messages={filteredMessages}
             payloadFormat={payloadFormat}
             codecConfig={codecConfig}
             codecVersion={codecVersion}
+            timestampFormat={timestampFormat}
+            jsonIndent={jsonIndent}
             isConnected={isConnected}
             onFillPublish={onFillPublish}
             onClearRetained={onClearRetained}
@@ -1701,6 +1794,8 @@ export function MessagePane({
               onProtoSelectionChange={(patch) => onPublishDraftChange(patch)}
               onOpenCodecManager={onOpenCodecManager}
               onPropertiesChange={(properties) => onPublishDraftChange({ properties })}
+              publishShortcutMode={publishShortcutMode}
+              jsonIndent={jsonIndent}
               onClear={onClearPublish}
               onPublish={onPublish}
             />

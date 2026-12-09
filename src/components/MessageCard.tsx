@@ -35,6 +35,7 @@ import {
   formatTimestamp,
   getMessageByteLength,
 } from "../lib/mqttTopic";
+import type { TimestampFormat } from "../lib/settings";
 import type { TopicColor } from "../lib/topicColors";
 import type { BinaryCodecKind, MqttMessage, MqttMessageProperties, PayloadFormat } from "../lib/types";
 
@@ -74,8 +75,10 @@ function getFormattedPayload(
   allowFullPayload: boolean,
   codecConfig?: PayloadCodecConfig,
   codecVersion = 0,
+  longPayloadThreshold = PREVIEW_RAW_CHAR_LIMIT,
+  jsonIndent: 2 | 4 = 2,
 ): CachedDisplay {
-  const key = `${msg.id}|${msg.timestampMs}|${msg.payloadBase64 ? 1 : 0}|${format}|${allowFullPayload ? "1" : "0"}|v${codecVersion}`;
+  const key = `${msg.id}|${msg.timestampMs}|${msg.payloadBase64 ? 1 : 0}|${format}|${allowFullPayload ? "1" : "0"}|v${codecVersion}|t${longPayloadThreshold}|i${jsonIndent}`;
   const hit = displayCache.get(key);
   if (hit) return hit;
 
@@ -97,12 +100,12 @@ function getFormattedPayload(
     !allowFullPayload &&
     !hasBinding &&
     (format === "json" || format === "plaintext" || format === "base64" || format === "hex") &&
-    msg.payload.length > PREVIEW_RAW_CHAR_LIMIT &&
+    msg.payload.length > longPayloadThreshold &&
     !msg.payloadBase64;
 
   if (skipHugeOptimize) {
-    // Skip expensive JSON.parse / full encoding on >12 KB payloads until explicitly expanded.
-    const head = msg.payload.slice(0, HUGE_PREVIEW_SLICE_CHARS);
+    // Skip expensive JSON.parse / full encoding on large payloads until explicitly expanded.
+    const head = msg.payload.slice(0, Math.min(HUGE_PREVIEW_SLICE_CHARS, longPayloadThreshold));
     isTruncated = true;
     isLong = true;
 
@@ -123,7 +126,7 @@ function getFormattedPayload(
       text = text.slice(0, PREVIEW_SINGLE_LINE_CHAR_LIMIT);
     }
   } else {
-    const decoded = decodeMessagePayload(msg, format, codecConfig, msg.connectionId);
+    const decoded = decodeMessagePayload(msg, format, codecConfig, msg.connectionId, jsonIndent);
     const fullText = decoded.text;
     isJsonValid = decoded.isJsonValid;
     isBinaryFormat = decoded.isBinaryFormat;
@@ -187,8 +190,17 @@ export function formatMessageForCopy(
   format: PayloadFormat,
   codecConfig?: PayloadCodecConfig,
   codecVersion = 0,
+  jsonIndent: 2 | 4 = 2,
 ): string {
-  return getFormattedPayload(msg, format, true, codecConfig, codecVersion).text;
+  return getFormattedPayload(
+    msg,
+    format,
+    true,
+    codecConfig,
+    codecVersion,
+    PREVIEW_RAW_CHAR_LIMIT,
+    jsonIndent,
+  ).text;
 }
 
 interface MessageCardProps {
@@ -196,6 +208,9 @@ interface MessageCardProps {
   payloadFormat: PayloadFormat;
   codecConfig?: PayloadCodecConfig;
   codecVersion?: number;
+  timestampFormat?: TimestampFormat;
+  longPayloadThreshold?: number;
+  jsonIndent?: 2 | 4;
   topicColor?: TopicColor;
   isCollapsed: boolean;
   isLongExpanded: boolean;
@@ -223,6 +238,9 @@ export const MessageCard = memo(function MessageCard({
   payloadFormat,
   codecConfig,
   codecVersion = 0,
+  timestampFormat = "full",
+  longPayloadThreshold = PREVIEW_RAW_CHAR_LIMIT,
+  jsonIndent = 2,
   topicColor,
   isCollapsed,
   isLongExpanded,
@@ -239,7 +257,7 @@ export const MessageCard = memo(function MessageCard({
   onFillPublish,
   onReplyToMessage,
 }: MessageCardProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isReceived = msg.direction === "received";
   const [showRawWithDiff, setShowRawWithDiff] = useState(false);
 
@@ -249,10 +267,13 @@ export const MessageCard = memo(function MessageCard({
     () => formatByteCount(getMessageByteLength(msg)),
     [msg],
   );
-  const timeLabel = useMemo(() => formatTimestamp(msg.timestampMs), [msg.timestampMs]);
+  const timeLabel = useMemo(
+    () => formatTimestamp(msg.timestampMs, timestampFormat, locale),
+    [msg.timestampMs, timestampFormat, locale],
+  );
   const baselineTimeLabel = useMemo(
-    () => (diffBaseline ? formatTimestamp(diffBaseline.timestampMs) : ""),
-    [diffBaseline],
+    () => (diffBaseline ? formatTimestamp(diffBaseline.timestampMs, timestampFormat, locale) : ""),
+    [diffBaseline, timestampFormat, locale],
   );
   const inlinePreview = useMemo(
     () => (isCollapsed ? extractInlinePreview(msg.payload, 140) : ""),
@@ -263,7 +284,15 @@ export const MessageCard = memo(function MessageCard({
   const showPayloadBody = !isCollapsed && (!diffVisible || showRawWithDiff);
 
   const display = showPayloadBody
-    ? getFormattedPayload(msg, payloadFormat, isLongExpanded, codecConfig, codecVersion)
+    ? getFormattedPayload(
+        msg,
+        payloadFormat,
+        isLongExpanded,
+        codecConfig,
+        codecVersion,
+        longPayloadThreshold,
+        jsonIndent,
+      )
     : null;
 
   const diffResult = useMemo(() => {
@@ -442,6 +471,25 @@ export const MessageCard = memo(function MessageCard({
       {!isCollapsed && propsCount > 0 && msg.properties ? (
         <div className="message-props-box">
           <div className="message-props-chips">
+            {msg.properties.contentType ? (
+              <span className="message-props-chip">
+                <span className="message-props-k">{t("props.contentType")}:</span>
+                <code className="message-props-v">{msg.properties.contentType}</code>
+              </span>
+            ) : null}
+
+            {msg.properties.payloadFormatIndicator === 0 ||
+            msg.properties.payloadFormatIndicator === 1 ? (
+              <span className="message-props-chip">
+                <span className="message-props-k">{t("props.payloadFormat")}:</span>
+                <code className="message-props-v">
+                  {msg.properties.payloadFormatIndicator === 1
+                    ? t("props.payloadFormatChip1")
+                    : t("props.payloadFormatChip0")}
+                </code>
+              </span>
+            ) : null}
+
             {msg.properties.responseTopic ? (
               <span className="message-props-chip">
                 <span className="message-props-k">{t("props.responseTopic")}:</span>

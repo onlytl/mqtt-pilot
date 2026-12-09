@@ -105,15 +105,18 @@ export function getFolderPath(folderId: number, folders: TopicFolder[]): string[
   return path;
 }
 
-/** Parses JSON payloads into 2-space formatted text, preserving invalid inputs unchanged. */
-export function formatJsonPayload(raw: string): { valid: boolean; formatted: string } {
+/** Parses JSON payloads into 2-space or 4-space formatted text, preserving invalid inputs unchanged. */
+export function formatJsonPayload(
+  raw: string,
+  indent: 2 | 4 = 2,
+): { valid: boolean; formatted: string } {
   const trimmed = raw.trim();
   if (!trimmed) {
     return { valid: false, formatted: raw };
   }
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    return { valid: true, formatted: JSON.stringify(parsed, null, 2) };
+    return { valid: true, formatted: JSON.stringify(parsed, null, indent) };
   } catch {
     return { valid: false, formatted: raw };
   }
@@ -212,15 +215,38 @@ export function encodePayloadHex(text: string): string {
   return encodeBytesToHex(utf8Encoder.encode(text));
 }
 
-/** Formats epoch milliseconds as local `YYYY-MM-DD HH:mm:ss`. */
-export function formatTimestamp(ms: number): string {
+/** Formats epoch milliseconds in full date-time (`YYYY-MM-DD HH:mm:ss`), compact `HH:mm:ss.SSS`, or relative form. */
+export function formatTimestamp(
+  ms: number,
+  format: "full" | "timeMs" | "relative" = "full",
+  locale: "zh-CN" | "en-US" = "zh-CN",
+  nowMs: number = Date.now(),
+): string {
   const date = new Date(ms);
-  const yyyy = date.getFullYear();
-  const mo = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   const ss = String(date.getSeconds()).padStart(2, "0");
+
+  if (format === "timeMs") {
+    const sss = String(date.getMilliseconds()).padStart(3, "0");
+    return `${hh}:${mm}:${ss}.${sss}`;
+  }
+
+  if (format === "relative") {
+    const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+    if (diffSec < 5) return locale === "zh-CN" ? "刚刚" : "just now";
+    if (diffSec < 60) return locale === "zh-CN" ? `${diffSec}秒前` : `${diffSec}s ago`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return locale === "zh-CN" ? `${diffMin}分钟前` : `${diffMin}m ago`;
+    const diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return locale === "zh-CN" ? `${diffHour}小时前` : `${diffHour}h ago`;
+    const diffDay = Math.floor(diffHour / 24);
+    if (diffDay < 7) return locale === "zh-CN" ? `${diffDay}天前` : `${diffDay}d ago`;
+  }
+
+  const yyyy = date.getFullYear();
+  const mo = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
   return `${yyyy}-${mo}-${dd} ${hh}:${mm}:${ss}`;
 }
 
@@ -235,8 +261,8 @@ export function isConcretePublishTopic(filter: string): boolean {
   return stripped.length > 0 && !stripped.includes("+") && !stripped.includes("#");
 }
 
-/** Generates a default MQTT Client ID in the `mqtt-pilot-<8-char>` format. */
-export function generateDefaultClientId(): string {
+/** Generates a default MQTT Client ID with the given prefix (default `mqtt-pilot-`) + 8 chars. */
+export function generateDefaultClientId(prefix = "mqtt-pilot-"): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   let suffix = "";
   if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
@@ -250,7 +276,8 @@ export function generateDefaultClientId(): string {
       suffix += chars[Math.floor(Math.random() * chars.length)];
     }
   }
-  return `mqtt-pilot-${suffix}`;
+  const cleanPrefix = prefix.trim() || "mqtt-pilot-";
+  return `${cleanPrefix}${suffix}`;
 }
 
 /** Supported MQTT transport protocols for Broker connections. */

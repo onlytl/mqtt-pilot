@@ -387,3 +387,119 @@ func TestBinaryPayloadLosslessRoundTrip(t *testing.T) {
 		t.Fatal("expected invalid PayloadBase64 to return an error")
 	}
 }
+
+func TestMigration00012RoundTripAndDiagnostics(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "m0012.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	connSvc := NewConnections(db)
+	conn, err := connSvc.SaveConnection(ctx, Connection{
+		Name:                  "GW Auth + MQTT5",
+		BrokerURL:             "wss://gw.example.com/mqtt",
+		Port:                  8443,
+		ProtocolVersion:       "5.0",
+		TLSInsecureSkipVerify: true,
+		ReceiveMaximum:        64,
+		ConnectUserProperties: []UserProperty{
+			{Key: "env", Value: "staging"},
+			{Key: " ", Value: "skip"},
+		},
+		WSHeaders: []UserProperty{
+			{Key: "Authorization", Value: "Bearer secret"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !conn.TLSInsecureSkipVerify || conn.ReceiveMaximum != 64 ||
+		len(conn.ConnectUserProperties) != 1 || conn.ConnectUserProperties[0].Key != "env" ||
+		len(conn.WSHeaders) != 1 || conn.WSHeaders[0].Key != "Authorization" {
+		t.Fatalf("unexpected saved connection MQTT5/TLS/WS fields: %+v", conn)
+	}
+
+	subSvc := NewSubscriptions(db)
+	sub, err := subSvc.SaveSubscription(ctx, Subscription{
+		ConnectionID:      conn.ID,
+		TopicFilter:       "devices/+/telemetry",
+		QoS:               1,
+		NoLocal:           true,
+		RetainAsPublished: true,
+		RetainHandling:    2,
+		Enabled:           true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sub.NoLocal || !sub.RetainAsPublished || sub.RetainHandling != 2 {
+		t.Fatalf("unexpected saved subscription MQTT5 flags: %+v", sub)
+	}
+
+	var diagStream []ConnectionDiagEvent
+	rt := NewMQTTWithHandlers(db, nil, nil, nil, func(ev ConnectionDiagEvent) {
+		diagStream = append(diagStream, ev)
+	})
+	rt.mu.Lock()
+	rt.sessions[conn.ID] = &managedSession{gen: 1, status: "connected"}
+	rt.mu.Unlock()
+
+	pfi := byte(1)
+	rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+		Topic:       "devices/node1/telemetry",
+		Payload:     []byte(`{"ok":true}`),
+		QoS:         1,
+		TimestampMs: time.Now().UnixMilli(),
+		Properties: &mqttclient.MessageProperties{
+			PayloadFormatIndicator: &pfi,
+			ContentType:            "application/json",
+		},
+	})
+	msgs, err := rt.ListMessages(ctx, conn.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Properties == nil ||
+		msgs[0].Properties.ContentType != "application/json" ||
+		msgs[0].Properties.PayloadFormatIndicator == nil ||
+		*msgs[0].Properties.PayloadFormatIndicator != 1 {
+		t.Fatalf("unexpected persisted ContentType/PayloadFormatIndicator: %+v", msgs)
+	}
+
+	code := 0
+	for i := range maxDiagEventsPerConn + 5 {
+		rt.recordDiagnostic(conn.ID, mqttclient.DiagnosticEvent{
+			Stage:      "connack",
+			Level:      "success",
+			Summary:    "CONNACK received",
+			ReasonCode: &code,
+			ReasonName: mqttclient.MQTT5ReasonCodeName(byte(code)),
+			Detail:     string(rune('A' + (i % 26))),
+		})
+	}
+	if len(diagStream) != maxDiagEventsPerConn+5 {
+		t.Fatalf("expected %d streamed diag events, got %d", maxDiagEventsPerConn+5, len(diagStream))
+	}
+	listed, err := rt.ListDiagnostics(ctx, conn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != maxDiagEventsPerConn {
+		t.Fatalf("expected ring buffer cap %d, got %d", maxDiagEventsPerConn, len(listed))
+	}
+	if listed[0].ID != 6 {
+		t.Fatalf("expected oldest trimmed ID=6, got %d", listed[0].ID)
+	}
+	if err := rt.ClearDiagnostics(ctx, conn.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterClear, err := rt.ListDiagnostics(ctx, conn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterClear) != 0 {
+		t.Fatalf("expected empty diagnostics after ClearDiagnostics, got %d", len(afterClear))
+	}
+}

@@ -3,6 +3,8 @@ import { json, jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
 import CodeMirror, { EditorView } from "@uiw/react-codemirror";
 
+import type { PublishShortcutMode } from "../lib/settings";
+
 // Reuse the extensions so editing the payload does not recreate editor configuration.
 const extensions = [
   json(),
@@ -16,6 +18,7 @@ interface JsonPayloadEditorProps {
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
+  shortcutMode?: PublishShortcutMode;
   readOnly?: boolean;
 }
 
@@ -24,6 +27,7 @@ export function JsonPayloadEditor({
   value,
   onChange,
   onSubmit,
+  shortcutMode = "ctrlEnter",
   readOnly = false,
 }: JsonPayloadEditorProps) {
   const { mode } = useTheme();
@@ -32,7 +36,12 @@ export function JsonPayloadEditor({
     <div
       className="json-editor-host"
       onKeyDownCapture={(event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && onSubmit) {
+        if (!onSubmit || event.key !== "Enter") return;
+        const shouldSend =
+          shortcutMode === "enter"
+            ? !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+            : event.ctrlKey || event.metaKey;
+        if (shouldSend || ((event.ctrlKey || event.metaKey) && event.key === "Enter")) {
           event.preventDefault();
           event.stopPropagation();
           onSubmit();

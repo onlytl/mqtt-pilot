@@ -12,6 +12,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import {
   ArrowUpCircle,
   Bell,
+  Bug,
   Check,
   ChevronDown,
   ChevronRight,
@@ -25,6 +26,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Globe,
   HardDrive,
   Info,
   Palette,
@@ -50,8 +52,12 @@ import { SUPPORTED_LOCALES, useI18n, type AppLocale } from "../lib/i18n";
 import { saveTextFileWithPicker } from "../lib/messageExport";
 import { formatTimestamp } from "../lib/mqttTopic";
 import {
+  buildGitHubIssueUrl,
   FALLBACK_MESSAGE_FONTS,
   FALLBACK_UI_FONTS,
+  formatStorageBytes,
+  formatSupportInfoText,
+  parseRuntimeEnvironment,
   resolveMessageFontCss,
   resolveUiFontCss,
   type Appearance,
@@ -59,7 +65,10 @@ import {
   type DefaultMessageDisplay,
   type NotificationLevel,
   type NotificationPosition,
+  type PublishShortcutMode,
   type SubscriptionDisplayMode,
+  type TimestampFormat,
+  type UiDensity,
 } from "../lib/settings";
 import { useAppToast } from "../lib/toast";
 import {
@@ -72,6 +81,9 @@ import {
   type BackupPolicy,
   type CloudBackupItem,
   type CloudSyncConfig,
+  type Connection,
+  type ProxyConfig,
+  type StorageStats,
   type SupportInfo,
   type UpdateInfo,
 } from "../mygo";
@@ -79,13 +91,16 @@ import { AppIcon } from "./AppIcon";
 
 export type { Appearance } from "../lib/settings";
 
-const GITHUB_RELEASES_URL = "https://github.com/onlytl/mqtt-pilot/releases";
+const GITHUB_REPO_URL = "https://github.com/onlytl/mqtt-pilot";
+const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 
 const DEFAULT_BACKUP_POLICY: BackupPolicy = {
   autoEnabled: true,
   intervalMinutes: 1440,
   maxCount: 20,
   maxTotalSizeMB: 50,
+  encryptionEnabled: false,
+  encryptionPassword: "",
 };
 
 const DEFAULT_CLOUD_CONFIG: CloudSyncConfig = {
@@ -148,17 +163,19 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   return parts;
 }
 
-type SettingsSection = "appearance" | "features" | "data" | "cloud" | "about";
+type SettingsSection = "appearance" | "features" | "data" | "cloud" | "network" | "about";
 
 interface SettingsDialogProps {
   settings: AppSettings;
   appVersion: string;
   updateInfo: UpdateInfo | null;
   checkingUpdate: boolean;
+  connections?: Connection[];
   onCheckUpdate: () => void;
   onOpenUpdateDialog: () => void;
+  onResetSettings?: () => void;
   onSettingsChange: (patch: Partial<AppSettings>) => void;
-  onExportPreview?: () => string;
+  onExportPreview?: (sanitizeSecrets?: boolean) => string;
   onImportPreview?: (rawJSON: string) => {
     folders: number;
     connections: number;
@@ -168,6 +185,7 @@ interface SettingsDialogProps {
     publishTemplates?: number;
   };
   onWorkspaceImported: () => void;
+  onMessagesPruned?: (connectionId: number) => void;
   getClientBackupData?: () => string;
   onRestoreClientData?: (rawClientJSON: string) => void;
   onClose: () => void;
@@ -178,12 +196,15 @@ export default function SettingsDialog({
   appVersion,
   updateInfo,
   checkingUpdate,
+  connections = [],
   onCheckUpdate,
   onOpenUpdateDialog,
+  onResetSettings,
   onSettingsChange,
   onExportPreview,
   onImportPreview,
   onWorkspaceImported,
+  onMessagesPruned,
   getClientBackupData,
   onRestoreClientData,
   onClose,
@@ -199,9 +220,22 @@ export default function SettingsDialog({
     version: appVersion,
     os: typeof navigator !== "undefined" ? navigator.platform || "Web" : "Web",
     arch: "x64",
+    goVersion: "",
+    dbSizeBytes: 0,
+    schemaVersion: 0,
+    connectionCount: connections.length,
+    subscriptionCount: 0,
+    messageCount: 0,
+    templateCount: 0,
   });
+  const runtimeEnv = useMemo(() => parseRuntimeEnvironment(), []);
   const [copiedSupport, setCopiedSupport] = useState(false);
   const [dataBusy, setDataBusy] = useState(false);
+  const [sanitizeExport, setSanitizeExport] = useState(false);
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [pruneConnId, setPruneConnId] = useState<number>(0);
+  const [pruneAgeDays, setPruneAgeDays] = useState<number>(30);
+  const [pruneBusy, setPruneBusy] = useState(false);
   const [backupOverview, setBackupOverview] = useState<BackupOverview>(() => ({
     backupDir: "~/.mqtt-pilot/backups",
     policy: DEFAULT_BACKUP_POLICY,
@@ -212,6 +246,17 @@ export default function SettingsDialog({
   }));
   const [backupBusy, setBackupBusy] = useState(false);
   const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
+  const [backupPwdDraft, setBackupPwdDraft] = useState("");
+  const [showBackupPwd, setShowBackupPwd] = useState(false);
+  const [localDecryptPwd, setLocalDecryptPwd] = useState("");
+  const [remoteDecryptPwd, setRemoteDecryptPwd] = useState("");
+  const [proxyConfig, setProxyConfig] = useState<ProxyConfig>({
+    mode: "system",
+    proxyUrl: "",
+    noProxy: "",
+  });
+  const [proxyBusy, setProxyBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const previewPayloadsRef = useRef<Record<string, string>>({});
 
   const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(DEFAULT_CLOUD_CONFIG);
@@ -254,13 +299,17 @@ export default function SettingsDialog({
     );
   };
 
-  const handleOpenGitHubReleases = () => {
+  const handleOpenExternalLink = (targetUrl: string) => {
     if (hasRuntime) {
-      void Updater.openURL(GITHUB_RELEASES_URL);
+      void System.openExternalURL(targetUrl).catch(() => {
+        void Updater.openURL(targetUrl);
+      });
     } else {
-      window.open(GITHUB_RELEASES_URL, "_blank", "noopener,noreferrer");
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
     }
   };
+
+  const handleOpenGitHubReleases = () => handleOpenExternalLink(GITHUB_RELEASES_URL);
 
   useEffect(() => {
     if (!hasRuntime) return;
@@ -277,6 +326,18 @@ export default function SettingsDialog({
       },
       () => {},
     );
+    void System.getStorageStats().then(
+      (st) => {
+        if (active) setStorageStats(st);
+      },
+      () => {},
+    );
+    void System.getProxyConfig().then(
+      (cfg) => {
+        if (active) setProxyConfig(cfg);
+      },
+      () => {},
+    );
     return () => {
       active = false;
     };
@@ -287,7 +348,10 @@ export default function SettingsDialog({
     let active = true;
     void Backup.overview().then(
       (ov) => {
-        if (active) setBackupOverview(ov);
+        if (active) {
+          setBackupOverview(ov);
+          setBackupPwdDraft(ov.policy.encryptionPassword ?? "");
+        }
       },
       () => {},
     );
@@ -515,14 +579,16 @@ export default function SettingsDialog({
         return;
       }
 
-      const res = await Backup.restore(backupId, mode);
+      const res = await Backup.restoreWithPassword(backupId, mode, localDecryptPwd);
       if (res.clientDataJson) {
         onRestoreClientData?.(res.clientDataJson);
       }
       onWorkspaceImported();
       setConfirmRestoreId(null);
+      setLocalDecryptPwd("");
       const ov = await Backup.overview();
       setBackupOverview(ov);
+      void System.getStorageStats().then(setStorageStats, () => {});
       showToast({
         body: t(
           mode === "replace"
@@ -764,12 +830,13 @@ export default function SettingsDialog({
     setCloudBusy(true);
     interactiveCloudOpRef.current = true;
     try {
-      const res = await CloudSync.restoreRemote(item.key, mode);
+      const res = await CloudSync.restoreRemoteWithPassword(item.key, mode, remoteDecryptPwd);
       if (res.clientDataJson) {
         onRestoreClientData?.(res.clientDataJson);
       }
       onWorkspaceImported();
       setConfirmCloudRestoreKey(null);
+      setRemoteDecryptPwd("");
       const [ov, items] = await Promise.all([Backup.overview(), CloudSync.listRemote()]);
       setBackupOverview(ov);
       setCloudRemoteItems(items);
@@ -876,6 +943,7 @@ export default function SettingsDialog({
     { id: "features", label: t("settings.nav.features"), icon: SlidersHorizontal },
     { id: "data", label: t("settings.nav.data"), icon: Database },
     { id: "cloud", label: t("settings.nav.cloudSync"), icon: Cloud },
+    { id: "network", label: t("settings.nav.network"), icon: Globe },
     { id: "about", label: t("settings.nav.about"), icon: Info },
   ];
 
@@ -884,8 +952,8 @@ export default function SettingsDialog({
     setDataBusy(true);
     try {
       const jsonContent = hasRuntime
-        ? await System.exportWorkspace()
-        : (onExportPreview?.() ?? "{}");
+        ? await System.exportWorkspaceWithOptions(sanitizeExport)
+        : (onExportPreview?.(sanitizeExport) ?? "{}");
       const dateStr = new Date().toISOString().slice(0, 10);
       const result = await saveTextFileWithPicker({
         title: t("settings.data.exportDialogTitle"),
@@ -948,12 +1016,7 @@ export default function SettingsDialog({
   }
 
   function handleCopySupportInfo() {
-    const text = [
-      `MQTT Pilot v${supportInfo.version}`,
-      `OS: ${supportInfo.os}`,
-      `Arch: ${supportInfo.arch}`,
-      `Locale: ${settings.language}`,
-    ].join("\n");
+    const text = formatSupportInfoText(supportInfo, settings, runtimeEnv);
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       void navigator.clipboard.writeText(text).then(
         () => {
@@ -966,6 +1029,105 @@ export default function SettingsDialog({
         },
       );
     }
+  }
+
+  function handleOpenGitHubIssue() {
+    const text = formatSupportInfoText(supportInfo, settings, runtimeEnv);
+    handleOpenExternalLink(buildGitHubIssueUrl(GITHUB_REPO_URL, text));
+  }
+
+  async function handlePruneMessages() {
+    if (!hasRuntime || pruneBusy) return;
+    setPruneBusy(true);
+    try {
+      const res = await System.pruneMessages({
+        connectionId: pruneConnId,
+        olderThanDays: pruneAgeDays,
+        vacuum: true,
+      });
+      const st = await System.getStorageStats();
+      setStorageStats(st);
+      setSupportInfo((prev) => ({
+        ...prev,
+        dbSizeBytes: st.dbSizeBytes,
+        messageCount: st.messageCount,
+      }));
+      onMessagesPruned?.(pruneConnId);
+      showToast({
+        body: t("settings.data.pruneSuccess", {
+          count: res.deletedCount,
+          before: formatStorageBytes(res.beforeBytes),
+          after: formatStorageBytes(res.afterBytes),
+        }),
+        uniqueID: "storage-prune-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: t("settings.data.pruneFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "storage-prune-err",
+      });
+    } finally {
+      setPruneBusy(false);
+    }
+  }
+
+  async function handleVacuumDatabase() {
+    if (!hasRuntime || pruneBusy) return;
+    setPruneBusy(true);
+    try {
+      const res = await System.vacuumDatabase();
+      const st = await System.getStorageStats();
+      setStorageStats(st);
+      setSupportInfo((prev) => ({ ...prev, dbSizeBytes: st.dbSizeBytes }));
+      showToast({
+        body: t("settings.data.vacuumSuccess", {
+          before: formatStorageBytes(res.beforeBytes),
+          after: formatStorageBytes(res.afterBytes),
+        }),
+        uniqueID: "storage-vacuum-ok",
+      });
+    } catch (err) {
+      showToast({
+        body: t("settings.data.vacuumFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "storage-vacuum-err",
+      });
+    } finally {
+      setPruneBusy(false);
+    }
+  }
+
+  async function handleSaveProxyConfig() {
+    if (proxyBusy) return;
+    setProxyBusy(true);
+    try {
+      if (hasRuntime) {
+        const saved = await System.saveProxyConfig(proxyConfig);
+        setProxyConfig(saved);
+      }
+      showToast({ body: t("settings.network.savedToast"), uniqueID: "proxy-saved-ok" });
+    } catch (err) {
+      showToast({
+        body: t("settings.network.saveFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        type: "error",
+        uniqueID: "proxy-saved-err",
+      });
+    } finally {
+      setProxyBusy(false);
+    }
+  }
+
+  function handleConfirmResetSettings() {
+    onResetSettings?.();
+    setConfirmReset(false);
+    showToast({ body: t("settings.resetToast"), uniqueID: "settings-reset-ok" });
   }
 
   return (
@@ -1189,6 +1351,66 @@ export default function SettingsDialog({
                       onChange={(messageFont) => onSettingsChange({ messageFont })}
                     />
                   </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.messageFontSize")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.messageFontSizeDesc")}</span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.appearance.messageFontSize")}
+                      isLabelHidden
+                      size="sm"
+                      width={96}
+                      min={11}
+                      max={16}
+                      step={1}
+                      isIntegerOnly
+                      units="px"
+                      value={settings.messageFontSize}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          onSettingsChange({
+                            messageFontSize: Math.min(16, Math.max(11, Math.round(val))),
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.appearance.density")}</span>
+                      <span className="settings-row-desc">{t("settings.appearance.densityDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.appearance.density")}
+                      size="sm"
+                      value={settings.uiDensity}
+                      onChange={(value) => {
+                        if (value === "compact" || value === "standard" || value === "comfortable") {
+                          onSettingsChange({ uiDensity: value as UiDensity });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem
+                        value="compact"
+                        label={t("settings.appearance.densityCompact")}
+                      />
+                      <SegmentedControlItem
+                        value="standard"
+                        label={t("settings.appearance.densityStandard")}
+                      />
+                      <SegmentedControlItem
+                        value="comfortable"
+                        label={t("settings.appearance.densityComfortable")}
+                      />
+                    </SegmentedControl>
+                  </div>
                 </div>
               </div>
             ) : null}
@@ -1262,6 +1484,79 @@ export default function SettingsDialog({
                         onChange={(unlimitedMessages) => onSettingsChange({ unlimitedMessages })}
                       />
                     </div>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.timestampFormat")}</span>
+                      <span className="settings-row-desc">{t("settings.features.timestampFormatDesc")}</span>
+                    </div>
+                    <Selector
+                      label={t("settings.features.timestampFormat")}
+                      isLabelHidden
+                      size="sm"
+                      width={210}
+                      options={[
+                        { value: "full", label: t("settings.features.tsFull") },
+                        { value: "timeMs", label: t("settings.features.tsTimeMs") },
+                        { value: "relative", label: t("settings.features.tsRelative") },
+                      ]}
+                      value={settings.timestampFormat}
+                      onChange={(val) => {
+                        if (val === "full" || val === "timeMs" || val === "relative") {
+                          onSettingsChange({ timestampFormat: val as TimestampFormat });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.longPayloadThreshold")}</span>
+                      <span className="settings-row-desc">{t("settings.features.longPayloadThresholdDesc")}</span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.features.longPayloadThreshold")}
+                      isLabelHidden
+                      size="sm"
+                      width={116}
+                      min={1000}
+                      max={100000}
+                      step={1000}
+                      isIntegerOnly
+                      value={settings.longPayloadThreshold}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          onSettingsChange({
+                            longPayloadThreshold: Math.min(100000, Math.max(1000, Math.round(val))),
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.jsonIndent")}</span>
+                      <span className="settings-row-desc">{t("settings.features.jsonIndentDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.features.jsonIndent")}
+                      size="sm"
+                      value={String(settings.jsonIndent)}
+                      onChange={(value) => {
+                        onSettingsChange({ jsonIndent: value === "4" ? 4 : 2 });
+                      }}
+                    >
+                      <SegmentedControlItem value="2" label={t("settings.features.jsonIndent2")} />
+                      <SegmentedControlItem value="4" label={t("settings.features.jsonIndent4")} />
+                    </SegmentedControl>
                   </div>
                 </div>
 
@@ -1553,6 +1848,204 @@ export default function SettingsDialog({
                     </div>
                   </div>
                 </div>
+
+                <div className="settings-group-heading">{t("settings.features.connDefaultsGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.defaultProtocol")}</span>
+                      <span className="settings-row-desc">{t("settings.features.defaultProtocolDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.features.defaultProtocol")}
+                      size="sm"
+                      value={settings.defaultProtocolVersion}
+                      onChange={(value) => {
+                        if (value === "5.0" || value === "3.1.1") {
+                          onSettingsChange({ defaultProtocolVersion: value });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem value="5.0" label="MQTT 5.0" />
+                      <SegmentedControlItem value="3.1.1" label="MQTT 3.1.1" />
+                    </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.defaultKeepAlive")}</span>
+                      <span className="settings-row-desc">{t("settings.features.defaultKeepAliveDesc")}</span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.features.defaultKeepAlive")}
+                      isLabelHidden
+                      size="sm"
+                      width={108}
+                      min={0}
+                      max={65535}
+                      isIntegerOnly
+                      value={settings.defaultKeepAlive}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          onSettingsChange({
+                            defaultKeepAlive: Math.min(65535, Math.max(0, Math.round(val))),
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.defaultConnectTimeout")}</span>
+                      <span className="settings-row-desc">{t("settings.features.defaultConnectTimeoutDesc")}</span>
+                    </div>
+                    <NumberInput
+                      label={t("settings.features.defaultConnectTimeout")}
+                      isLabelHidden
+                      size="sm"
+                      width={108}
+                      min={1}
+                      max={300}
+                      isIntegerOnly
+                      value={settings.defaultConnectTimeout}
+                      onChange={(val) => {
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                          onSettingsChange({
+                            defaultConnectTimeout: Math.min(300, Math.max(1, Math.round(val))),
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.defaultClientIdPrefix")}</span>
+                      <span className="settings-row-desc">{t("settings.features.defaultClientIdPrefixDesc")}</span>
+                    </div>
+                    <TextInput
+                      label={t("settings.features.defaultClientIdPrefix")}
+                      isLabelHidden
+                      size="sm"
+                      width={168}
+                      autoComplete="off"
+                      value={settings.defaultClientIdPrefix}
+                      onChange={(defaultClientIdPrefix) =>
+                        onSettingsChange({ defaultClientIdPrefix })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-group-heading">{t("settings.features.publishStartupGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.publishShortcut")}</span>
+                      <span className="settings-row-desc">{t("settings.features.publishShortcutDesc")}</span>
+                    </div>
+                    <Selector
+                      label={t("settings.features.publishShortcut")}
+                      isLabelHidden
+                      size="sm"
+                      width={216}
+                      options={[
+                        { value: "ctrlEnter", label: t("settings.features.shortcutCtrlEnter") },
+                        { value: "enter", label: t("settings.features.shortcutEnter") },
+                      ]}
+                      value={settings.publishShortcutMode}
+                      onChange={(value) => {
+                        if (value === "ctrlEnter" || value === "enter") {
+                          onSettingsChange({ publishShortcutMode: value as PublishShortcutMode });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.clearPayloadAfterPublish")}</span>
+                      <span className="settings-row-desc">{t("settings.features.clearPayloadAfterPublishDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.features.clearPayloadAfterPublish")}
+                      isLabelHidden
+                      size="sm"
+                      value={settings.clearPayloadAfterPublish}
+                      onChange={(clearPayloadAfterPublish) =>
+                        onSettingsChange({ clearPayloadAfterPublish })
+                      }
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.defaultPublishQos")}</span>
+                      <span className="settings-row-desc">{t("settings.features.defaultPublishQosDesc")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.features.defaultPublishQos")}
+                      size="sm"
+                      value={String(settings.defaultPublishQos)}
+                      onChange={(value) => {
+                        const q = Number(value);
+                        if (q === 0 || q === 1 || q === 2) {
+                          onSettingsChange({ defaultPublishQos: q });
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem value="0" label="QoS 0" />
+                      <SegmentedControlItem value="1" label="QoS 1" />
+                      <SegmentedControlItem value="2" label="QoS 2" />
+                    </SegmentedControl>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.restoreTabsOnStartup")}</span>
+                      <span className="settings-row-desc">{t("settings.features.restoreTabsOnStartupDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.features.restoreTabsOnStartup")}
+                      isLabelHidden
+                      size="sm"
+                      value={settings.restoreTabsOnStartup}
+                      onChange={(restoreTabsOnStartup) => onSettingsChange({ restoreTabsOnStartup })}
+                    />
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.features.autoReconnectLastActive")}</span>
+                      <span className="settings-row-desc">{t("settings.features.autoReconnectLastActiveDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.features.autoReconnectLastActive")}
+                      isLabelHidden
+                      size="sm"
+                      isDisabled={!settings.restoreTabsOnStartup}
+                      value={settings.autoReconnectLastActive}
+                      onChange={(autoReconnectLastActive) =>
+                        onSettingsChange({ autoReconnectLastActive })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
             ) : null}
 
@@ -1561,6 +2054,89 @@ export default function SettingsDialog({
                 <div className="settings-section-intro">
                   <h3>{t("settings.data.title")}</h3>
                   <p>{t("settings.data.subtitle")}</p>
+                </div>
+
+                {/* SQLite Storage Maintenance */}
+                <div className="settings-group-heading">{t("settings.data.storageGroup")}</div>
+                <div className="settings-card">
+                  <div className="settings-storage-grid">
+                    <div className="settings-storage-stat">
+                      <span className="settings-storage-stat-label">{t("settings.data.dbSizeLabel")}</span>
+                      <span className="settings-storage-stat-val">
+                        {formatStorageBytes(storageStats?.dbSizeBytes ?? supportInfo.dbSizeBytes ?? 0)}
+                      </span>
+                    </div>
+                    <div className="settings-storage-stat">
+                      <span className="settings-storage-stat-label">{t("settings.data.messageCountLabel")}</span>
+                      <span className="settings-storage-stat-val">
+                        {(storageStats?.messageCount ?? supportInfo.messageCount ?? 0).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="settings-storage-stat is-wide">
+                      <span className="settings-storage-stat-meta">
+                        {t("settings.data.storageSummary", {
+                          schema: storageStats?.schemaVersion ?? supportInfo.schemaVersion ?? 0,
+                          connections: storageStats?.connectionCount ?? supportInfo.connectionCount ?? 0,
+                          subscriptions: storageStats?.subscriptionCount ?? supportInfo.subscriptionCount ?? 0,
+                          templates: storageStats?.templateCount ?? supportInfo.templateCount ?? 0,
+                        })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <Divider />
+
+                  <div className="settings-storage-actions-row">
+                    <Selector
+                      label={t("settings.data.pruneScope")}
+                      size="sm"
+                      width={168}
+                      isDisabled={!hasRuntime || pruneBusy}
+                      options={[
+                        { value: "0", label: t("settings.data.pruneScopeAll") },
+                        ...connections.map((c) => ({
+                          value: String(c.id),
+                          label: c.name,
+                        })),
+                      ]}
+                      value={String(pruneConnId)}
+                      onChange={(val) => setPruneConnId(Number(val) || 0)}
+                    />
+                    <Selector
+                      label={t("settings.data.pruneRange")}
+                      size="sm"
+                      width={176}
+                      isDisabled={!hasRuntime || pruneBusy}
+                      options={[
+                        { value: "7", label: t("settings.data.prune7d") },
+                        { value: "30", label: t("settings.data.prune30d") },
+                        { value: "90", label: t("settings.data.prune90d") },
+                        { value: "0", label: t("settings.data.pruneAll") },
+                      ]}
+                      value={String(pruneAgeDays)}
+                      onChange={(val) => setPruneAgeDays(Number(val) || 0)}
+                    />
+                    <div className="settings-storage-btns">
+                      <Button
+                        label={t("settings.data.pruneBtn")}
+                        icon={<Trash2 size={13} strokeWidth={1.7} aria-hidden="true" />}
+                        variant="secondary"
+                        size="sm"
+                        isLoading={pruneBusy}
+                        isDisabled={!hasRuntime}
+                        onClick={() => void handlePruneMessages()}
+                      />
+                      <Button
+                        label={t("settings.data.vacuumBtn")}
+                        icon={<HardDrive size={13} strokeWidth={1.7} aria-hidden="true" />}
+                        variant="secondary"
+                        size="sm"
+                        isLoading={pruneBusy}
+                        isDisabled={!hasRuntime}
+                        onClick={() => void handleVacuumDatabase()}
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 {/* Auto-Backup & Retention Policy */}
@@ -1685,6 +2261,82 @@ export default function SettingsDialog({
                       onClick={() => void handleOpenBackupDir()}
                     />
                   </div>
+
+                  <Divider />
+
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.backup.encryptionEnable")}</span>
+                      <span className="settings-row-desc">{t("settings.backup.encryptionEnableDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.backup.encryptionEnable")}
+                      isLabelHidden
+                      size="sm"
+                      value={Boolean(backupOverview.policy.encryptionEnabled)}
+                      onChange={(encryptionEnabled) => {
+                        void handleUpdateBackupPolicy({
+                          encryptionEnabled,
+                          encryptionPassword: backupPwdDraft,
+                        });
+                      }}
+                    />
+                  </div>
+
+                  {backupOverview.policy.encryptionEnabled ? (
+                    <>
+                      <Divider />
+                      <div className="settings-row">
+                        <div className="settings-row-info">
+                          <span className="settings-row-label">{t("settings.backup.encryptionPassword")}</span>
+                          <span className="settings-row-desc">
+                            {t("settings.backup.encryptionPasswordPlaceholder")}
+                          </span>
+                        </div>
+                        <div className="settings-backup-pwd-group">
+                          <InputGroup label={t("settings.backup.encryptionPassword")} size="sm">
+                            <TextInput
+                              type={showBackupPwd ? "text" : "password"}
+                              label={t("settings.backup.encryptionPassword")}
+                              isLabelHidden
+                              size="sm"
+                              width={168}
+                              placeholder={t("settings.backup.encryptionPasswordPlaceholder")}
+                              autoComplete="new-password"
+                              value={backupPwdDraft}
+                              onChange={setBackupPwdDraft}
+                            />
+                            <Button
+                              label={showBackupPwd ? t("settings.cloud.hideSecret") : t("settings.cloud.showSecret")}
+                              icon={
+                                showBackupPwd ? (
+                                  <EyeOff size={13} strokeWidth={1.7} aria-hidden="true" />
+                                ) : (
+                                  <Eye size={13} strokeWidth={1.7} aria-hidden="true" />
+                                )
+                              }
+                              variant="secondary"
+                              size="sm"
+                              isIconOnly
+                              onClick={() => setShowBackupPwd((v) => !v)}
+                            />
+                          </InputGroup>
+                          <Button
+                            label={t("settings.cloud.saveBtn")}
+                            icon={<Save size={13} strokeWidth={1.7} aria-hidden="true" />}
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              void handleUpdateBackupPolicy({
+                                encryptionEnabled: true,
+                                encryptionPassword: backupPwdDraft,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : null}
                 </div>
 
                 {/* Backup History & Restore */}
@@ -1745,6 +2397,9 @@ export default function SettingsDialog({
                                   <span className="settings-backup-item-size">
                                     {formatBackupSizeShort(rec.sizeBytes)}
                                   </span>
+                                  {rec.encrypted ? (
+                                    <Badge variant="info" label={t("settings.backup.encryptedBadge")} />
+                                  ) : null}
                                   {rec.hasClientData ? (
                                     <Badge variant="success" label={t("settings.backup.clientDataBadge")} />
                                   ) : null}
@@ -1799,6 +2454,18 @@ export default function SettingsDialog({
                                 <span className="settings-backup-restore-hint">
                                   {t("settings.backup.restoreConfirmPrompt")}
                                 </span>
+                                {rec.encrypted ? (
+                                  <TextInput
+                                    type="password"
+                                    label={t("settings.backup.decryptPasswordLabel")}
+                                    size="sm"
+                                    width={220}
+                                    placeholder={t("settings.backup.decryptPasswordPlaceholder")}
+                                    autoComplete="off"
+                                    value={localDecryptPwd}
+                                    onChange={setLocalDecryptPwd}
+                                  />
+                                ) : null}
                                 <div className="settings-backup-restore-btns">
                                   <Button
                                     label={t("settings.backup.cancelBtn")}
@@ -1834,6 +2501,22 @@ export default function SettingsDialog({
                 {/* Manual File Export & Import */}
                 <div className="settings-group-heading">{t("settings.backup.manualHeading")}</div>
                 <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.data.sanitizeExport")}</span>
+                      <span className="settings-row-desc">{t("settings.data.sanitizeExportDesc")}</span>
+                    </div>
+                    <Switch
+                      label={t("settings.data.sanitizeExport")}
+                      isLabelHidden
+                      size="sm"
+                      value={sanitizeExport}
+                      onChange={setSanitizeExport}
+                    />
+                  </div>
+
+                  <Divider />
+
                   <div className="settings-row">
                     <div className="settings-row-info">
                       <span className="settings-row-label">{t("settings.data.exportTitle")}</span>
@@ -2296,6 +2979,16 @@ export default function SettingsDialog({
                                 <span className="settings-backup-restore-hint">
                                   {t("settings.cloud.restoreConfirmHint", { name: item.fileName })}
                                 </span>
+                                <TextInput
+                                  type="password"
+                                  label={t("settings.backup.decryptPasswordLabel")}
+                                  size="sm"
+                                  width={220}
+                                  placeholder={t("settings.backup.decryptPasswordPlaceholder")}
+                                  autoComplete="off"
+                                  value={remoteDecryptPwd}
+                                  onChange={setRemoteDecryptPwd}
+                                />
                                 <div className="settings-backup-restore-btns">
                                   <Button
                                     label={t("settings.backup.cancelBtn")}
@@ -2326,6 +3019,82 @@ export default function SettingsDialog({
                       })}
                     </div>
                   )}
+                </div>
+              </div>
+            ) : null}
+
+            {section === "network" ? (
+              <div className="settings-section-panel">
+                <div className="settings-section-intro">
+                  <h3>{t("settings.network.title")}</h3>
+                  <p>{t("settings.network.subtitle")}</p>
+                </div>
+
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <span className="settings-row-label">{t("settings.network.proxyMode")}</span>
+                      <span className="settings-row-desc">{t("settings.network.scopeHint")}</span>
+                    </div>
+                    <SegmentedControl
+                      label={t("settings.network.proxyMode")}
+                      size="sm"
+                      value={proxyConfig.mode}
+                      onChange={(value) => {
+                        if (value === "system" || value === "direct" || value === "custom") {
+                          setProxyConfig((prev) => ({ ...prev, mode: value }));
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem value="system" label={t("settings.network.modeSystem")} />
+                      <SegmentedControlItem value="direct" label={t("settings.network.modeDirect")} />
+                      <SegmentedControlItem value="custom" label={t("settings.network.modeCustom")} />
+                    </SegmentedControl>
+                  </div>
+
+                  {proxyConfig.mode === "custom" ? (
+                    <>
+                      <Divider />
+                      <div className="settings-row settings-row-stack">
+                        <TextInput
+                          label={t("settings.network.proxyUrl")}
+                          size="sm"
+                          width="100%"
+                          placeholder={t("settings.network.proxyUrlPlaceholder")}
+                          autoComplete="off"
+                          value={proxyConfig.proxyUrl}
+                          onChange={(proxyUrl) =>
+                            setProxyConfig((prev) => ({ ...prev, proxyUrl }))
+                          }
+                        />
+                        <TextInput
+                          label={t("settings.network.noProxy")}
+                          size="sm"
+                          width="100%"
+                          placeholder={t("settings.network.noProxyPlaceholder")}
+                          autoComplete="off"
+                          value={proxyConfig.noProxy}
+                          onChange={(noProxy) =>
+                            setProxyConfig((prev) => ({ ...prev, noProxy }))
+                          }
+                        />
+                      </div>
+                    </>
+                  ) : null}
+
+                  <Divider />
+
+                  <div className="settings-cloud-actions">
+                    <div className="settings-cloud-actions-left" />
+                    <Button
+                      label={t("settings.network.saveBtn")}
+                      icon={<Save size={13} strokeWidth={1.75} aria-hidden="true" />}
+                      variant="primary"
+                      size="sm"
+                      isLoading={proxyBusy}
+                      onClick={() => void handleSaveProxyConfig()}
+                    />
+                  </div>
                 </div>
               </div>
             ) : null}
@@ -2372,31 +3141,71 @@ export default function SettingsDialog({
 
                 <div className="settings-group-header-row">
                   <span className="settings-group-heading">{t("settings.about.supportTitle")}</span>
-                  <Button
-                    label={copiedSupport ? t("settings.about.copied") : t("settings.about.copySupport")}
-                    icon={
-                      copiedSupport ? (
-                        <Check size={13} strokeWidth={2} aria-hidden="true" />
-                      ) : (
-                        <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
-                      )
-                    }
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleCopySupportInfo}
-                  />
+                  <div className="settings-about-actions">
+                    <Button
+                      label={t("settings.about.reportIssue")}
+                      icon={<Bug size={13} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleOpenGitHubIssue}
+                    />
+                    <Button
+                      label={t("settings.about.projectHome")}
+                      icon={<ExternalLink size={13} strokeWidth={1.7} aria-hidden="true" />}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleOpenExternalLink(GITHUB_REPO_URL)}
+                    />
+                    <Button
+                      label={copiedSupport ? t("settings.about.copied") : t("settings.about.copySupport")}
+                      icon={
+                        copiedSupport ? (
+                          <Check size={13} strokeWidth={2} aria-hidden="true" />
+                        ) : (
+                          <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
+                        )
+                      }
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleCopySupportInfo}
+                    />
+                  </div>
                 </div>
 
                 <div className="settings-card settings-support-card">
                   <MetadataList>
                     <MetadataListItem label={t("settings.about.version")}>
-                      {supportInfo.version}
+                      v{supportInfo.version}
                     </MetadataListItem>
                     <MetadataListItem label={t("settings.about.os")}>
-                      {supportInfo.os}
+                      {supportInfo.os} ({supportInfo.arch})
                     </MetadataListItem>
-                    <MetadataListItem label={t("settings.about.arch")}>
-                      {supportInfo.arch}
+                    {supportInfo.goVersion ? (
+                      <MetadataListItem label={t("settings.about.goVersion")}>
+                        {supportInfo.goVersion}
+                      </MetadataListItem>
+                    ) : null}
+                    {supportInfo.mygoVersion ? (
+                      <MetadataListItem label={t("settings.about.mygoVersion")}>
+                        {supportInfo.mygoVersion}
+                      </MetadataListItem>
+                    ) : null}
+                    {supportInfo.gitCommit || supportInfo.buildTime ? (
+                      <MetadataListItem label={t("settings.about.buildInfo")}>
+                        {[supportInfo.gitCommit, supportInfo.buildTime].filter(Boolean).join(" · ")}
+                      </MetadataListItem>
+                    ) : null}
+                    <MetadataListItem label={t("settings.about.runtimeEnv")}>
+                      {runtimeEnv.webViewSummary}
+                    </MetadataListItem>
+                    <MetadataListItem label={t("settings.about.screenInfo")}>
+                      {runtimeEnv.screenInfo}
+                    </MetadataListItem>
+                    <MetadataListItem label={t("settings.about.localeTheme")}>
+                      {settings.language} · {settings.appearance} ({settings.uiDensity})
+                    </MetadataListItem>
+                    <MetadataListItem label={t("settings.about.license")}>
+                      {t("settings.about.licenseMit")}
                     </MetadataListItem>
                   </MetadataList>
                 </div>
@@ -2488,6 +3297,37 @@ export default function SettingsDialog({
           </div>
 
           <div className="settings-footer">
+            <div className="settings-footer-left">
+              {onResetSettings ? (
+                confirmReset ? (
+                  <div className="settings-footer-reset-confirm">
+                    <span className="settings-footer-reset-text">
+                      {t("settings.resetConfirmShort")}
+                    </span>
+                    <Button
+                      label={t("settings.backup.cancelBtn")}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setConfirmReset(false)}
+                    />
+                    <Button
+                      label={t("settings.resetConfirmBtn")}
+                      variant="primary"
+                      size="sm"
+                      onClick={handleConfirmResetSettings}
+                    />
+                  </div>
+                ) : (
+                  <Button
+                    label={t("settings.resetDefaults")}
+                    icon={<RotateCcw size={13} strokeWidth={1.7} aria-hidden="true" />}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirmReset(true)}
+                  />
+                )
+              ) : null}
+            </div>
             <Button label={t("common.close")} variant="secondary" size="sm" onClick={onClose} />
           </div>
         </div>

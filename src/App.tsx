@@ -72,7 +72,11 @@ import {
 } from "./lib/mqttTopic";
 import { PREVIEW_CONNECTIONS, PREVIEW_MESSAGES, PREVIEW_SUBSCRIPTIONS, PREVIEW_TEMPLATE_CATALOG } from "./lib/previewData";
 import { renderPublishTemplateText } from "./lib/publishVariables";
-import type { AppSettings } from "./lib/settings";
+import {
+  DEFAULT_SETTINGS,
+  sanitizeWorkspaceJsonForExport,
+  type AppSettings,
+} from "./lib/settings";
 import {
   EMPTY_TEMPLATE_CATALOG,
   exportTemplateBundlePreview,
@@ -99,6 +103,7 @@ import {
   type WorkspaceTabsState,
 } from "./lib/workspaceTabs";
 import type {
+  ConnectionDiagnosticEvent,
   ConnectionStatus,
   MqttMessage,
   MqttMessageProperties,
@@ -167,6 +172,8 @@ const IDLE_SCHEDULE_STATUS: ScheduledPublishStatus = {
 function toFrontendProperties(props?: GoMessageProperties): MqttMessageProperties | undefined {
   if (!props) return undefined;
   return normalizeMqtt5Properties({
+    payloadFormatIndicator: props.payloadFormatIndicator,
+    contentType: props.contentType,
     messageExpiryInterval: props.messageExpiryInterval,
     responseTopic: props.responseTopic,
     correlationData: props.correlationData,
@@ -263,11 +270,30 @@ export function App({
   });
 
   // Workspace parallel session tabs & split view state
-  const [tabsState, setTabsState] = useState<WorkspaceTabsState>(() =>
-    loadWorkspaceTabsState(hasRuntime ? null : 101),
-  );
+  const [tabsState, setTabsState] = useState<WorkspaceTabsState>(() => {
+    if (hasRuntime && !settings.restoreTabsOnStartup) {
+      return {
+        openTabIds: [],
+        primaryTabId: null,
+        secondaryTabId: null,
+        splitOpen: false,
+        splitOrientation: "horizontal",
+        focusedPane: "primary",
+      };
+    }
+    return loadWorkspaceTabsState(hasRuntime ? null : 101);
+  });
   const [splitRatio, setSplitRatio] = useState(0.5);
   const panesContainerRef = useRef<HTMLDivElement>(null);
+
+  const [messageRefreshSeq, setMessageRefreshSeq] = useState(0);
+  const basePublishDraft = useMemo<PublishDraft>(
+    () => ({
+      ...defaultPublishDraft,
+      qos: settings.defaultPublishQos,
+    }),
+    [settings.defaultPublishQos],
+  );
 
   // Binary payload codec schemas & topic bindings
   const [codecConfig, setCodecConfig] = useState<PayloadCodecConfig>(() => loadPayloadCodecConfig());
@@ -308,6 +334,9 @@ export function App({
   );
   const [connRevision, setConnRevision] = useState(0);
   const [selection, setSelection] = useState<ExplorerSelection | null>(() => {
+    if (hasRuntime && !settings.restoreTabsOnStartup) {
+      return null;
+    }
     const initialId = getFocusedConnectionId(loadWorkspaceTabsState(hasRuntime ? null : 101));
     return initialId !== null ? { kind: "entry", id: initialId } : null;
   });
@@ -393,6 +422,9 @@ export function App({
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(() => loadAutomationRules());
   const [automationLogsByConn, setAutomationLogsByConn] = useState<
     Record<number, AutomationLogEntry[]>
+  >({});
+  const [diagnosticsByConn, setDiagnosticsByConn] = useState<
+    Record<number, ConnectionDiagnosticEvent[]>
   >({});
   const [ruleHitCountById, setRuleHitCountById] = useState<Record<string, number>>({});
   const [simConfigByConn, setSimConfigByConn] = useState<Record<number, SimulatorDraftConfig>>({});
@@ -722,11 +754,26 @@ export function App({
       scheduleFlush();
     });
 
+    const offDiag = events.mqttDiagnostic.on((ev) => {
+      setDiagnosticsByConn((prev) => {
+        const current = prev[ev.connectionId] ?? [];
+        if (current.some((item) => item.id === ev.id)) {
+          return prev;
+        }
+        const merged = [...current, ev];
+        return {
+          ...prev,
+          [ev.connectionId]: merged.length > 300 ? merged.slice(merged.length - 300) : merged,
+        };
+      });
+    });
+
     return () => {
       offState();
       offMessage();
       offSimulator();
       offSysMessage();
+      offDiag();
       if (flushTimer !== null) {
         window.clearTimeout(flushTimer);
       }
@@ -903,8 +950,8 @@ export function App({
 
   const publishDraft =
     selectedConnectionId !== undefined
-      ? (publishDraftsByConn[selectedConnectionId] ?? defaultPublishDraft)
-      : defaultPublishDraft;
+      ? (publishDraftsByConn[selectedConnectionId] ?? basePublishDraft)
+      : basePublishDraft;
 
   const activeScheduleConfig =
     selectedConnectionId !== undefined
@@ -927,12 +974,12 @@ export function App({
   const updatePublishDraftForConn = useCallback(
     (connId: number, updater: Partial<PublishDraft> | ((prev: PublishDraft) => PublishDraft)) => {
       setPublishDraftsByConn((prev) => {
-        const current = prev[connId] ?? defaultPublishDraft;
+        const current = prev[connId] ?? basePublishDraft;
         const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
         return { ...prev, [connId]: next };
       });
     },
-    [],
+    [basePublishDraft],
   );
 
   // Prune stale collapsed connection folder IDs and deleted open tabs once the connection catalog is ready.
@@ -1028,9 +1075,34 @@ export function App({
         },
         () => {},
       );
+
+      void MQTT.listDiagnostics.with({ signal: request.signal })(connId).then(
+        (diagItems) => {
+          if (request.signal.aborted || !Array.isArray(diagItems)) return;
+          setDiagnosticsByConn((prev) => {
+            const existing = prev[connId] ?? [];
+            if (existing.length === 0) {
+              return diagItems.length > 0 ? { ...prev, [connId]: diagItems } : prev;
+            }
+            const seen = new Set(diagItems.map((item) => item.id));
+            const merged = [...diagItems];
+            for (const item of existing) {
+              if (!seen.has(item.id)) {
+                merged.push(item);
+              }
+            }
+            merged.sort((a, b) => a.id - b.id);
+            return {
+              ...prev,
+              [connId]: merged.length > 300 ? merged.slice(merged.length - 300) : merged,
+            };
+          });
+        },
+        () => {},
+      );
     }
     return () => request.abort();
-  }, [hasRuntime, visibleConnIds, messageRetentionLimit]);
+  }, [hasRuntime, visibleConnIds, messageRetentionLimit, messageRefreshSeq]);
 
   // Load subscription catalogs for all visible connection panes
   useEffect(() => {
@@ -1167,8 +1239,8 @@ export function App({
           name: "",
           brokerUrl: "",
           port: 1883,
-          clientId: generateDefaultClientId(),
-          protocolVersion: "5.0",
+          clientId: generateDefaultClientId(settings.defaultClientIdPrefix),
+          protocolVersion: settings.defaultProtocolVersion,
           authType: "none",
           username: "",
           password: "",
@@ -1176,12 +1248,16 @@ export function App({
           clientCertPath: "",
           clientKeyPath: "",
           tlsEnabled: false,
-          keepAlive: 60,
-          connectTimeout: 10,
+          tlsInsecureSkipVerify: false,
+          keepAlive: settings.defaultKeepAlive,
+          connectTimeout: settings.defaultConnectTimeout,
           autoReconnect: true,
           reconnectPeriod: 4,
           cleanStart: true,
           sessionExpiryInterval: 0,
+          receiveMaximum: 0,
+          connectUserProperties: [],
+          wsHeaders: [],
           willEnabled: false,
           willTopic: "",
           willPayload: "",
@@ -1193,7 +1269,14 @@ export function App({
         },
       });
     },
-    [currentConnFolder, openConnEdit],
+    [
+      currentConnFolder,
+      openConnEdit,
+      settings.defaultClientIdPrefix,
+      settings.defaultProtocolVersion,
+      settings.defaultKeepAlive,
+      settings.defaultConnectTimeout,
+    ],
   );
 
   const createTopicFolder = useCallback(
@@ -1223,6 +1306,9 @@ export function App({
             folderId,
             topicFilter: "",
             qos: 0,
+            noLocal: false,
+            retainAsPublished: false,
+            retainHandling: 0,
             alias: "",
             enabled: true,
             color: "",
@@ -1270,6 +1356,10 @@ export function App({
             reconnectPeriod: Math.max(1, node.item.reconnectPeriod || 4),
             cleanStart: node.item.cleanStart ?? true,
             sessionExpiryInterval: Math.max(0, node.item.sessionExpiryInterval ?? 0),
+            tlsInsecureSkipVerify: Boolean(node.item.tlsInsecureSkipVerify),
+            receiveMaximum: Math.max(0, Math.min(65535, node.item.receiveMaximum ?? 0)),
+            connectUserProperties: node.item.connectUserProperties ?? [],
+            wsHeaders: node.item.wsHeaders ?? [],
             willEnabled: Boolean(node.item.willEnabled),
             willTopic: node.item.willTopic.trim(),
             willPayload: node.item.willPayload ?? "",
@@ -1728,6 +1818,31 @@ export function App({
     },
     [connectionStates, hasRuntime, showToast, t],
   );
+
+  const startupAutoConnectDoneRef = useRef(false);
+  useEffect(() => {
+    if (!hasRuntime || connStatus !== "ready" || startupAutoConnectDoneRef.current) {
+      return;
+    }
+    startupAutoConnectDoneRef.current = true;
+    if (!settings.autoReconnectLastActive || !settings.restoreTabsOnStartup) {
+      return;
+    }
+    const targetId = getFocusedConnectionId(tabsState);
+    if (targetId === null) return;
+    const targetConn = catalog.connections.find((c) => c.id === targetId);
+    if (targetConn && (connectionStatesRef.current[targetId] ?? "disconnected") === "disconnected") {
+      void handleToggleConnect(targetConn);
+    }
+  }, [
+    hasRuntime,
+    connStatus,
+    catalog.connections,
+    settings.autoReconnectLastActive,
+    settings.restoreTabsOnStartup,
+    tabsState,
+    handleToggleConnect,
+  ]);
 
   const handleToggleSysMonitor = useCallback(
     async (connId: number, enabled: boolean) => {
@@ -2250,7 +2365,7 @@ export function App({
       updateActiveViewState({ topicSelection: next });
       if (next?.kind === "entry" && selectedConnectionId !== undefined) {
         const sub = topicCatalog.subscriptions.find((item) => item.id === next.id);
-        const currentDraft = publishDraftsByConn[selectedConnectionId] ?? defaultPublishDraft;
+        const currentDraft = publishDraftsByConn[selectedConnectionId] ?? basePublishDraft;
         if (sub && isConcretePublishTopic(sub.topicFilter) && currentDraft.topic.trim() === "") {
           updatePublishDraftForConn(selectedConnectionId, { topic: sub.topicFilter });
         }
@@ -2261,6 +2376,7 @@ export function App({
       selectedConnectionId,
       topicCatalog.subscriptions,
       publishDraftsByConn,
+      basePublishDraft,
       updatePublishDraftForConn,
     ],
   );
@@ -2318,10 +2434,11 @@ export function App({
       updatePublishDraftForConn(connId, {
         topic: "",
         payload: "",
+        qos: settings.defaultPublishQos,
         properties: undefined,
       });
     },
-    [updatePublishDraftForConn],
+    [settings.defaultPublishQos, updatePublishDraftForConn],
   );
 
   const publishSingleMessage = useCallback(
@@ -2435,13 +2552,22 @@ export function App({
 
   const handlePublishForConn = useCallback(
     async (connId: number) => {
-      const draft = publishDraftsByConn[connId] ?? defaultPublishDraft;
+      const draft = publishDraftsByConn[connId] ?? basePublishDraft;
       if (!draft.topic.trim()) return;
       const nextSeq = (manualSeqByConnRef.current.get(connId) ?? 0) + 1;
       manualSeqByConnRef.current.set(connId, nextSeq);
-      await publishSingleMessage(connId, draft, nextSeq, false);
+      const ok = await publishSingleMessage(connId, draft, nextSeq, false);
+      if (ok && settings.clearPayloadAfterPublish) {
+        updatePublishDraftForConn(connId, { payload: "" });
+      }
     },
-    [publishDraftsByConn, publishSingleMessage],
+    [
+      basePublishDraft,
+      publishDraftsByConn,
+      publishSingleMessage,
+      settings.clearPayloadAfterPublish,
+      updatePublishDraftForConn,
+    ],
   );
 
   const stopScheduledPublishForConn = useCallback(
@@ -2472,7 +2598,7 @@ export function App({
 
   const startScheduledPublishForConn = useCallback(
     (connId: number) => {
-      const draft = publishDraftsByConn[connId] ?? defaultPublishDraft;
+      const draft = publishDraftsByConn[connId] ?? basePublishDraft;
       const trimmedTopic = draft.topic.trim();
       if (!trimmedTopic) {
         showToast({ body: t("app.scheduleNeedTopic"), type: "error", uniqueID: "schedule-no-topic" });
@@ -3056,14 +3182,14 @@ export function App({
     [tabsState.splitOrientation],
   );
 
-  function handlePreviewExport(): string {
+  function handlePreviewExport(sanitizeSecrets = false): string {
     const topicFolders: TopicFolder[] = [];
     const subscriptions: Subscription[] = [];
     for (const subCat of Object.values(previewSubsByConn)) {
       topicFolders.push(...subCat.folders);
       subscriptions.push(...subCat.subscriptions);
     }
-    return JSON.stringify(
+    const raw = JSON.stringify(
       {
         schemaVersion: 1,
         exportedAt: new Date().toISOString(),
@@ -3077,6 +3203,7 @@ export function App({
       null,
       2,
     );
+    return sanitizeSecrets ? sanitizeWorkspaceJsonForExport(raw) : raw;
   }
 
   function handlePreviewImport(rawJSON: string) {
@@ -3752,8 +3879,8 @@ export function App({
       resolvedConnId !== undefined ? (sysErrorByConn[resolvedConnId] ?? null) : null;
     const paneDraft =
       resolvedConnId !== undefined
-        ? (publishDraftsByConn[resolvedConnId] ?? defaultPublishDraft)
-        : defaultPublishDraft;
+        ? (publishDraftsByConn[resolvedConnId] ?? basePublishDraft)
+        : basePublishDraft;
     const paneScheduleConfig =
       resolvedConnId !== undefined
         ? (scheduleConfigByConn[resolvedConnId] ?? DEFAULT_SCHEDULE_CONFIG)
@@ -3882,6 +4009,10 @@ export function App({
             }
           }}
           defaultMessageDisplay={settings.defaultMessageDisplay}
+          timestampFormat={settings.timestampFormat}
+          longPayloadThreshold={settings.longPayloadThreshold}
+          jsonIndent={settings.jsonIndent}
+          publishShortcutMode={settings.publishShortcutMode}
           codecConfig={codecConfig}
           codecVersion={codecVersion}
           onOpenCodecManager={handleOpenCodecManager}
@@ -3987,6 +4118,16 @@ export function App({
           onStopSimulator={() => {
             if (resolvedConnId !== undefined) {
               return handleStopSimulatorForConn(resolvedConnId);
+            }
+          }}
+          diagnosticEvents={
+            resolvedConnId !== undefined ? (diagnosticsByConn[resolvedConnId] ?? []) : []
+          }
+          onClearDiagnostics={() => {
+            if (resolvedConnId === undefined) return;
+            setDiagnosticsByConn((prev) => ({ ...prev, [resolvedConnId]: [] }));
+            if (hasRuntime) {
+              void MQTT.clearDiagnostics(resolvedConnId);
             }
           }}
         />
@@ -4175,6 +4316,14 @@ export function App({
                           }
                           collapsedFolderIds={activeViewState.collapsedTopicFolderIds}
                           onToggleFolderExpanded={handleToggleTopicFolderExpanded}
+                          onExpandAllFolders={() =>
+                            updateActiveViewState({ collapsedTopicFolderIds: [] })
+                          }
+                          onCollapseAllFolders={() =>
+                            updateActiveViewState({
+                              collapsedTopicFolderIds: topicCatalog.folders.map((f) => f.id),
+                            })
+                          }
                           onReorder={(plan) => void handleReorderSubscriptions(plan)}
                           messages={activeMessages}
                           onSelectScope={handleSelectTopicScope}
@@ -4289,6 +4438,7 @@ export function App({
           <ConnectionDialog
             request={connDialog}
             folders={catalog.folders}
+            defaultClientIdPrefix={settings.defaultClientIdPrefix}
             onSubmit={commitConnection}
             onClose={() => setConnDialog(null)}
           />
@@ -4300,6 +4450,7 @@ export function App({
           <SubscriptionDialog
             request={subDialog}
             folders={topicCatalog.folders}
+            protocolVersion={selectedConnection?.protocolVersion}
             onSubmit={commitSubscription}
             onClose={() => setSubDialog(null)}
           />
@@ -4313,14 +4464,29 @@ export function App({
             appVersion={appVersion}
             updateInfo={updateInfo}
             checkingUpdate={checkingUpdate}
+            connections={catalog.connections}
             onCheckUpdate={() => void handleCheckForUpdates(false)}
             onOpenUpdateDialog={() => {
               setSettingsOpen(false);
               setUpdateDialogOpen(true);
             }}
+            onResetSettings={() => {
+              onSettingsChange(DEFAULT_SETTINGS);
+            }}
             onSettingsChange={onSettingsChange}
             onExportPreview={handlePreviewExport}
             onImportPreview={handlePreviewImport}
+            onMessagesPruned={(prunedConnId) => {
+              setMessagesByConn((prev) => {
+                if (prunedConnId > 0) {
+                  const next = { ...prev };
+                  delete next[prunedConnId];
+                  return next;
+                }
+                return {};
+              });
+              setMessageRefreshSeq((v) => v + 1);
+            }}
             getClientBackupData={() =>
               JSON.stringify({
                 settings,

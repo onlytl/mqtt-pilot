@@ -22,11 +22,13 @@ type UserProperty struct {
 
 // MessageProperties holds MQTT 5.0 PUBLISH extended properties.
 type MessageProperties struct {
-	MessageExpiryInterval *uint32        `json:"messageExpiryInterval,omitempty"`
-	ResponseTopic         string         `json:"responseTopic,omitempty"`
-	CorrelationData       string         `json:"correlationData,omitempty"`
-	TopicAlias            *uint16        `json:"topicAlias,omitempty"`
-	UserProperties        []UserProperty `json:"userProperties,omitempty"`
+	PayloadFormatIndicator *byte          `json:"payloadFormatIndicator,omitempty"`
+	ContentType            string         `json:"contentType,omitempty"`
+	MessageExpiryInterval  *uint32        `json:"messageExpiryInterval,omitempty"`
+	ResponseTopic          string         `json:"responseTopic,omitempty"`
+	CorrelationData        string         `json:"correlationData,omitempty"`
+	TopicAlias             *uint16        `json:"topicAlias,omitempty"`
+	UserProperties         []UserProperty `json:"userProperties,omitempty"`
 }
 
 // IsEmpty reports whether any MQTT 5.0 extended property is populated.
@@ -34,7 +36,9 @@ func (p *MessageProperties) IsEmpty() bool {
 	if p == nil {
 		return true
 	}
-	return p.MessageExpiryInterval == nil &&
+	return p.PayloadFormatIndicator == nil &&
+		strings.TrimSpace(p.ContentType) == "" &&
+		p.MessageExpiryInterval == nil &&
 		strings.TrimSpace(p.ResponseTopic) == "" &&
 		p.CorrelationData == "" &&
 		p.TopicAlias == nil &&
@@ -51,16 +55,33 @@ type IncomingMessage struct {
 	Properties  *MessageProperties
 }
 
-// SubscriptionSpec pairs a topic filter with its requested QoS.
+// SubscriptionSpec pairs a topic filter with its QoS and MQTT 5.0 subscribe options.
 type SubscriptionSpec struct {
-	TopicFilter string
-	QoS         byte
+	TopicFilter       string
+	QoS               byte
+	NoLocal           bool
+	RetainAsPublished bool
+	RetainHandling    byte
 }
 
-// SessionCallbacks delivers asynchronous transport lifecycle and message events.
+// DiagnosticEvent captures a chronological connection handshake, subscription, disconnect, or error event.
+type DiagnosticEvent struct {
+	TimestampMs  int64  `json:"timestampMs"`
+	Stage        string `json:"stage"` // "dial" | "connack" | "subscribe" | "unsubscribe" | "reconnect" | "disconnect" | "error"
+	Level        string `json:"level"` // "info" | "success" | "warn" | "error"
+	Summary      string `json:"summary"`
+	Detail       string `json:"detail,omitempty"`
+	ReasonCode   *int   `json:"reasonCode,omitempty"`
+	ReasonName   string `json:"reasonName,omitempty"`
+	ReasonString string `json:"reasonString,omitempty"`
+	DurationMs   *int64 `json:"durationMs,omitempty"`
+}
+
+// SessionCallbacks delivers asynchronous transport lifecycle, diagnostic, and message events.
 type SessionCallbacks struct {
 	OnConnected    func()
 	OnDisconnected func(err error)
+	OnDiagnostic   func(ev DiagnosticEvent)
 	OnMessage      func(msg IncomingMessage)
 }
 
@@ -71,7 +92,7 @@ type Session struct {
 	cancel          context.CancelFunc
 
 	mu   sync.Mutex
-	subs map[string]byte
+	subs map[string]SubscriptionSpec
 
 	closing            atomic.Bool
 	initialConnectDone atomic.Bool
@@ -94,12 +115,12 @@ func NewSession(
 		protocolVersion: protocolVersion,
 		ctx:             sessionCtx,
 		cancel:          cancel,
-		subs:            make(map[string]byte, len(initialSubs)),
+		subs:            make(map[string]SubscriptionSpec, len(initialSubs)),
 		cb:              cb,
 	}
 	for _, sub := range initialSubs {
 		if sub.TopicFilter != "" {
-			s.subs[sub.TopicFilter] = sub.QoS
+			s.subs[sub.TopicFilter] = normalizeSubSpec(sub)
 		}
 	}
 
@@ -119,12 +140,37 @@ func NewSession(
 	return s, nil
 }
 
+func normalizeSubSpec(sub SubscriptionSpec) SubscriptionSpec {
+	if sub.RetainHandling > 2 {
+		sub.RetainHandling = 0
+	}
+	return sub
+}
+
+func (s *Session) emitDiagnostic(ev DiagnosticEvent) {
+	if ev.TimestampMs <= 0 {
+		ev.TimestampMs = time.Now().UnixMilli()
+	}
+	if s.cb.OnDiagnostic != nil {
+		s.cb.OnDiagnostic(ev)
+	}
+}
+
+func intPtr(v int) *int       { return &v }
+func int64Ptr(v int64) *int64 { return &v }
+
 func (s *Session) subsSnapshot() []paho.SubscribeOptions {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]paho.SubscribeOptions, 0, len(s.subs))
-	for filter, qos := range s.subs {
-		out = append(out, paho.SubscribeOptions{Topic: filter, QoS: qos})
+	for _, spec := range s.subs {
+		out = append(out, paho.SubscribeOptions{
+			Topic:             spec.TopicFilter,
+			QoS:               spec.QoS,
+			NoLocal:           spec.NoLocal,
+			RetainAsPublished: spec.RetainAsPublished,
+			RetainHandling:    spec.RetainHandling,
+		})
 	}
 	return out
 }
@@ -133,10 +179,38 @@ func (s *Session) subsMapSnapshot() map[string]byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]byte, len(s.subs))
-	for filter, qos := range s.subs {
-		out[filter] = qos
+	for filter, spec := range s.subs {
+		out[filter] = spec.QoS
 	}
 	return out
+}
+
+func formatConnackDetails(ca *paho.Connack) (reasonCode *int, reasonName, reasonStr, detail string) {
+	if ca == nil {
+		return nil, "", "", ""
+	}
+	rc := int(ca.ReasonCode)
+	reasonCode = &rc
+	reasonName = MQTT5ReasonCodeName(ca.ReasonCode)
+	var parts []string
+	parts = append(parts, fmt.Sprintf("SessionPresent=%t", ca.SessionPresent))
+	if ca.Properties != nil {
+		reasonStr = strings.TrimSpace(ca.Properties.ReasonString)
+		if ca.Properties.ServerKeepAlive != nil {
+			parts = append(parts, fmt.Sprintf("ServerKeepAlive=%ds", *ca.Properties.ServerKeepAlive))
+		}
+		if ca.Properties.ReceiveMaximum != nil {
+			parts = append(parts, fmt.Sprintf("ReceiveMax=%d", *ca.Properties.ReceiveMaximum))
+		}
+		if ca.Properties.MaximumQoS != nil {
+			parts = append(parts, fmt.Sprintf("MaxQoS=%d", *ca.Properties.MaximumQoS))
+		}
+		if ca.Properties.AssignedClientID != "" {
+			parts = append(parts, fmt.Sprintf("AssignedClientID=%s", ca.Properties.AssignedClientID))
+		}
+	}
+	detail = strings.Join(parts, ", ")
+	return reasonCode, reasonName, reasonStr, detail
 }
 
 func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
@@ -144,6 +218,14 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+
+	dialStart := time.Now()
+	s.emitDiagnostic(DiagnosticEvent{
+		Stage:   "dial",
+		Level:   "info",
+		Summary: fmt.Sprintf("MQTT 5.0 connecting to %s", opts.BrokerURL),
+		Detail:  fmt.Sprintf("ClientID=%s, KeepAlive=%s, CleanStart=%t", opts.ClientID, opts.effectiveKeepAlive(), opts.effectiveCleanStart()),
+	})
 
 	errCh := make(chan error, 1)
 	cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){
@@ -167,16 +249,73 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 		},
 	}
 
-	cfg.OnConnectionUp = func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
-		if !s.initialConnectDone.Load() || s.closing.Load() {
+	cfg.OnServerDisconnect = func(d *paho.Disconnect) {
+		if d == nil || s.closing.Load() {
+			return
+		}
+		rc := int(d.ReasonCode)
+		reasonName := MQTT5ReasonCodeName(d.ReasonCode)
+		reasonStr := ""
+		if d.Properties != nil {
+			reasonStr = strings.TrimSpace(d.Properties.ReasonString)
+		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:        "disconnect",
+			Level:        "warn",
+			Summary:      fmt.Sprintf("Broker requested DISCONNECT (0x%02X %s)", d.ReasonCode, reasonName),
+			ReasonCode:   &rc,
+			ReasonName:   reasonName,
+			ReasonString: reasonStr,
+		})
+	}
+
+	cfg.OnConnectionUp = func(cm *autopaho.ConnectionManager, ca *paho.Connack) {
+		if s.closing.Load() {
+			return
+		}
+		isReconnect := s.initialConnectDone.Load()
+		durMs := time.Since(dialStart).Milliseconds()
+		rc, rName, rStr, detail := formatConnackDetails(ca)
+		stage := "connack"
+		summary := "MQTT 5.0 CONNACK received"
+		if isReconnect {
+			stage = "reconnect"
+			summary = "MQTT 5.0 reconnected (CONNACK)"
+		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:        stage,
+			Level:        "success",
+			Summary:      summary,
+			Detail:       detail,
+			ReasonCode:   rc,
+			ReasonName:   rName,
+			ReasonString: rStr,
+			DurationMs:   int64Ptr(durMs),
+		})
+
+		if !isReconnect {
 			return
 		}
 		go func() {
 			subs := s.subsSnapshot()
 			if len(subs) > 0 {
 				subCtx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
-				_, _ = cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
+				sa, subErr := cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
 				cancel()
+				if err := formatSubackError(sa, subErr); err != nil {
+					s.emitDiagnostic(DiagnosticEvent{
+						Stage:   "subscribe",
+						Level:   "error",
+						Summary: fmt.Sprintf("Re-subscribe %d topic(s) failed", len(subs)),
+						Detail:  err.Error(),
+					})
+				} else {
+					s.emitDiagnostic(DiagnosticEvent{
+						Stage:   "subscribe",
+						Level:   "success",
+						Summary: fmt.Sprintf("Re-subscribed %d topic(s) cleanly", len(subs)),
+					})
+				}
 			}
 			if s.cb.OnConnected != nil && !s.closing.Load() {
 				s.cb.OnConnected()
@@ -188,6 +327,17 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 		if s.closing.Load() {
 			return false
 		}
+		level := "error"
+		summary := "MQTT 5.0 connection dropped"
+		if opts.AutoReconnect {
+			level = "warn"
+			summary = fmt.Sprintf("MQTT 5.0 connection lost, reconnecting every %s", opts.effectiveReconnectPeriod())
+		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:   "disconnect",
+			Level:   level,
+			Summary: summary,
+		})
 		if s.initialConnectDone.Load() && s.cb.OnDisconnected != nil {
 			s.cb.OnDisconnected(nil)
 		}
@@ -195,6 +345,23 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 	}
 
 	cfg.OnConnectError = func(connectErr error) {
+		var connackErr *autopaho.ConnackError
+		ev := DiagnosticEvent{
+			Stage:   "error",
+			Level:   "error",
+			Summary: "MQTT 5.0 connect attempt failed",
+			Detail:  connectErr.Error(),
+		}
+		if errors.As(connectErr, &connackErr) {
+			rc := int(connackErr.ReasonCode)
+			ev.Stage = "connack"
+			ev.ReasonCode = &rc
+			ev.ReasonName = MQTT5ReasonCodeName(connackErr.ReasonCode)
+			ev.ReasonString = strings.TrimSpace(connackErr.Reason)
+			ev.Summary = fmt.Sprintf("MQTT 5.0 CONNACK rejected (0x%02X %s)", connackErr.ReasonCode, ev.ReasonName)
+		}
+		s.emitDiagnostic(ev)
+
 		select {
 		case errCh <- connectErr:
 		default:
@@ -236,12 +403,24 @@ func (s *Session) startMQTT5(connectCtx context.Context, opts Options) error {
 	// Subscribe initial filters synchronously so subscriptions are active as soon as Connect returns.
 	if subs := s.subsSnapshot(); len(subs) > 0 {
 		subCtx, subCancel := context.WithTimeout(waitCtx, 10*time.Second)
-		_, subErr := cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
+		sa, subErr := cm.Subscribe(subCtx, &paho.Subscribe{Subscriptions: subs})
 		subCancel()
-		if subErr != nil {
+		if err := formatSubackError(sa, subErr); err != nil {
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:   "subscribe",
+				Level:   "error",
+				Summary: fmt.Sprintf("Initial subscribe (%d filter(s)) failed", len(subs)),
+				Detail:  err.Error(),
+			})
 			_ = s.Close(context.Background())
-			return fmt.Errorf("订阅初始主题失败: %w", subErr)
+			return err
 		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:   "subscribe",
+			Level:   "success",
+			Summary: fmt.Sprintf("Initial subscribe confirmed (%d filter(s))", len(subs)),
+			Detail:  formatSubackReasonsSummary(sa),
+		})
 	}
 
 	s.initialConnectDone.Store(true)
@@ -253,6 +432,14 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+
+	dialStart := time.Now()
+	s.emitDiagnostic(DiagnosticEvent{
+		Stage:   "dial",
+		Level:   "info",
+		Summary: fmt.Sprintf("MQTT 3.1.1 connecting to %s", opts.BrokerURL),
+		Detail:  fmt.Sprintf("ClientID=%s, KeepAlive=%s, CleanSession=%t", opts.ClientID, opts.effectiveKeepAlive(), opts.effectiveCleanStart()),
+	})
 
 	clientOpts.SetDefaultPublishHandler(func(_ mqtt311.Client, m mqtt311.Message) {
 		if s.closing.Load() || m == nil {
@@ -276,6 +463,11 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 		if !s.initialConnectDone.Load() || s.closing.Load() {
 			return
 		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:   "reconnect",
+			Level:   "success",
+			Summary: "MQTT 3.1.1 reconnected (CONNACK)",
+		})
 		go func() {
 			subs := s.subsMapSnapshot()
 			if len(subs) > 0 {
@@ -292,6 +484,16 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 		if s.closing.Load() {
 			return
 		}
+		detail := ""
+		if lostErr != nil {
+			detail = lostErr.Error()
+		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:   "disconnect",
+			Level:   "warn",
+			Summary: "MQTT 3.1.1 connection lost",
+			Detail:  detail,
+		})
 		if s.initialConnectDone.Load() && s.cb.OnDisconnected != nil {
 			s.cb.OnDisconnected(lostErr)
 		}
@@ -308,22 +510,52 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 	select {
 	case <-token.Done():
 		if err := token.Error(); err != nil {
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:   "connack",
+				Level:   "error",
+				Summary: "MQTT 3.1.1 connect failed",
+				Detail:  err.Error(),
+			})
 			_ = s.Close(context.Background())
 			return fmt.Errorf("连接 Broker 失败: %w", err)
 		}
 	case <-waitCtx.Done():
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:   "dial",
+			Level:   "error",
+			Summary: "MQTT 3.1.1 connect timed out",
+			Detail:  waitCtx.Err().Error(),
+		})
 		_ = s.Close(context.Background())
 		return fmt.Errorf("连接超时: %w", waitCtx.Err())
 	}
+
+	s.emitDiagnostic(DiagnosticEvent{
+		Stage:      "connack",
+		Level:      "success",
+		Summary:    "MQTT 3.1.1 CONNACK accepted",
+		DurationMs: int64Ptr(time.Since(dialStart).Milliseconds()),
+	})
 
 	if subs := s.subsMapSnapshot(); len(subs) > 0 {
 		subToken := client.SubscribeMultiple(subs, nil)
 		select {
 		case <-subToken.Done():
 			if err := subToken.Error(); err != nil {
+				s.emitDiagnostic(DiagnosticEvent{
+					Stage:   "subscribe",
+					Level:   "error",
+					Summary: fmt.Sprintf("Initial subscribe (%d filter(s)) failed", len(subs)),
+					Detail:  err.Error(),
+				})
 				_ = s.Close(context.Background())
 				return fmt.Errorf("订阅初始主题失败: %w", err)
 			}
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:   "subscribe",
+				Level:   "success",
+				Summary: fmt.Sprintf("Initial subscribe confirmed (%d filter(s))", len(subs)),
+			})
 		case <-waitCtx.Done():
 			_ = s.Close(context.Background())
 			return fmt.Errorf("订阅初始主题超时: %w", waitCtx.Err())
@@ -334,22 +566,28 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 	return nil
 }
 
-// Subscribe registers and sends a live MQTT SUBSCRIBE request.
+// Subscribe registers and sends a live MQTT SUBSCRIBE request with basic QoS.
 func (s *Session) Subscribe(ctx context.Context, topicFilter string, qos byte) error {
+	return s.SubscribeSpec(ctx, SubscriptionSpec{TopicFilter: topicFilter, QoS: qos})
+}
+
+// SubscribeSpec registers and sends a live MQTT SUBSCRIBE request with full MQTT 5.0 subscription options.
+func (s *Session) SubscribeSpec(ctx context.Context, spec SubscriptionSpec) error {
 	if s.closing.Load() {
 		return errors.New("连接已关闭")
 	}
+	spec = normalizeSubSpec(spec)
 	s.mu.Lock()
-	prevQoS, existed := s.subs[topicFilter]
-	s.subs[topicFilter] = qos
+	prevSpec, existed := s.subs[spec.TopicFilter]
+	s.subs[spec.TopicFilter] = spec
 	s.mu.Unlock()
 
 	rollback := func() {
 		s.mu.Lock()
 		if existed {
-			s.subs[topicFilter] = prevQoS
+			s.subs[spec.TopicFilter] = prevSpec
 		} else {
-			delete(s.subs, topicFilter)
+			delete(s.subs, spec.TopicFilter)
 		}
 		s.mu.Unlock()
 	}
@@ -359,22 +597,73 @@ func (s *Session) Subscribe(ctx context.Context, topicFilter string, qos byte) e
 
 	if s.protocolVersion == "5.0" && s.cm != nil {
 		sa, err := s.cm.Subscribe(opCtx, &paho.Subscribe{
-			Subscriptions: []paho.SubscribeOptions{{Topic: topicFilter, QoS: qos}},
+			Subscriptions: []paho.SubscribeOptions{{
+				Topic:             spec.TopicFilter,
+				QoS:               spec.QoS,
+				NoLocal:           spec.NoLocal,
+				RetainAsPublished: spec.RetainAsPublished,
+				RetainHandling:    spec.RetainHandling,
+			}},
 		})
 		if subErr := formatSubackError(sa, err); subErr != nil {
+			var rcPtr *int
+			var rName, rStr string
+			if sa != nil && len(sa.Reasons) > 0 {
+				rc := int(sa.Reasons[0])
+				rcPtr = &rc
+				rName = MQTT5ReasonCodeName(sa.Reasons[0])
+				if sa.Properties != nil {
+					rStr = strings.TrimSpace(sa.Properties.ReasonString)
+				}
+			}
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:        "subscribe",
+				Level:        "error",
+				Summary:      fmt.Sprintf("SUBSCRIBE %s failed", spec.TopicFilter),
+				Detail:       subErr.Error(),
+				ReasonCode:   rcPtr,
+				ReasonName:   rName,
+				ReasonString: rStr,
+			})
 			rollback()
 			return subErr
 		}
+		var rcPtr *int
+		var rName string
+		if sa != nil && len(sa.Reasons) > 0 {
+			rc := int(sa.Reasons[0])
+			rcPtr = &rc
+			rName = MQTT5ReasonCodeName(sa.Reasons[0])
+		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:      "subscribe",
+			Level:      "success",
+			Summary:    fmt.Sprintf("SUBSCRIBE %s confirmed", spec.TopicFilter),
+			Detail:     fmt.Sprintf("QoS=%d, NoLocal=%t, RetainAsPublished=%t, RetainHandling=%d", spec.QoS, spec.NoLocal, spec.RetainAsPublished, spec.RetainHandling),
+			ReasonCode: rcPtr,
+			ReasonName: rName,
+		})
 		return nil
 	}
 	if s.client != nil {
-		token := s.client.Subscribe(topicFilter, qos, nil)
+		token := s.client.Subscribe(spec.TopicFilter, spec.QoS, nil)
 		select {
 		case <-token.Done():
 			if err := token.Error(); err != nil {
+				s.emitDiagnostic(DiagnosticEvent{
+					Stage:   "subscribe",
+					Level:   "error",
+					Summary: fmt.Sprintf("SUBSCRIBE %s failed", spec.TopicFilter),
+					Detail:  err.Error(),
+				})
 				rollback()
 				return err
 			}
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:   "subscribe",
+				Level:   "success",
+				Summary: fmt.Sprintf("SUBSCRIBE %s confirmed (QoS %d)", spec.TopicFilter, spec.QoS),
+			})
 			return nil
 		case <-opCtx.Done():
 			rollback()
@@ -385,29 +674,107 @@ func (s *Session) Subscribe(ctx context.Context, topicFilter string, qos byte) e
 	return errors.New("MQTT 客户端尚未就绪")
 }
 
-func mqtt5SubackReasonName(code byte) string {
+// MQTT5ReasonCodeName maps MQTT 5.0 CONNACK/SUBACK/UNSUBACK/DISCONNECT reason codes to standard descriptions.
+func MQTT5ReasonCodeName(code byte) string {
 	switch code {
+	case 0x00:
+		return "Success / Granted QoS 0"
+	case 0x01:
+		return "Granted QoS 1"
+	case 0x02:
+		return "Granted QoS 2"
+	case 0x04:
+		return "Disconnect with Will Message"
+	case 0x10:
+		return "No matching subscribers"
+	case 0x11:
+		return "No subscription existed"
 	case 0x80:
 		return "Unspecified error"
+	case 0x81:
+		return "Malformed Packet"
+	case 0x82:
+		return "Protocol Error"
 	case 0x83:
 		return "Implementation specific error"
+	case 0x84:
+		return "Unsupported Protocol Version"
+	case 0x85:
+		return "Client Identifier not valid"
+	case 0x86:
+		return "Bad User Name or Password"
 	case 0x87:
 		return "Not authorized"
+	case 0x88:
+		return "Server unavailable"
+	case 0x89:
+		return "Server busy"
+	case 0x8A:
+		return "Banned"
+	case 0x8B:
+		return "Server shutting down"
+	case 0x8C:
+		return "Bad authentication method"
+	case 0x8D:
+		return "Keep Alive timeout"
+	case 0x8E:
+		return "Session taken over"
 	case 0x8F:
 		return "Topic Filter invalid"
+	case 0x90:
+		return "Topic Name invalid"
 	case 0x91:
 		return "Packet Identifier in use"
+	case 0x93:
+		return "Receive Maximum exceeded"
+	case 0x94:
+		return "Topic Alias invalid"
+	case 0x95:
+		return "Packet too large"
+	case 0x96:
+		return "Message rate too high"
 	case 0x97:
 		return "Quota exceeded"
+	case 0x98:
+		return "Administrative action"
+	case 0x99:
+		return "Payload format invalid"
+	case 0x9A:
+		return "Retain not supported"
+	case 0x9B:
+		return "QoS not supported"
+	case 0x9C:
+		return "Use another server"
+	case 0x9D:
+		return "Server moved"
 	case 0x9E:
 		return "Shared Subscriptions not supported"
+	case 0x9F:
+		return "Connection rate exceeded"
+	case 0xA0:
+		return "Maximum connect time"
 	case 0xA1:
 		return "Subscription Identifiers not supported"
 	case 0xA2:
 		return "Wildcard Subscriptions not supported"
 	default:
-		return "Subscription rejected"
+		return fmt.Sprintf("Reason Code 0x%02X", code)
 	}
+}
+
+func formatSubackReasonsSummary(sa *paho.Suback) string {
+	if sa == nil || len(sa.Reasons) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(sa.Reasons))
+	for _, code := range sa.Reasons {
+		parts = append(parts, fmt.Sprintf("0x%02X %s", code, MQTT5ReasonCodeName(code)))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func mqtt5SubackReasonName(code byte) string {
+	return MQTT5ReasonCodeName(code)
 }
 
 func formatSubackError(sa *paho.Suback, err error) error {
@@ -454,14 +821,45 @@ func (s *Session) Unsubscribe(ctx context.Context, topicFilter string) error {
 	defer cancel()
 
 	if s.protocolVersion == "5.0" && s.cm != nil {
-		_, err := s.cm.Unsubscribe(opCtx, &paho.Unsubscribe{Topics: []string{topicFilter}})
-		return err
+		ua, err := s.cm.Unsubscribe(opCtx, &paho.Unsubscribe{Topics: []string{topicFilter}})
+		if err != nil {
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:   "unsubscribe",
+				Level:   "error",
+				Summary: fmt.Sprintf("UNSUBSCRIBE %s failed", topicFilter),
+				Detail:  err.Error(),
+			})
+			return err
+		}
+		var rcPtr *int
+		var rName string
+		if ua != nil && len(ua.Reasons) > 0 {
+			rc := int(ua.Reasons[0])
+			rcPtr = &rc
+			rName = MQTT5ReasonCodeName(ua.Reasons[0])
+		}
+		s.emitDiagnostic(DiagnosticEvent{
+			Stage:      "unsubscribe",
+			Level:      "info",
+			Summary:    fmt.Sprintf("UNSUBSCRIBE %s confirmed", topicFilter),
+			ReasonCode: rcPtr,
+			ReasonName: rName,
+		})
+		return nil
 	}
 	if s.client != nil {
 		token := s.client.Unsubscribe(topicFilter)
 		select {
 		case <-token.Done():
-			return token.Error()
+			if err := token.Error(); err != nil {
+				return err
+			}
+			s.emitDiagnostic(DiagnosticEvent{
+				Stage:   "unsubscribe",
+				Level:   "info",
+				Summary: fmt.Sprintf("UNSUBSCRIBE %s confirmed", topicFilter),
+			})
+			return nil
 		case <-opCtx.Done():
 			return opCtx.Err()
 		}
@@ -516,8 +914,13 @@ func extractPahoPublishProperties(pp *paho.PublishProperties) *MessageProperties
 		return nil
 	}
 	out := &MessageProperties{
+		ContentType:     strings.TrimSpace(pp.ContentType),
 		ResponseTopic:   strings.TrimSpace(pp.ResponseTopic),
 		CorrelationData: string(pp.CorrelationData),
+	}
+	if pp.PayloadFormat != nil {
+		v := *pp.PayloadFormat
+		out.PayloadFormatIndicator = &v
 	}
 	if pp.MessageExpiry != nil {
 		v := *pp.MessageExpiry
@@ -553,6 +956,15 @@ func toPahoPublishProperties(mp *MessageProperties) *paho.PublishProperties {
 	out := &paho.PublishProperties{}
 	hasAny := false
 
+	if mp.PayloadFormatIndicator != nil && (*mp.PayloadFormatIndicator == 0 || *mp.PayloadFormatIndicator == 1) {
+		v := *mp.PayloadFormatIndicator
+		out.PayloadFormat = &v
+		hasAny = true
+	}
+	if ct := strings.TrimSpace(mp.ContentType); ct != "" {
+		out.ContentType = ct
+		hasAny = true
+	}
 	if mp.MessageExpiryInterval != nil {
 		v := *mp.MessageExpiryInterval
 		out.MessageExpiry = &v
@@ -592,6 +1004,11 @@ func (s *Session) Close(ctx context.Context) error {
 	if !s.closing.CompareAndSwap(false, true) {
 		return nil
 	}
+	s.emitDiagnostic(DiagnosticEvent{
+		Stage:   "disconnect",
+		Level:   "info",
+		Summary: "Client initiated disconnect",
+	})
 	s.cancel()
 
 	if s.cm != nil {

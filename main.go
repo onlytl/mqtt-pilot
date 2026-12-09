@@ -29,6 +29,7 @@ var (
 	mqttMessageEvent     = mygo.NewEvent[workspace.Message]("mqtt:message")
 	mqttSysMessageEvent  = mygo.NewEvent[workspace.Message]("mqtt:sysMessage")
 	mqttStateEvent       = mygo.NewEvent[workspace.ConnectionStateEvent]("mqtt:state")
+	mqttDiagEvent        = mygo.NewEvent[workspace.ConnectionDiagEvent]("mqtt:diagnostic")
 	simulatorStatusEvent = mygo.NewEvent[workspace.SimulatorStatus]("simulator:status")
 	backupUpdatedEvent   = mygo.NewEvent[workspace.BackupOverview]("backup:updated")
 	cloudSyncEvent       = mygo.NewEvent[workspace.CloudSyncEvent]("cloud:sync")
@@ -118,8 +119,9 @@ func run() error {
 	}
 
 	// Open SQLite before the native event loop starts so startup I/O cannot block it.
+	dbPath := filepath.Join(dataDir, "mqtt-pilot.sqlite3")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	db, err := storage.Open(ctx, filepath.Join(dataDir, "mqtt-pilot.sqlite3"))
+	db, err := storage.Open(ctx, dbPath)
 	cancel()
 	if err != nil {
 		return err
@@ -130,7 +132,7 @@ func run() error {
 		}
 	}()
 
-	mqttSvc := workspace.NewMQTTWithSys(
+	mqttSvc := workspace.NewMQTTWithHandlers(
 		db,
 		func(msg workspace.Message) {
 			_ = mqttMessageEvent.Broadcast(msg)
@@ -140,6 +142,9 @@ func run() error {
 		},
 		func(ev workspace.ConnectionStateEvent) {
 			_ = mqttStateEvent.Broadcast(ev)
+		},
+		func(ev workspace.ConnectionDiagEvent) {
+			_ = mqttDiagEvent.Broadcast(ev)
 		},
 	)
 	defer mqttSvc.CloseAll()
@@ -171,7 +176,17 @@ func run() error {
 
 	tplSvc := workspace.NewTemplates(db)
 
-	sysSvc := workspace.NewSystemWithDevTools(db, resolveAppVersion(), &devModeEnabled, &workspace.DevToolsHooks{
+	var sysSvc *workspace.System
+	var updaterSvc *workspace.Updater
+
+	sysSvc = workspace.NewSystemWithDevTools(db, resolveAppVersion(), &devModeEnabled, &workspace.DevToolsHooks{
+		DataDir:      dataDir,
+		DBPath:       dbPath,
+		OpenPath:     mygo.Shell.OpenPath,
+		OpenExternal: mygo.Shell.OpenExternal,
+		OnProxyChanged: func(cfg workspace.ProxyConfig) {
+			workspace.ApplyProxyConfig(cfg, cloudSvc, updaterSvc)
+		},
 		Open: func() {
 			if page := currentMainPage(); page != nil {
 				page.OpenDevTools()
@@ -244,10 +259,31 @@ func run() error {
 			}
 			return chosen, nil
 		},
+		OpenFile: func(_ context.Context, title string, extensions []string) (string, error) {
+			var filters []mygo.FileFilter
+			if len(extensions) > 0 {
+				filters = []mygo.FileFilter{{Name: "Certificate / Key", Extensions: extensions}}
+			}
+			paths, openErr := mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:  currentMainWindow(),
+				Title:   title,
+				Filters: filters,
+			})
+			if openErr != nil {
+				if errors.Is(openErr, mygo.ErrCanceled) {
+					return "", nil
+				}
+				return "", openErr
+			}
+			if len(paths) == 0 {
+				return "", nil
+			}
+			return paths[0], nil
+		},
 		SetAppIcon: applyNativeAppIcon,
 	})
 
-	updaterSvc := workspace.NewUpdater(githubRepo, appVersion, &workspace.UpdaterHooks{
+	updaterSvc = workspace.NewUpdater(githubRepo, appVersion, &workspace.UpdaterHooks{
 		CurrentVersion: resolveAppVersion,
 		NativeEnabled:  mygo.Updater.Enabled,
 		NativeCheck: func(ctx context.Context) (workspace.NativeUpdateHandle, error) {
@@ -265,6 +301,10 @@ func run() error {
 			_ = updateProgressEvent.Broadcast(ev)
 		},
 	})
+
+	if initialProxy, proxyErr := sysSvc.GetProxyConfig(context.Background()); proxyErr == nil {
+		workspace.ApplyProxyConfig(initialProxy, cloudSvc, updaterSvc)
+	}
 
 	mygo.Bind(connSvc)
 	mygo.Bind(subSvc)

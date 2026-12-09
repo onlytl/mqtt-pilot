@@ -6,6 +6,9 @@ export type DefaultMessageDisplay = "expanded" | "collapsed";
 export type SubscriptionDisplayMode = "topic" | "alias";
 export type NotificationLevel = "all" | "errors" | "off";
 export type NotificationPosition = "bottomEnd" | "bottomStart" | "topEnd" | "topStart";
+export type UiDensity = "compact" | "standard" | "comfortable";
+export type TimestampFormat = "full" | "timeMs" | "relative";
+export type PublishShortcutMode = "ctrlEnter" | "enter";
 
 export interface AppSettings {
   language: AppLocale;
@@ -14,10 +17,24 @@ export interface AppSettings {
   animationsEnabled: boolean;
   uiFont: string;
   messageFont: string;
+  messageFontSize: number;
+  uiDensity: UiDensity;
   defaultMessageDisplay: DefaultMessageDisplay;
   defaultSubscriptionDisplay: SubscriptionDisplayMode;
   maxMessages: number;
   unlimitedMessages: boolean;
+  timestampFormat: TimestampFormat;
+  longPayloadThreshold: number;
+  jsonIndent: 2 | 4;
+  defaultProtocolVersion: "5.0" | "3.1.1";
+  defaultKeepAlive: number;
+  defaultConnectTimeout: number;
+  defaultClientIdPrefix: string;
+  publishShortcutMode: PublishShortcutMode;
+  clearPayloadAfterPublish: boolean;
+  defaultPublishQos: 0 | 1 | 2;
+  restoreTabsOnStartup: boolean;
+  autoReconnectLastActive: boolean;
   notificationLevel: NotificationLevel;
   notificationPosition: NotificationPosition;
   notificationDurationMs: number;
@@ -36,10 +53,24 @@ export const DEFAULT_SETTINGS: AppSettings = {
   animationsEnabled: true,
   uiFont: "",
   messageFont: "",
+  messageFontSize: 12,
+  uiDensity: "standard",
   defaultMessageDisplay: "expanded",
   defaultSubscriptionDisplay: "topic",
   maxMessages: 500,
   unlimitedMessages: false,
+  timestampFormat: "full",
+  longPayloadThreshold: 12000,
+  jsonIndent: 2,
+  defaultProtocolVersion: "5.0",
+  defaultKeepAlive: 60,
+  defaultConnectTimeout: 10,
+  defaultClientIdPrefix: "mqtt-pilot-",
+  publishShortcutMode: "ctrlEnter",
+  clearPayloadAfterPublish: false,
+  defaultPublishQos: 0,
+  restoreTabsOnStartup: true,
+  autoReconnectLastActive: false,
   notificationLevel: "all",
   notificationPosition: "bottomEnd",
   notificationDurationMs: 5000,
@@ -101,6 +132,15 @@ export function loadSettings(): AppSettings {
           : DEFAULT_SETTINGS.animationsEnabled,
       uiFont: typeof parsed.uiFont === "string" ? parsed.uiFont : "",
       messageFont: typeof parsed.messageFont === "string" ? parsed.messageFont : "",
+      messageFontSize:
+        typeof parsed.messageFontSize === "number" &&
+        Number.isFinite(parsed.messageFontSize)
+          ? Math.min(16, Math.max(11, Math.round(parsed.messageFontSize)))
+          : DEFAULT_SETTINGS.messageFontSize,
+      uiDensity:
+        parsed.uiDensity === "compact" || parsed.uiDensity === "comfortable"
+          ? parsed.uiDensity
+          : DEFAULT_SETTINGS.uiDensity,
       defaultMessageDisplay:
         parsed.defaultMessageDisplay === "collapsed" ? "collapsed" : "expanded",
       defaultSubscriptionDisplay:
@@ -115,6 +155,52 @@ export function loadSettings(): AppSettings {
         typeof parsed.unlimitedMessages === "boolean"
           ? parsed.unlimitedMessages
           : DEFAULT_SETTINGS.unlimitedMessages,
+      timestampFormat:
+        parsed.timestampFormat === "timeMs" || parsed.timestampFormat === "relative"
+          ? parsed.timestampFormat
+          : DEFAULT_SETTINGS.timestampFormat,
+      longPayloadThreshold:
+        typeof parsed.longPayloadThreshold === "number" &&
+        Number.isFinite(parsed.longPayloadThreshold)
+          ? Math.min(100000, Math.max(1000, Math.round(parsed.longPayloadThreshold)))
+          : DEFAULT_SETTINGS.longPayloadThreshold,
+      jsonIndent: parsed.jsonIndent === 4 ? 4 : DEFAULT_SETTINGS.jsonIndent,
+      defaultProtocolVersion:
+        parsed.defaultProtocolVersion === "3.1.1"
+          ? "3.1.1"
+          : DEFAULT_SETTINGS.defaultProtocolVersion,
+      defaultKeepAlive:
+        typeof parsed.defaultKeepAlive === "number" &&
+        Number.isFinite(parsed.defaultKeepAlive)
+          ? Math.min(65535, Math.max(0, Math.round(parsed.defaultKeepAlive)))
+          : DEFAULT_SETTINGS.defaultKeepAlive,
+      defaultConnectTimeout:
+        typeof parsed.defaultConnectTimeout === "number" &&
+        Number.isFinite(parsed.defaultConnectTimeout)
+          ? Math.min(300, Math.max(1, Math.round(parsed.defaultConnectTimeout)))
+          : DEFAULT_SETTINGS.defaultConnectTimeout,
+      defaultClientIdPrefix:
+        typeof parsed.defaultClientIdPrefix === "string" && parsed.defaultClientIdPrefix.trim() !== ""
+          ? parsed.defaultClientIdPrefix.trim().slice(0, 32)
+          : DEFAULT_SETTINGS.defaultClientIdPrefix,
+      publishShortcutMode:
+        parsed.publishShortcutMode === "enter" ? "enter" : DEFAULT_SETTINGS.publishShortcutMode,
+      clearPayloadAfterPublish:
+        typeof parsed.clearPayloadAfterPublish === "boolean"
+          ? parsed.clearPayloadAfterPublish
+          : DEFAULT_SETTINGS.clearPayloadAfterPublish,
+      defaultPublishQos:
+        parsed.defaultPublishQos === 1 || parsed.defaultPublishQos === 2
+          ? parsed.defaultPublishQos
+          : DEFAULT_SETTINGS.defaultPublishQos,
+      restoreTabsOnStartup:
+        typeof parsed.restoreTabsOnStartup === "boolean"
+          ? parsed.restoreTabsOnStartup
+          : DEFAULT_SETTINGS.restoreTabsOnStartup,
+      autoReconnectLastActive:
+        typeof parsed.autoReconnectLastActive === "boolean"
+          ? parsed.autoReconnectLastActive
+          : DEFAULT_SETTINGS.autoReconnectLastActive,
       notificationLevel:
         parsed.notificationLevel === "errors" || parsed.notificationLevel === "off"
           ? parsed.notificationLevel
@@ -183,4 +269,144 @@ export function resolveMessageFontCss(font: string): string {
   return trimmed
     ? `${quoteFontName(trimmed)}, ${DEFAULT_MESSAGE_FONT_STACK}`
     : DEFAULT_MESSAGE_FONT_STACK;
+}
+
+export interface RuntimeEnvironmentInfo {
+  webViewSummary: string;
+  screenInfo: string;
+}
+
+export function parseRuntimeEnvironment(): RuntimeEnvironmentInfo {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  let webViewSummary = "Desktop WebView";
+  const edgeMatch = ua.match(/Edg(?:A|iOS)?\/([\d.]+)/);
+  const chromeMatch = ua.match(/Chrome\/([\d.]+)/);
+  const safariMatch = ua.match(/Version\/([\d.]+).*Safari/);
+  const webkitMatch = ua.match(/AppleWebKit\/([\d.]+)/);
+  if (edgeMatch) {
+    webViewSummary = `Edge WebView2 ${edgeMatch[1]}`;
+  } else if (chromeMatch) {
+    webViewSummary = `Chromium ${chromeMatch[1]}`;
+  } else if (safariMatch) {
+    webViewSummary = `WebKit / Safari ${safariMatch[1]}`;
+  } else if (webkitMatch) {
+    webViewSummary = `WebKit ${webkitMatch[1]}`;
+  }
+
+  let screenInfo = "Unknown";
+  if (typeof window !== "undefined" && typeof window.screen !== "undefined") {
+    const dpr = Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    screenInfo = `${window.screen.width}x${window.screen.height} @ ${dpr.toFixed(dpr % 1 === 0 ? 0 : 2)}x`;
+  }
+  return { webViewSummary, screenInfo };
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export interface SupportInfoDetails {
+  version: string;
+  os: string;
+  arch: string;
+  goVersion?: string;
+  mygoVersion?: string;
+  gitCommit?: string;
+  buildTime?: string;
+  dataDir?: string;
+  dbSizeBytes?: number;
+  schemaVersion?: number;
+  connectionCount?: number;
+  subscriptionCount?: number;
+  messageCount?: number;
+  templateCount?: number;
+}
+
+export function formatSupportInfoText(
+  info: SupportInfoDetails,
+  settings: Pick<AppSettings, "language" | "appearance" | "uiDensity" | "developerMode">,
+  runtimeEnv: RuntimeEnvironmentInfo = parseRuntimeEnvironment(),
+): string {
+  const lines = [
+    `MQTT Pilot v${info.version}`,
+    `OS: ${info.os} (${info.arch})`,
+  ];
+  if (info.goVersion) lines.push(`Go: ${info.goVersion}`);
+  if (info.mygoVersion) lines.push(`MyGo: ${info.mygoVersion}`);
+  if (info.gitCommit || info.buildTime) {
+    lines.push(
+      `Build: ${[info.gitCommit, info.buildTime].filter(Boolean).join(" / ")}`,
+    );
+  }
+  lines.push(`WebView: ${runtimeEnv.webViewSummary}`);
+  lines.push(`Display: ${runtimeEnv.screenInfo}`);
+  lines.push(
+    `Preferences: locale=${settings.language}, theme=${settings.appearance}, density=${settings.uiDensity}, devMode=${settings.developerMode ? "on" : "off"}`,
+  );
+  return lines.join("\n");
+}
+
+export function buildGitHubIssueUrl(repoUrl: string, supportInfoText: string): string {
+  const base = repoUrl.replace(/\/+$/, "");
+  const body = [
+    "### Description",
+    "<!-- Please describe the issue or suggestion here -->",
+    "",
+    "### Environment / Support Info",
+    "```text",
+    supportInfoText,
+    "```",
+  ].join("\n");
+  return `${base}/issues/new?body=${encodeURIComponent(body)}`;
+}
+
+const SENSITIVE_PROP_KEYS = [
+  "auth",
+  "token",
+  "secret",
+  "password",
+  "passwd",
+  "cookie",
+  "key",
+  "sig",
+  "credential",
+];
+
+function isSensitivePropKey(key: string): boolean {
+  const lower = key.trim().toLowerCase();
+  if (!lower) return false;
+  return SENSITIVE_PROP_KEYS.some((tok) => lower.includes(tok));
+}
+
+export function sanitizeWorkspaceJsonForExport(rawJson: string): string {
+  const parsed = JSON.parse(rawJson) as {
+    connections?: Array<
+      Record<string, unknown> & {
+        password?: string;
+        wsHeaders?: Array<{ key: string; value: string }>;
+        connectUserProperties?: Array<{ key: string; value: string }>;
+      }
+    >;
+  };
+  if (Array.isArray(parsed.connections)) {
+    parsed.connections = parsed.connections.map((conn) => ({
+      ...conn,
+      password: conn.password ? "***REDACTED***" : conn.password,
+      wsHeaders: Array.isArray(conn.wsHeaders)
+        ? conn.wsHeaders.map((h) =>
+            isSensitivePropKey(h.key) && h.value ? { ...h, value: "***REDACTED***" } : h,
+          )
+        : conn.wsHeaders,
+      connectUserProperties: Array.isArray(conn.connectUserProperties)
+        ? conn.connectUserProperties.map((p) =>
+            isSensitivePropKey(p.key) && p.value ? { ...p, value: "***REDACTED***" } : p,
+          )
+        : conn.connectUserProperties,
+    }));
+  }
+  return JSON.stringify(parsed, null, 2);
 }

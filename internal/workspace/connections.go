@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -49,11 +50,15 @@ type Connection struct {
 	WillEnabled           bool   `json:"willEnabled"`
 	WillTopic             string `json:"willTopic"`
 	WillPayload           string `json:"willPayload"`
-	WillQoS               int    `json:"willQos"`
-	WillRetained          bool   `json:"willRetained"`
-	WillDelayInterval     int    `json:"willDelayInterval"`
-	Notes                 string `json:"notes"`
-	Position              int    `json:"position"`
+	WillQoS               int            `json:"willQos"`
+	WillRetained          bool           `json:"willRetained"`
+	WillDelayInterval     int            `json:"willDelayInterval"`
+	TLSInsecureSkipVerify bool           `json:"tlsInsecureSkipVerify"`
+	ReceiveMaximum        int            `json:"receiveMaximum"`
+	ConnectUserProperties []UserProperty `json:"connectUserProperties,omitempty"`
+	WSHeaders             []UserProperty `json:"wsHeaders,omitempty"`
+	Notes                 string         `json:"notes"`
+	Position              int            `json:"position"`
 }
 
 // ReorderNodeRequest describes moving a folder or entry to a parent directory and ordering siblings.
@@ -131,7 +136,9 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 		       auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
 		       tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
 		       clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
-		       will_qos, will_retained, will_delay_interval, notes, position
+		       will_qos, will_retained, will_delay_interval,
+		       tls_insecure_skip_verify, receive_maximum, connect_user_properties_json, ws_headers_json,
+		       notes, position
 		FROM connections
 		ORDER BY position, name COLLATE NOCASE, id`)
 	if err != nil {
@@ -141,7 +148,8 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 	items := []Connection{}
 	for rows.Next() {
 		var item Connection
-		var tlsInt, autoReconnectInt, cleanStartInt, willEnabledInt, willRetainedInt int
+		var tlsInt, autoReconnectInt, cleanStartInt, willEnabledInt, willRetainedInt, tlsSkipInt int
+		var connectPropsJSON, wsHeadersJSON string
 		if err := rows.Scan(
 			&item.ID,
 			&item.FolderID,
@@ -169,6 +177,10 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 			&item.WillQoS,
 			&willRetainedInt,
 			&item.WillDelayInterval,
+			&tlsSkipInt,
+			&item.ReceiveMaximum,
+			&connectPropsJSON,
+			&wsHeadersJSON,
 			&item.Notes,
 			&item.Position,
 		); err != nil {
@@ -179,6 +191,9 @@ func listConnections(ctx context.Context, tx *sql.Tx) ([]Connection, error) {
 		item.CleanStart = cleanStartInt != 0
 		item.WillEnabled = willEnabledInt != 0
 		item.WillRetained = willRetainedInt != 0
+		item.TLSInsecureSkipVerify = tlsSkipInt != 0
+		item.ConnectUserProperties = decodeUserPropertiesJSON(connectPropsJSON)
+		item.WSHeaders = decodeUserPropertiesJSON(wsHeadersJSON)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -238,15 +253,20 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 	cleanStartInt := boolToInt(prepared.CleanStart)
 	willEnabledInt := boolToInt(prepared.WillEnabled)
 	willRetainedInt := boolToInt(prepared.WillRetained)
+	tlsSkipInt := boolToInt(prepared.TLSInsecureSkipVerify)
+	connectPropsJSON := encodeUserPropertiesJSON(prepared.ConnectUserProperties)
+	wsHeadersJSON := encodeUserPropertiesJSON(prepared.WSHeaders)
 
 	statement := `INSERT INTO connections (
 		folder_id, name, broker_url, port, client_id, protocol_version,
 		auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
 		tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
 		clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
-		will_qos, will_retained, will_delay_interval, notes, position
+		will_qos, will_retained, will_delay_interval,
+		tls_insecure_skip_verify, receive_maximum, connect_user_properties_json, ws_headers_json,
+		notes, position
 	) VALUES (
-		NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		COALESCE((SELECT MAX(position) + 1 FROM connections WHERE COALESCE(folder_id, 0) = ?), 0)
 	) RETURNING id, position`
 	args := []any{
@@ -275,6 +295,10 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 		prepared.WillQoS,
 		willRetainedInt,
 		prepared.WillDelayInterval,
+		tlsSkipInt,
+		prepared.ReceiveMaximum,
+		connectPropsJSON,
+		wsHeadersJSON,
 		prepared.Notes,
 		prepared.FolderID,
 	}
@@ -284,7 +308,9 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 			auth_type = ?, username = ?, password = ?, ca_cert_path = ?, client_cert_path = ?, client_key_path = ?,
 			tls_enabled = ?, keep_alive = ?, connect_timeout = ?, auto_reconnect = ?, reconnect_period = ?,
 			clean_start = ?, session_expiry_interval = ?, will_enabled = ?, will_topic = ?, will_payload = ?,
-			will_qos = ?, will_retained = ?, will_delay_interval = ?, notes = ?
+			will_qos = ?, will_retained = ?, will_delay_interval = ?,
+			tls_insecure_skip_verify = ?, receive_maximum = ?, connect_user_properties_json = ?, ws_headers_json = ?,
+			notes = ?
 			WHERE id = ? RETURNING id, position`
 		args = []any{
 			prepared.FolderID,
@@ -312,6 +338,10 @@ func (s *Connections) SaveConnection(ctx context.Context, connection Connection)
 			prepared.WillQoS,
 			willRetainedInt,
 			prepared.WillDelayInterval,
+			tlsSkipInt,
+			prepared.ReceiveMaximum,
+			connectPropsJSON,
+			wsHeadersJSON,
 			prepared.Notes,
 			prepared.ID,
 		}
@@ -497,10 +527,11 @@ func (s *Connections) TestConnection(ctx context.Context, connection Connection)
 
 	var tlsCfg *tls.Config
 	if prepared.TLSEnabled || prepared.AuthType == "cert" {
-		tlsCfg, err = mqttclient.BuildTLSConfig(
+		tlsCfg, err = mqttclient.BuildTLSConfigWithOptions(
 			prepared.CACertPath,
 			prepared.ClientCertPath,
 			prepared.ClientKeyPath,
+			prepared.TLSInsecureSkipVerify,
 		)
 		if err != nil {
 			return err
@@ -513,15 +544,18 @@ func (s *Connections) TestConnection(ctx context.Context, connection Connection)
 	}
 
 	opts := mqttclient.Options{
-		BrokerURL:       fullURL,
-		ClientID:        prepared.ClientID,
-		Username:        username,
-		Password:        password,
-		TLSConfig:       tlsCfg,
-		KeepAlive:       time.Duration(prepared.KeepAlive) * time.Second,
-		ConnectTimeout:  time.Duration(prepared.ConnectTimeout) * time.Second,
-		AutoReconnect:   false,
-		ReconnectPeriod: time.Duration(prepared.ReconnectPeriod) * time.Second,
+		BrokerURL:             fullURL,
+		ClientID:              prepared.ClientID,
+		Username:              username,
+		Password:              password,
+		TLSConfig:             tlsCfg,
+		KeepAlive:             time.Duration(prepared.KeepAlive) * time.Second,
+		ConnectTimeout:        time.Duration(prepared.ConnectTimeout) * time.Second,
+		AutoReconnect:         false,
+		ReconnectPeriod:       time.Duration(prepared.ReconnectPeriod) * time.Second,
+		ReceiveMaximum:        uint16(prepared.ReceiveMaximum),
+		ConnectUserProperties: toClientUserProps(prepared.ConnectUserProperties),
+		WSHeaders:             toClientUserProps(prepared.WSHeaders),
 	}
 	return mqttclient.TestConnect(ctx, prepared.ProtocolVersion, opts)
 }
@@ -603,6 +637,11 @@ func prepareConnection(connection Connection, requireName bool) (Connection, str
 	if connection.WillDelayInterval < 0 {
 		return Connection{}, "", errors.New("Will Delay Interval 不能为负数")
 	}
+	if connection.ReceiveMaximum < 0 || connection.ReceiveMaximum > 65535 {
+		return Connection{}, "", errors.New("Receive Maximum 范围须在 0 到 65535 之间")
+	}
+	connection.ConnectUserProperties = normalizeUserPropsSlice(connection.ConnectUserProperties)
+	connection.WSHeaders = normalizeUserPropsSlice(connection.WSHeaders)
 	if connection.WillQoS < 0 || connection.WillQoS > 2 {
 		return Connection{}, "", errors.New("请选择遗嘱消息 QoS 0、1 或 2")
 	}
@@ -698,6 +737,9 @@ func validateBrokerOptions(connection Connection, fullURL string) error {
 		WillQoS:               byte(connection.WillQoS),
 		WillRetained:          connection.WillRetained,
 		WillDelayInterval:     uint32(connection.WillDelayInterval),
+		ReceiveMaximum:        uint16(connection.ReceiveMaximum),
+		ConnectUserProperties: toClientUserProps(connection.ConnectUserProperties),
+		WSHeaders:             toClientUserProps(connection.WSHeaders),
 	}
 	var err error
 	switch connection.ProtocolVersion {
@@ -712,6 +754,66 @@ func validateBrokerOptions(connection Connection, fullURL string) error {
 		return errors.New("请输入有效的 Broker 地址与协议（mqtt/mqtts/ws/wss）。用户名请单独填写")
 	}
 	return nil
+}
+
+func normalizeUserPropsSlice(raw []UserProperty) []UserProperty {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]UserProperty, 0, len(raw))
+	for _, item := range raw {
+		key := strings.TrimSpace(item.Key)
+		if key == "" {
+			continue
+		}
+		out = append(out, UserProperty{Key: key, Value: item.Value})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func toClientUserProps(items []UserProperty) []mqttclient.UserProperty {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]mqttclient.UserProperty, 0, len(items))
+	for _, item := range items {
+		key := strings.TrimSpace(item.Key)
+		if key == "" {
+			continue
+		}
+		out = append(out, mqttclient.UserProperty{Key: key, Value: item.Value})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func encodeUserPropertiesJSON(items []UserProperty) string {
+	cleaned := normalizeUserPropsSlice(items)
+	if len(cleaned) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(cleaned)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func decodeUserPropertiesJSON(raw string) []UserProperty {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var parsed []UserProperty
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return nil
+	}
+	return normalizeUserPropsSlice(parsed)
 }
 
 // DeleteConnection deletes a saved profile and its associated local data.

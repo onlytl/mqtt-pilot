@@ -1,4 +1,5 @@
 import { Selector } from "@astryxdesign/core/Selector";
+import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Check, Slash } from "lucide-react";
 import { useActionState, useState } from "react";
@@ -14,6 +15,7 @@ export type SubscriptionDialogRequest = { mode: "edit" | "delete"; node: TopicNo
 interface SubscriptionDialogProps {
   request: SubscriptionDialogRequest;
   folders: TopicFolder[];
+  protocolVersion?: string;
   onSubmit: (request: SubscriptionDialogRequest) => Promise<void>;
   onClose: () => void;
 }
@@ -23,10 +25,17 @@ const qosOptions = ["0", "1", "2"].map((value) => ({ value, label: `QoS ${value}
 export default function SubscriptionDialog({
   request,
   folders,
+  protocolVersion = "5.0",
   onSubmit,
   onClose,
 }: SubscriptionDialogProps) {
   const { t, locale } = useI18n();
+  const isMqtt5 = protocolVersion === "5.0";
+  const retainHandlingOptions = [
+    { value: "0", label: t("subDialog.retainHandling0") },
+    { value: "1", label: t("subDialog.retainHandling1") },
+    { value: "2", label: t("subDialog.retainHandling2") },
+  ];
   const [draft, setDraft] = useState(request.node);
   const deleting = request.mode === "delete";
   const title =
@@ -166,6 +175,50 @@ export default function SubscriptionDialog({
                 );
               })}
             </div>
+          </div>
+
+          <div className="sub-mqtt5-options">
+            <div className="sub-mqtt5-options-title">{t("subDialog.mqtt5Options")}</div>
+            {!isMqtt5 ? (
+              <p className="sub-mqtt5-options-hint">{t("subDialog.mqtt311Hint")}</p>
+            ) : null}
+            <Switch
+              label={t("subDialog.noLocal")}
+              size="sm"
+              labelSpacing="spread"
+              labelPosition="start"
+              width="100%"
+              value={Boolean(draft.item.noLocal)}
+              isDisabled={pending || !isMqtt5}
+              onChange={(noLocal) =>
+                setDraft({ kind: "entry", item: { ...draft.item, noLocal } })
+              }
+            />
+            <Switch
+              label={t("subDialog.retainAsPublished")}
+              size="sm"
+              labelSpacing="spread"
+              labelPosition="start"
+              width="100%"
+              value={Boolean(draft.item.retainAsPublished)}
+              isDisabled={pending || !isMqtt5}
+              onChange={(retainAsPublished) =>
+                setDraft({ kind: "entry", item: { ...draft.item, retainAsPublished } })
+              }
+            />
+            <Selector
+              label={t("subDialog.retainHandling")}
+              size="sm"
+              options={retainHandlingOptions}
+              value={String(draft.item.retainHandling ?? 0)}
+              isDisabled={pending || !isMqtt5}
+              onChange={(value) => {
+                const rh = Number(value);
+                if (rh === 0 || rh === 1 || rh === 2) {
+                  setDraft({ kind: "entry", item: { ...draft.item, retainHandling: rh } });
+                }
+              }}
+            />
           </div>
         </>
       )}

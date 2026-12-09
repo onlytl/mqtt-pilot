@@ -1,6 +1,7 @@
 :root {
   --app-ui-font: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Roboto, Helvetica, Arial, sans-serif;
   --app-message-font: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Monaco, "Courier New", monospace;
+  --app-message-font-size: 12px;
 }
 
 /* Override Astryx theme layer font variables globally so UI font affects every UI element */
@@ -1494,7 +1495,7 @@ body.is-tree-dragging * {
 .json-highlight-pre {
   margin: 0;
   font-family: var(--app-message-font);
-  font-size: 12px;
+  font-size: var(--app-message-font-size);
   line-height: 1.5;
   color: var(--color-text-primary);
   white-space: pre-wrap;
@@ -1687,7 +1688,7 @@ body.is-tree-dragging * {
 .json-editor-host .cm-content {
   height: 100%;
   font-family: var(--app-message-font);
-  font-size: 12.5px;
+  font-size: var(--app-message-font-size);
 }
 
 .json-editor-host .cm-editor.cm-focused {
@@ -1705,7 +1706,7 @@ body.is-tree-dragging * {
   background: transparent;
   color: var(--color-text-primary);
   font-family: var(--app-message-font);
-  font-size: 12.5px;
+  font-size: var(--app-message-font-size);
   line-height: 1.55;
 }
 
@@ -2675,13 +2676,32 @@ input[type="password"]::-ms-clear {
 .settings-footer {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex: 0 0 40px;
-  height: 40px;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  min-height: 44px;
   gap: 8px;
-  padding: 0 14px;
+  padding: 6px 14px;
   border-block-start: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-background-muted) 25%, var(--color-background-surface));
+}
+
+.settings-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-footer-reset-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings-footer-reset-text {
+  font-size: 12px;
+  color: var(--color-status-warning-text, #d97706);
 }
 
 .visually-hidden-file-input {
@@ -5998,4 +6018,388 @@ input[type="password"]::-ms-clear {
 .shortcuts-row-label {
   font-size: 12.5px;
   color: var(--color-text-primary);
+}
+
+/* Diagnostics Timeline Panel & MQTT 5.0 / TLS / WebSocket Enhancements */
+.diag-toolbar-btn-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.diag-toolbar-error-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-status-danger-text, #ef4444);
+  pointer-events: none;
+}
+
+.diag-panel .sys-panel-icon {
+  color: var(--color-action-primary-background, #2563eb);
+  flex: none;
+}
+
+.diag-panel .sys-panel-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.diag-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+}
+
+.diag-event {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  border-inline-start: 3px solid var(--color-border);
+  background: var(--color-background-elevated);
+}
+
+.diag-event.is-success {
+  border-inline-start-color: var(--color-status-success-text, #16a34a);
+}
+
+.diag-event.is-warn {
+  border-inline-start-color: var(--color-status-warning-text, #d97706);
+}
+
+.diag-event.is-error {
+  border-inline-start-color: var(--color-status-danger-text, #dc2626);
+  background: color-mix(in srgb, var(--color-status-danger-text, #dc2626) 4%, var(--color-background-elevated));
+}
+
+.diag-event.is-info {
+  border-inline-start-color: var(--color-action-primary-background, #2563eb);
+}
+
+.diag-event-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.diag-event-dot {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.diag-icon.is-error {
+  color: var(--color-status-danger-text, #dc2626);
+}
+
+.diag-icon.is-warn {
+  color: var(--color-status-warning-text, #d97706);
+}
+
+.diag-icon.is-success {
+  color: var(--color-status-success-text, #16a34a);
+}
+
+.diag-icon.is-info {
+  color: var(--color-action-primary-background, #2563eb);
+}
+
+.diag-event-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.diag-stage-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--color-surface-secondary);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  flex: none;
+}
+
+.diag-event-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  min-width: 0;
+}
+
+.diag-event-badges {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.diag-latency-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--color-surface-secondary);
+  color: var(--color-text-secondary);
+}
+
+.diag-event-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-start: 21px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.diag-reason-str {
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.cert-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cert-inspect-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-secondary);
+  font-size: 11.5px;
+}
+
+.cert-inspect-card.is-loading {
+  color: var(--color-text-secondary);
+}
+
+.cert-inspect-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.cert-inspect-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.cert-inspect-k {
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.cert-inspect-v {
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
+}
+
+.cert-inspect-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-status-danger-text, #dc2626);
+  font-size: 11.5px;
+}
+
+.tls-insecure-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.tls-insecure-warning {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-status-warning-text, #d97706);
+  background: color-mix(in srgb, var(--color-status-warning-text, #d97706) 10%, transparent);
+}
+
+.connection-ws-desc {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.conn-kv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conn-kv-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.conn-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conn-kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.conn-kv-add {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.sub-mqtt5-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.sub-mqtt5-options-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.sub-mqtt5-options-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--color-text-tertiary);
+}
+
+/* Interface Density Modes */
+[data-density="compact"] .message-card-header {
+  padding-block: 4px;
+}
+
+[data-density="compact"] .message-card-body {
+  padding: 5px 8px 5px 11px;
+}
+
+[data-density="compact"] .explorer-row {
+  min-height: 24px;
+}
+
+[data-density="comfortable"] .message-card-header {
+  padding-block: 9px;
+}
+
+[data-density="comfortable"] .message-card-body {
+  padding: 11px 13px 11px 16px;
+}
+
+[data-density="comfortable"] .explorer-row {
+  min-height: 32px;
+}
+
+/* Settings Dialog Enhancements */
+.settings-storage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 10px 12px;
+}
+
+.settings-storage-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-storage-stat.is-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-storage-stat-label {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+.settings-storage-stat-val {
+  font-size: 15px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
+}
+
+.settings-storage-stat-meta {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+}
+
+.settings-storage-actions-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.settings-storage-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.settings-backup-pwd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-about-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }

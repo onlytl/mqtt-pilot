@@ -4,6 +4,12 @@ import type { MqttMessageProperties, MqttUserProperty } from "./types";
 export function countActiveMqtt5Properties(props?: MqttMessageProperties | null): number {
   if (!props) return 0;
   let count = 0;
+  if (props.payloadFormatIndicator === 0 || props.payloadFormatIndicator === 1) {
+    count += 1;
+  }
+  if (props.contentType && props.contentType.trim() !== "") {
+    count += 1;
+  }
   if (typeof props.messageExpiryInterval === "number" && Number.isFinite(props.messageExpiryInterval) && props.messageExpiryInterval >= 0) {
     count += 1;
   }
@@ -32,6 +38,12 @@ export function normalizeMqtt5Properties(
   if (!props) return undefined;
   const out: MqttMessageProperties = {};
 
+  if (props.payloadFormatIndicator === 0 || props.payloadFormatIndicator === 1) {
+    out.payloadFormatIndicator = props.payloadFormatIndicator;
+  }
+  if (props.contentType && props.contentType.trim() !== "") {
+    out.contentType = props.contentType.trim();
+  }
   if (
     typeof props.messageExpiryInterval === "number" &&
     Number.isFinite(props.messageExpiryInterval) &&
@@ -76,6 +88,13 @@ export function renderMqtt5PropertiesVariables(
   if (!normalized) return undefined;
 
   const rendered: MqttMessageProperties = {};
+  if (normalized.payloadFormatIndicator !== undefined) {
+    rendered.payloadFormatIndicator = normalized.payloadFormatIndicator;
+  }
+  if (normalized.contentType !== undefined) {
+    const val = renderPublishTemplateText(normalized.contentType, ctx).trim();
+    if (val) rendered.contentType = val;
+  }
   if (normalized.messageExpiryInterval !== undefined) {
     rendered.messageExpiryInterval = normalized.messageExpiryInterval;
   }

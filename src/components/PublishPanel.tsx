@@ -29,6 +29,7 @@ import { useI18n } from "../lib/i18n";
 import { countActiveMqtt5Properties, normalizeMqtt5Properties } from "../lib/mqtt5Props";
 import { formatJsonPayload } from "../lib/mqttTopic";
 import { formatPublishVariableTooltip } from "../lib/publishVariables";
+import type { PublishShortcutMode } from "../lib/settings";
 import { buildTemplateFolderOptions } from "../lib/templateCatalog";
 import { useAppToast } from "../lib/toast";
 import type { TreeReorderPlan } from "../lib/treeOrder";
@@ -95,6 +96,8 @@ interface PublishPanelProps {
   onProtoSelectionChange?: (patch: { protoSchemaId?: string; protoMessageType?: string }) => void;
   onOpenCodecManager?: (tab?: CodecDialogTab) => void;
   onPropertiesChange: (properties: MqttMessageProperties | undefined) => void;
+  publishShortcutMode?: PublishShortcutMode;
+  jsonIndent?: 2 | 4;
   onClear: () => void;
   onPublish: () => void;
 }
@@ -153,6 +156,8 @@ export function PublishPanel({
   onProtoSelectionChange,
   onOpenCodecManager,
   onPropertiesChange,
+  publishShortcutMode = "ctrlEnter",
+  jsonIndent = 2,
   onClear,
   onPublish,
 }: PublishPanelProps) {
@@ -329,7 +334,7 @@ export function PublishPanel({
   const variableTooltipText = useMemo(() => formatPublishVariableTooltip(locale), [locale]);
 
   function handleFormatJson() {
-    const result = formatJsonPayload(payload);
+    const result = formatJsonPayload(payload, jsonIndent);
     if (!result.valid) {
       showToast({
         body: t("publish.invalidJson"),
@@ -541,6 +546,37 @@ export function PublishPanel({
 
           <div className="publish-props-grid">
             <TextInput
+              label={t("props.contentType")}
+              size="sm"
+              placeholder={t("props.contentTypePlaceholder")}
+              autoComplete="off"
+              isDisabled={disabled}
+              value={properties?.contentType ?? ""}
+              onChange={(contentType) => patchProperties({ contentType })}
+            />
+            <Selector
+              label={t("props.payloadFormat")}
+              size="sm"
+              isDisabled={disabled}
+              options={[
+                { value: "", label: t("props.payloadFormatUnset") },
+                { value: "0", label: t("props.payloadFormat0") },
+                { value: "1", label: t("props.payloadFormat1") },
+              ]}
+              value={
+                properties?.payloadFormatIndicator === 0 ||
+                properties?.payloadFormatIndicator === 1
+                  ? String(properties.payloadFormatIndicator)
+                  : ""
+              }
+              onChange={(raw) =>
+                patchProperties({
+                  payloadFormatIndicator:
+                    raw === "0" ? 0 : raw === "1" ? 1 : undefined,
+                })
+              }
+            />
+            <TextInput
               label={t("props.responseTopic")}
               size="sm"
               placeholder={t("props.responseTopicPlaceholder")}
@@ -698,6 +734,7 @@ export function PublishPanel({
             value={payload}
             onChange={onPayloadChange}
             onSubmit={canPublish ? onPublish : undefined}
+            shortcutMode={publishShortcutMode}
             readOnly={disabled}
           />
         ) : (
@@ -715,7 +752,14 @@ export function PublishPanel({
             disabled={disabled}
             onChange={(event) => onPayloadChange(event.target.value)}
             onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canPublish) {
+              if (!canPublish || event.key !== "Enter") return;
+              const matchEnter =
+                publishShortcutMode === "enter" &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey;
+              if (matchEnter || event.ctrlKey || event.metaKey) {
                 event.preventDefault();
                 onPublish();
               }

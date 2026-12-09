@@ -30,11 +30,38 @@ export interface MqttUserProperty {
 }
 
 export interface MqttMessageProperties {
+  payloadFormatIndicator?: number;
+  contentType?: string;
   messageExpiryInterval?: number;
   responseTopic?: string;
   correlationData?: string;
   topicAlias?: number;
   userProperties?: MqttUserProperty[];
+}
+
+export type DiagnosticStage =
+  | "dial"
+  | "connack"
+  | "subscribe"
+  | "unsubscribe"
+  | "reconnect"
+  | "disconnect"
+  | "error";
+
+export type DiagnosticLevel = "info" | "success" | "warn" | "error";
+
+export interface ConnectionDiagnosticEvent {
+  id: number;
+  connectionId: number;
+  timestampMs: number;
+  stage: DiagnosticStage | string;
+  level: DiagnosticLevel | string;
+  summary: string;
+  detail?: string;
+  reasonCode?: number;
+  reasonName?: string;
+  reasonString?: string;
+  durationMs?: number;
 }
 
 export interface MqttMessage {

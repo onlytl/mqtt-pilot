@@ -50,13 +50,16 @@ func TestPublishPropertiesRoundTrip(t *testing.T) {
 		t.Fatalf("expected nil paho properties for empty input, got %+v", got)
 	}
 
+	pfi := byte(1)
 	expiry := uint32(120)
 	alias := uint16(7)
 	src := &MessageProperties{
-		MessageExpiryInterval: &expiry,
-		ResponseTopic:         "devices/1/reply",
-		CorrelationData:       "req-9876",
-		TopicAlias:            &alias,
+		PayloadFormatIndicator: &pfi,
+		ContentType:            "application/json",
+		MessageExpiryInterval:  &expiry,
+		ResponseTopic:          "devices/1/reply",
+		CorrelationData:        "req-9876",
+		TopicAlias:             &alias,
 		UserProperties: []UserProperty{
 			{Key: "traceId", Value: "abc-123"},
 			{Key: " ", Value: "ignored"},
@@ -64,16 +67,37 @@ func TestPublishPropertiesRoundTrip(t *testing.T) {
 	}
 
 	pp := toPahoPublishProperties(src)
-	if pp == nil || pp.MessageExpiry == nil || *pp.MessageExpiry != 120 || pp.ResponseTopic != "devices/1/reply" ||
+	if pp == nil || pp.PayloadFormat == nil || *pp.PayloadFormat != 1 || pp.ContentType != "application/json" ||
+		pp.MessageExpiry == nil || *pp.MessageExpiry != 120 || pp.ResponseTopic != "devices/1/reply" ||
 		string(pp.CorrelationData) != "req-9876" || pp.TopicAlias == nil || *pp.TopicAlias != 7 || len(pp.User) != 1 {
 		t.Fatalf("unexpected encoded paho properties: %+v", pp)
 	}
 
 	decoded := extractPahoPublishProperties(pp)
-	if decoded == nil || decoded.MessageExpiryInterval == nil || *decoded.MessageExpiryInterval != 120 ||
+	if decoded == nil || decoded.PayloadFormatIndicator == nil || *decoded.PayloadFormatIndicator != 1 ||
+		decoded.ContentType != "application/json" ||
+		decoded.MessageExpiryInterval == nil || *decoded.MessageExpiryInterval != 120 ||
 		decoded.ResponseTopic != "devices/1/reply" || decoded.CorrelationData != "req-9876" ||
 		decoded.TopicAlias == nil || *decoded.TopicAlias != 7 || len(decoded.UserProperties) != 1 ||
 		decoded.UserProperties[0].Key != "traceId" || decoded.UserProperties[0].Value != "abc-123" {
 		t.Fatalf("unexpected decoded properties: %+v", decoded)
+	}
+}
+
+func TestMQTT5ReasonCodeName(t *testing.T) {
+	cases := []struct {
+		code byte
+		want string
+	}{
+		{0x00, "Success / Granted QoS 0"},
+		{0x87, "Not authorized"},
+		{0x8F, "Topic Filter invalid"},
+		{0x97, "Quota exceeded"},
+		{0xFA, "Reason Code 0xFA"},
+	}
+	for _, tc := range cases {
+		if got := MQTT5ReasonCodeName(tc.code); got != tc.want {
+			t.Errorf("MQTT5ReasonCodeName(0x%02X) = %q, want %q", tc.code, got, tc.want)
+		}
 	}
 }

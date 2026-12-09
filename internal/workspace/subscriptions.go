@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"mqtt-pilot/internal/mqttclient"
 )
 
 // TopicFolder is a directory within one saved connection's subscription tree.
@@ -18,17 +20,20 @@ type TopicFolder struct {
 	Position     int    `json:"position"`
 }
 
-// Subscription stores a topic filter, QoS, alias, enabled state, color tag, and sort position.
+// Subscription stores a topic filter, QoS, MQTT 5.0 subscription options, alias, enabled state, color tag, and sort position.
 type Subscription struct {
-	ID           int64  `json:"id"`
-	ConnectionID int64  `json:"connectionId"`
-	FolderID     int64  `json:"folderId"`
-	TopicFilter  string `json:"topicFilter"`
-	QoS          int    `json:"qos"`
-	Alias        string `json:"alias"`
-	Enabled      bool   `json:"enabled"`
-	Color        string `json:"color"`
-	Position     int    `json:"position"`
+	ID                int64  `json:"id"`
+	ConnectionID      int64  `json:"connectionId"`
+	FolderID          int64  `json:"folderId"`
+	TopicFilter       string `json:"topicFilter"`
+	QoS               int    `json:"qos"`
+	NoLocal           bool   `json:"noLocal"`
+	RetainAsPublished bool   `json:"retainAsPublished"`
+	RetainHandling    int    `json:"retainHandling"`
+	Alias             string `json:"alias"`
+	Enabled           bool   `json:"enabled"`
+	Color             string `json:"color"`
+	Position          int    `json:"position"`
 }
 
 func normalizeSubscriptionColor(color string) string {
@@ -102,7 +107,9 @@ func listTopicFolders(ctx context.Context, tx *sql.Tx, connectionID int64) ([]To
 
 func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]Subscription, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled, color, position FROM subscriptions
+		SELECT id, COALESCE(folder_id, 0), topic_filter, qos,
+		       no_local, retain_as_published, retain_handling,
+		       alias, enabled, color, position FROM subscriptions
 		WHERE connection_id = ? ORDER BY position, topic_filter COLLATE NOCASE, id`, connectionID)
 	if err != nil {
 		return nil, err
@@ -111,12 +118,15 @@ func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]S
 	subscriptions := []Subscription{}
 	for rows.Next() {
 		subscription := Subscription{ConnectionID: connectionID}
-		var enabledInt int
+		var enabledInt, noLocalInt, rapInt int
 		if err := rows.Scan(
 			&subscription.ID,
 			&subscription.FolderID,
 			&subscription.TopicFilter,
 			&subscription.QoS,
+			&noLocalInt,
+			&rapInt,
+			&subscription.RetainHandling,
 			&subscription.Alias,
 			&enabledInt,
 			&subscription.Color,
@@ -125,6 +135,8 @@ func listSubscriptions(ctx context.Context, tx *sql.Tx, connectionID int64) ([]S
 			return nil, err
 		}
 		subscription.Enabled = enabledInt != 0
+		subscription.NoLocal = noLocalInt != 0
+		subscription.RetainAsPublished = rapInt != 0
 		subscriptions = append(subscriptions, subscription)
 	}
 	return subscriptions, rows.Err()
@@ -185,6 +197,9 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 	if subscription.QoS < 0 || subscription.QoS > 2 {
 		return Subscription{}, errors.New("请选择 QoS 0、1 或 2")
 	}
+	if subscription.RetainHandling < 0 || subscription.RetainHandling > 2 {
+		subscription.RetainHandling = 0
+	}
 
 	var oldFilter string
 	if subscription.ID != 0 {
@@ -193,15 +208,18 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 			subscription.ConnectionID, subscription.ID).Scan(&oldFilter)
 	}
 
-	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, alias, enabled, color, connection_id, position)
+	statement := `INSERT INTO subscriptions (folder_id, topic_filter, qos, no_local, retain_as_published, retain_handling, alias, enabled, color, connection_id, position)
 		VALUES (
-			NULLIF(?, 0), ?, ?, ?, ?, ?, ?,
+			NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?,
 			COALESCE((SELECT MAX(position) + 1 FROM subscriptions WHERE connection_id = ? AND COALESCE(folder_id, 0) = ?), 0)
 		) RETURNING id, position`
 	args := []any{
 		subscription.FolderID,
 		subscription.TopicFilter,
 		subscription.QoS,
+		boolToInt(subscription.NoLocal),
+		boolToInt(subscription.RetainAsPublished),
+		subscription.RetainHandling,
 		subscription.Alias,
 		boolToInt(subscription.Enabled),
 		subscription.Color,
@@ -210,12 +228,15 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 		subscription.FolderID,
 	}
 	if subscription.ID != 0 {
-		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?, alias = ?, enabled = ?, color = ?
+		statement = `UPDATE subscriptions SET folder_id = NULLIF(?, 0), topic_filter = ?, qos = ?, no_local = ?, retain_as_published = ?, retain_handling = ?, alias = ?, enabled = ?, color = ?
 			WHERE connection_id = ? AND id = ? RETURNING id, position`
 		args = []any{
 			subscription.FolderID,
 			subscription.TopicFilter,
 			subscription.QoS,
+			boolToInt(subscription.NoLocal),
+			boolToInt(subscription.RetainAsPublished),
+			subscription.RetainHandling,
 			subscription.Alias,
 			boolToInt(subscription.Enabled),
 			subscription.Color,
@@ -232,7 +253,7 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 
 	if s.rt != nil {
 		if subscription.Enabled {
-			if err := s.rt.SyncSubscription(ctx, subscription.ConnectionID, oldFilter, subscription.TopicFilter, subscription.QoS); err != nil {
+			if err := s.rt.syncSubscriptionSpec(ctx, subscription.ConnectionID, oldFilter, toClientSubSpec(subscription)); err != nil {
 				return Subscription{}, err
 			}
 		} else {
@@ -254,13 +275,13 @@ func (s *Subscriptions) SaveSubscription(ctx context.Context, subscription Subsc
 // SetSubscriptionEnabled enables or disables a subscription and syncs with any live MQTT session.
 func (s *Subscriptions) SetSubscriptionEnabled(ctx context.Context, connectionID, id int64, enabled bool) (Subscription, error) {
 	sub := Subscription{ConnectionID: connectionID}
-	var enabledInt int
+	var enabledInt, noLocalInt, rapInt int
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE subscriptions SET enabled = ?
 		WHERE connection_id = ? AND id = ?
-		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled, color, position`,
+		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, no_local, retain_as_published, retain_handling, alias, enabled, color, position`,
 		boolToInt(enabled), connectionID, id,
-	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &sub.Alias, &enabledInt, &sub.Color, &sub.Position)
+	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &noLocalInt, &rapInt, &sub.RetainHandling, &sub.Alias, &enabledInt, &sub.Color, &sub.Position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Subscription{}, errors.New("订阅已不存在")
 	}
@@ -268,10 +289,12 @@ func (s *Subscriptions) SetSubscriptionEnabled(ctx context.Context, connectionID
 		return Subscription{}, fmt.Errorf("update subscription enabled state: %w", err)
 	}
 	sub.Enabled = enabledInt != 0
+	sub.NoLocal = noLocalInt != 0
+	sub.RetainAsPublished = rapInt != 0
 
 	if s.rt != nil {
 		if sub.Enabled {
-			if err := s.rt.SyncSubscription(ctx, connectionID, "", sub.TopicFilter, sub.QoS); err != nil {
+			if err := s.rt.syncSubscriptionSpec(ctx, connectionID, "", toClientSubSpec(sub)); err != nil {
 				return Subscription{}, err
 			}
 		} else {
@@ -299,24 +322,23 @@ func (s *Subscriptions) SetAllSubscriptionsEnabled(ctx context.Context, connecti
 	rows, err := tx.QueryContext(ctx, `
 		UPDATE subscriptions SET enabled = ?
 		WHERE connection_id = ? AND enabled != ?
-		RETURNING topic_filter, qos`,
+		RETURNING topic_filter, qos, no_local, retain_as_published, retain_handling`,
 		targetInt, connectionID, targetInt,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("batch update subscriptions enabled state: %w", err)
 	}
 
-	type toggledItem struct {
-		filter string
-		qos    int
-	}
-	var toggled []toggledItem
+	var toggled []Subscription
 	for rows.Next() {
-		var item toggledItem
-		if scanErr := rows.Scan(&item.filter, &item.qos); scanErr != nil {
+		var item Subscription
+		var noLocalInt, rapInt int
+		if scanErr := rows.Scan(&item.TopicFilter, &item.QoS, &noLocalInt, &rapInt, &item.RetainHandling); scanErr != nil {
 			rows.Close()
 			return 0, fmt.Errorf("scan toggled subscription: %w", scanErr)
 		}
+		item.NoLocal = noLocalInt != 0
+		item.RetainAsPublished = rapInt != 0
 		toggled = append(toggled, item)
 	}
 	if err := rows.Close(); err != nil {
@@ -332,11 +354,11 @@ func (s *Subscriptions) SetAllSubscriptionsEnabled(ctx context.Context, connecti
 	if s.rt != nil {
 		for _, item := range toggled {
 			if enabled {
-				if err := s.rt.SyncSubscription(ctx, connectionID, "", item.filter, item.qos); err != nil {
+				if err := s.rt.syncSubscriptionSpec(ctx, connectionID, "", toClientSubSpec(item)); err != nil {
 					return len(toggled), err
 				}
 			} else {
-				if err := s.rt.RemoveSubscription(ctx, connectionID, item.filter); err != nil {
+				if err := s.rt.RemoveSubscription(ctx, connectionID, item.TopicFilter); err != nil {
 					return len(toggled), err
 				}
 			}
@@ -345,17 +367,31 @@ func (s *Subscriptions) SetAllSubscriptionsEnabled(ctx context.Context, connecti
 	return len(toggled), nil
 }
 
+func toClientSubSpec(sub Subscription) mqttclient.SubscriptionSpec {
+	rh := sub.RetainHandling
+	if rh < 0 || rh > 2 {
+		rh = 0
+	}
+	return mqttclient.SubscriptionSpec{
+		TopicFilter:       sub.TopicFilter,
+		QoS:               byte(sub.QoS),
+		NoLocal:           sub.NoLocal,
+		RetainAsPublished: sub.RetainAsPublished,
+		RetainHandling:    byte(rh),
+	}
+}
+
 // SetSubscriptionColor updates the visual color tag on one saved subscription.
 func (s *Subscriptions) SetSubscriptionColor(ctx context.Context, connectionID, id int64, color string) (Subscription, error) {
 	normalized := normalizeSubscriptionColor(color)
 	sub := Subscription{ConnectionID: connectionID}
-	var enabledInt int
+	var enabledInt, noLocalInt, rapInt int
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE subscriptions SET color = ?
 		WHERE connection_id = ? AND id = ?
-		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, alias, enabled, color, position`,
+		RETURNING id, COALESCE(folder_id, 0), topic_filter, qos, no_local, retain_as_published, retain_handling, alias, enabled, color, position`,
 		normalized, connectionID, id,
-	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &sub.Alias, &enabledInt, &sub.Color, &sub.Position)
+	).Scan(&sub.ID, &sub.FolderID, &sub.TopicFilter, &sub.QoS, &noLocalInt, &rapInt, &sub.RetainHandling, &sub.Alias, &enabledInt, &sub.Color, &sub.Position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Subscription{}, errors.New("订阅已不存在")
 	}
@@ -363,6 +399,8 @@ func (s *Subscriptions) SetSubscriptionColor(ctx context.Context, connectionID, 
 		return Subscription{}, fmt.Errorf("update subscription color: %w", err)
 	}
 	sub.Enabled = enabledInt != 0
+	sub.NoLocal = noLocalInt != 0
+	sub.RetainAsPublished = rapInt != 0
 	return sub, nil
 }
 

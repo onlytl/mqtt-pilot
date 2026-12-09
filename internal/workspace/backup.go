@@ -25,10 +25,12 @@ const (
 
 // BackupPolicy controls automatic backup cadence and local retention limits.
 type BackupPolicy struct {
-	AutoEnabled     bool `json:"autoEnabled"`
-	IntervalMinutes int  `json:"intervalMinutes"`
-	MaxCount        int  `json:"maxCount"`
-	MaxTotalSizeMB  int  `json:"maxTotalSizeMB"`
+	AutoEnabled        bool   `json:"autoEnabled"`
+	IntervalMinutes    int    `json:"intervalMinutes"`
+	MaxCount           int    `json:"maxCount"`
+	MaxTotalSizeMB     int    `json:"maxTotalSizeMB"`
+	EncryptionEnabled  bool   `json:"encryptionEnabled"`
+	EncryptionPassword string `json:"encryptionPassword,omitempty"`
 }
 
 // BackupRecord summarizes a stored backup snapshot shown in the history UI.
@@ -46,6 +48,7 @@ type BackupRecord struct {
 	Subscriptions    int    `json:"subscriptions"`
 	PublishTemplates int    `json:"publishTemplates"`
 	HasClientData    bool   `json:"hasClientData"`
+	Encrypted        bool   `json:"encrypted,omitempty"`
 	ContentHash      string `json:"contentHash"`
 }
 
@@ -75,25 +78,33 @@ type BackupHooks struct {
 }
 
 type backupSummary struct {
-	Folders          int `json:"folders"`
-	Connections      int `json:"connections"`
-	TopicFolders     int `json:"topicFolders"`
-	Subscriptions    int `json:"subscriptions"`
-	TemplateFolders  int `json:"templateFolders"`
-	PublishTemplates int `json:"publishTemplates"`
+	Folders          int  `json:"folders"`
+	Connections      int  `json:"connections"`
+	TopicFolders     int  `json:"topicFolders"`
+	Subscriptions    int  `json:"subscriptions"`
+	TemplateFolders  int  `json:"templateFolders"`
+	PublishTemplates int  `json:"publishTemplates"`
+	HasClientData    bool `json:"hasClientData,omitempty"`
 }
 
 type backupEnvelope struct {
-	SchemaVersion int                   `json:"schemaVersion"`
-	BackupID      string                `json:"backupId"`
-	CreatedAt     string                `json:"createdAt"`
-	CreatedAtMs   int64                 `json:"createdAtMs"`
-	Trigger       string                `json:"trigger"`
-	AppVersion    string                `json:"appVersion"`
-	ContentHash   string                `json:"contentHash"`
-	Summary       backupSummary         `json:"summary"`
-	Workspace     workspaceExportBundle `json:"workspace"`
-	ClientData    json.RawMessage       `json:"clientData,omitempty"`
+	SchemaVersion int                       `json:"schemaVersion"`
+	BackupID      string                    `json:"backupId"`
+	CreatedAt     string                    `json:"createdAt"`
+	CreatedAtMs   int64                     `json:"createdAtMs"`
+	Trigger       string                    `json:"trigger"`
+	AppVersion    string                    `json:"appVersion"`
+	ContentHash   string                    `json:"contentHash"`
+	Encrypted     bool                      `json:"encrypted,omitempty"`
+	Summary       backupSummary             `json:"summary"`
+	Workspace     *workspaceExportBundle    `json:"workspace,omitempty"`
+	ClientData    json.RawMessage           `json:"clientData,omitempty"`
+	CipherPayload *encryptedPayloadEnvelope `json:"cipherPayload,omitempty"`
+}
+
+type backupPlaintextPayload struct {
+	Workspace  workspaceExportBundle `json:"workspace"`
+	ClientData json.RawMessage       `json:"clientData,omitempty"`
 }
 
 // Backup manages scheduled/manual local backup snapshots, retention pruning, and safe restore.
@@ -137,6 +148,10 @@ func normalizeBackupPolicy(p BackupPolicy) BackupPolicy {
 		p.MaxTotalSizeMB = defaultMaxTotalSizeMB
 	} else {
 		p.MaxTotalSizeMB = clampInt(p.MaxTotalSizeMB, 1, 2048)
+	}
+	p.EncryptionPassword = strings.TrimSpace(p.EncryptionPassword)
+	if !p.EncryptionEnabled {
+		// Preserve password only if caller provided one; otherwise leave empty.
 	}
 	return p
 }
@@ -217,7 +232,7 @@ func (b *Backup) savePolicyLocked(policy BackupPolicy) error {
 	if err != nil {
 		return fmt.Errorf("encode backup policy: %w", err)
 	}
-	return writeFileAtomic(path, encoded)
+	return writeFilePrivateAtomic(path, encoded)
 }
 
 func writeFileAtomic(targetPath string, content []byte) error {
@@ -290,7 +305,8 @@ func parseBackupRecordFromFile(fullPath string, info os.FileInfo) (BackupRecord,
 			Connections:      env.Summary.Connections,
 			Subscriptions:    env.Summary.Subscriptions,
 			PublishTemplates: env.Summary.PublishTemplates,
-			HasClientData:    len(env.ClientData) > 0 && string(env.ClientData) != "null",
+			HasClientData:    env.Summary.HasClientData || (len(env.ClientData) > 0 && string(env.ClientData) != "null"),
+			Encrypted:        env.Encrypted && env.CipherPayload != nil,
 			ContentHash:      env.ContentHash,
 		}, true
 	}
@@ -471,6 +487,7 @@ func (b *Backup) createBackupLocked(
 	fileName := id + ".json"
 	filePath := filepath.Join(dir, fileName)
 
+	hasClient := len(clientRaw) > 0 && string(clientRaw) != "null"
 	env := backupEnvelope{
 		SchemaVersion: backupSchemaVersion,
 		BackupID:      id,
@@ -486,9 +503,32 @@ func (b *Backup) createBackupLocked(
 			Subscriptions:    len(bundle.Subscriptions),
 			TemplateFolders:  len(bundle.TemplateFolders),
 			PublishTemplates: len(bundle.PublishTemplates),
+			HasClientData:    hasClient,
 		},
-		Workspace:  bundle,
-		ClientData: clientRaw,
+	}
+
+	if policy.EncryptionEnabled {
+		if strings.TrimSpace(policy.EncryptionPassword) == "" {
+			return BackupRecord{}, BackupOverview{}, false, errors.New("已启用备份加密，但未设置加密密码")
+		}
+		plainBytes, marshalErr := json.Marshal(backupPlaintextPayload{
+			Workspace:  bundle,
+			ClientData: clientRaw,
+		})
+		if marshalErr != nil {
+			return BackupRecord{}, BackupOverview{}, false, fmt.Errorf("encode backup payload for encryption: %w", marshalErr)
+		}
+		enc, encErr := encryptBackupPayload(plainBytes, policy.EncryptionPassword)
+		if encErr != nil {
+			return BackupRecord{}, BackupOverview{}, false, encErr
+		}
+		env.SchemaVersion = 3
+		env.Encrypted = true
+		env.CipherPayload = enc
+	} else {
+		bundleCopy := bundle
+		env.Workspace = &bundleCopy
+		env.ClientData = clientRaw
 	}
 
 	encoded, err := json.MarshalIndent(env, "", "  ")
@@ -529,6 +569,9 @@ func (b *Backup) Overview(_ context.Context) (BackupOverview, error) {
 // SavePolicy updates auto-backup interval and retention limits, pruning older snapshots immediately.
 func (b *Backup) SavePolicy(_ context.Context, policy BackupPolicy) (BackupOverview, error) {
 	normalized := normalizeBackupPolicy(policy)
+	if normalized.EncryptionEnabled && normalized.EncryptionPassword == "" {
+		return BackupOverview{}, errors.New("启用备份加密时必须设置加密密码")
+	}
 
 	b.mu.Lock()
 	if err := b.savePolicyLocked(normalized); err != nil {
@@ -588,6 +631,11 @@ func resolveSafeBackupPath(dir, backupIDOrFile string) (string, error) {
 
 // Restore restores workspace entities from the chosen backup snapshot (`mode`: "replace" or "merge").
 func (b *Backup) Restore(ctx context.Context, backupID string, mode string) (RestoreResult, error) {
+	return b.RestoreWithPassword(ctx, backupID, mode, "")
+}
+
+// RestoreWithPassword restores workspace entities from a plain or AES-256-GCM encrypted backup snapshot.
+func (b *Backup) RestoreWithPassword(ctx context.Context, backupID string, mode string, password string) (RestoreResult, error) {
 	if b.db == nil {
 		return RestoreResult{}, errors.New("数据库未初始化")
 	}
@@ -610,15 +658,39 @@ func (b *Backup) Restore(ctx context.Context, backupID string, mode string) (Res
 	var clientDataJSON string
 
 	var envRaw struct {
-		SchemaVersion int             `json:"schemaVersion"`
-		Workspace     json.RawMessage `json:"workspace"`
-		ClientData    json.RawMessage `json:"clientData"`
+		SchemaVersion int                       `json:"schemaVersion"`
+		Encrypted     bool                      `json:"encrypted"`
+		Workspace     json.RawMessage           `json:"workspace"`
+		ClientData    json.RawMessage           `json:"clientData"`
+		CipherPayload *encryptedPayloadEnvelope `json:"cipherPayload"`
 	}
 	if err := json.Unmarshal(raw, &envRaw); err != nil {
 		return RestoreResult{}, errors.New("备份文件 JSON 格式无效")
 	}
 
-	if envRaw.SchemaVersion >= 2 && len(envRaw.Workspace) > 0 {
+	if envRaw.Encrypted && envRaw.CipherPayload != nil {
+		pass := strings.TrimSpace(password)
+		if pass == "" {
+			b.mu.Lock()
+			pass = b.loadPolicyLocked().EncryptionPassword
+			b.mu.Unlock()
+		}
+		plainBytes, decErr := decryptBackupPayload(envRaw.CipherPayload, pass)
+		if decErr != nil {
+			return RestoreResult{}, decErr
+		}
+		var plain backupPlaintextPayload
+		if err := json.Unmarshal(plainBytes, &plain); err != nil {
+			return RestoreResult{}, fmt.Errorf("解析解密后的备份数据失败: %w", err)
+		}
+		rawWorkspace, _ := json.Marshal(plain.Workspace)
+		if err := json.Unmarshal(rawWorkspace, &importBundle); err != nil {
+			return RestoreResult{}, fmt.Errorf("解析备份工作区数据失败: %w", err)
+		}
+		if len(plain.ClientData) > 0 && string(plain.ClientData) != "null" {
+			clientDataJSON = string(plain.ClientData)
+		}
+	} else if envRaw.SchemaVersion >= 2 && len(envRaw.Workspace) > 0 {
 		if err := json.Unmarshal(envRaw.Workspace, &importBundle); err != nil {
 			return RestoreResult{}, fmt.Errorf("解析备份工作区数据失败: %w", err)
 		}

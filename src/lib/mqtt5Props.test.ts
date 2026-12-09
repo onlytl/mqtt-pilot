@@ -11,6 +11,8 @@ describe("mqtt5Props helpers", () => {
     expect(normalizeMqtt5Properties({})).toBeUndefined();
 
     const normalized = normalizeMqtt5Properties({
+      payloadFormatIndicator: 1,
+      contentType: "  application/json  ",
       responseTopic: "  rpc/reply  ",
       correlationData: "req-42",
       messageExpiryInterval: 60.4,
@@ -22,13 +24,15 @@ describe("mqtt5Props helpers", () => {
     });
 
     expect(normalized).toEqual({
+      payloadFormatIndicator: 1,
+      contentType: "application/json",
       responseTopic: "rpc/reply",
       correlationData: "req-42",
       messageExpiryInterval: 60,
       topicAlias: 5,
       userProperties: [{ key: "env", value: "prod" }],
     });
-    expect(countActiveMqtt5Properties(normalized)).toBe(5);
+    expect(countActiveMqtt5Properties(normalized)).toBe(7);
 
     expect(normalizeMqtt5Properties({ topicAlias: 0, messageExpiryInterval: -1 })).toBeUndefined();
   });

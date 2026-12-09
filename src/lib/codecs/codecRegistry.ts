@@ -233,6 +233,7 @@ export function decodeBinaryWithCodec(
     topic?: string;
     schema?: ProtoSchemaDef;
     messageType?: string;
+    jsonIndent?: 2 | 4;
   },
 ): DecodedPayloadResult {
   try {
@@ -264,7 +265,7 @@ export function decodeBinaryWithCodec(
     }
 
     return {
-      text: JSON.stringify(decoded, null, 2),
+      text: JSON.stringify(decoded, null, options?.jsonIndent ?? 2),
       isJsonValid: true,
       isBinaryFormat: false,
       codecUsed: codec,
@@ -291,6 +292,7 @@ export function decodeMessagePayload(
   format: PayloadFormat,
   codecConfig?: PayloadCodecConfig,
   activeConnectionId?: number,
+  jsonIndent: 2 | 4 = 2,
 ): DecodedPayloadResult {
   const rawBytes = getMessageRawBytes(msg);
 
@@ -334,6 +336,7 @@ export function decodeMessagePayload(
       topic: msg.topic,
       schema,
       messageType,
+      jsonIndent,
     });
   }
 
@@ -345,17 +348,21 @@ export function decodeMessagePayload(
       topic: msg.topic,
       schema,
       messageType: matchedBinding.protoMessageType,
+      jsonIndent,
     });
   }
 
   if (format === "auto") {
     if (msg.topic.startsWith("spBv1.0/") && rawBytes.length > 0) {
-      const spResult = decodeBinaryWithCodec(rawBytes, "sparkplug_b", { topic: msg.topic });
+      const spResult = decodeBinaryWithCodec(rawBytes, "sparkplug_b", {
+        topic: msg.topic,
+        jsonIndent,
+      });
       if (!spResult.codecError) {
         return spResult;
       }
     }
-    const jsonRes = formatJsonPayload(msg.payload);
+    const jsonRes = formatJsonPayload(msg.payload, jsonIndent);
     if (jsonRes.valid) {
       return {
         text: jsonRes.formatted,
@@ -371,7 +378,7 @@ export function decodeMessagePayload(
   }
 
   // Default `"json"` view without matched binding: preserve standard JSON formatting behavior.
-  const res = formatJsonPayload(msg.payload);
+  const res = formatJsonPayload(msg.payload, jsonIndent);
   return {
     text: res.formatted,
     isJsonValid: res.valid,

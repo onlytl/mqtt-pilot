@@ -6,19 +6,61 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"mqtt-pilot/internal/mqttclient"
 )
 
-// SupportInfo describes the running application build and host platform.
+// SupportInfo describes the running application build, host platform, storage, and workspace summary.
 type SupportInfo struct {
-	Version string `json:"version"`
-	OS      string `json:"os"`
-	Arch    string `json:"arch"`
+	Version           string `json:"version"`
+	OS                string `json:"os"`
+	Arch              string `json:"arch"`
+	GoVersion         string `json:"goVersion"`
+	MyGoVersion       string `json:"mygoVersion,omitempty"`
+	GitCommit         string `json:"gitCommit,omitempty"`
+	BuildTime         string `json:"buildTime,omitempty"`
+	DataDir           string `json:"dataDir,omitempty"`
+	DBPath            string `json:"dbPath,omitempty"`
+	DBSizeBytes       int64  `json:"dbSizeBytes"`
+	SchemaVersion     int64  `json:"schemaVersion"`
+	ConnectionCount   int    `json:"connectionCount"`
+	SubscriptionCount int    `json:"subscriptionCount"`
+	MessageCount      int    `json:"messageCount"`
+	TemplateCount     int    `json:"templateCount"`
+}
+
+// StorageStats reports SQLite disk footprint and row counts for storage maintenance UI.
+type StorageStats struct {
+	DBPath            string `json:"dbPath"`
+	DBSizeBytes       int64  `json:"dbSizeBytes"`
+	SchemaVersion     int64  `json:"schemaVersion"`
+	ConnectionCount   int    `json:"connectionCount"`
+	SubscriptionCount int    `json:"subscriptionCount"`
+	MessageCount      int    `json:"messageCount"`
+	TemplateCount     int    `json:"templateCount"`
+	OldestMessageMs   int64  `json:"oldestMessageMs"`
+}
+
+// PruneMessagesRequest configures deleting historical messages and optional SQLite VACUUM compaction.
+type PruneMessagesRequest struct {
+	ConnectionID  int64 `json:"connectionId"`
+	OlderThanDays int   `json:"olderThanDays"`
+	Vacuum        bool  `json:"vacuum"`
+}
+
+// PruneMessagesResult reports how many messages were deleted and SQLite byte size before/after compaction.
+type PruneMessagesResult struct {
+	DeletedCount int64 `json:"deletedCount"`
+	BeforeBytes  int64 `json:"beforeBytes"`
+	AfterBytes   int64 `json:"afterBytes"`
 }
 
 // ImportResult reports how many folders, connections, subscriptions, and templates were imported.
@@ -60,23 +102,35 @@ type SaveFileResult struct {
 // Returning an empty path with nil error indicates the user canceled the dialog.
 type SaveFilePicker func(ctx context.Context, title, defaultName, extension string) (string, error)
 
+// OpenFilePicker prompts the user to select an existing file on disk.
+type OpenFilePicker func(ctx context.Context, title string, extensions []string) (string, error)
+
 // DevToolsHooks provides native WebView inspector and OS file dialog callbacks owned by the app window layer.
 type DevToolsHooks struct {
-	Open       func()
-	Close      func()
-	Toggle     func()
-	IsOpen     func() bool
-	SaveFile   SaveFilePicker
-	SetAppIcon func(pngBytes []byte) error
+	Open           func()
+	Close          func()
+	Toggle         func()
+	IsOpen         func() bool
+	SaveFile       SaveFilePicker
+	OpenFile       OpenFilePicker
+	SetAppIcon     func(pngBytes []byte) error
+	DataDir        string
+	DBPath         string
+	OpenPath       func(path string) error
+	OpenExternal   func(url string) error
+	OnProxyChanged func(cfg ProxyConfig)
 }
 
 // System exposes platform metadata, installed fonts, workspace backup import/export, and developer console controls.
 type System struct {
 	db             *sql.DB
 	version        string
+	dataDir        string
+	dbPath         string
 	devMode        *atomic.Bool
 	devHooks       *DevToolsHooks
 	saveFilePicker SaveFilePicker
+	openFilePicker OpenFilePicker
 }
 
 // NewSystem creates the system utility service bound to the SQLite database.
@@ -94,15 +148,23 @@ func NewSystemWithDevTools(db *sql.DB, version string, devMode *atomic.Bool, hoo
 		devMode = &atomic.Bool{}
 	}
 	var savePicker SaveFilePicker
+	var openPicker OpenFilePicker
+	var dataDir, dbPath string
 	if hooks != nil {
 		savePicker = hooks.SaveFile
+		openPicker = hooks.OpenFile
+		dataDir = strings.TrimSpace(hooks.DataDir)
+		dbPath = strings.TrimSpace(hooks.DBPath)
 	}
 	return &System{
 		db:             db,
 		version:        version,
+		dataDir:        dataDir,
+		dbPath:         dbPath,
 		devMode:        devMode,
 		devHooks:       hooks,
 		saveFilePicker: savePicker,
+		openFilePicker: openPicker,
 	}
 }
 
@@ -161,8 +223,8 @@ func (s *System) SetAppIconColor(_ context.Context, colorID string) error {
 	return s.devHooks.SetAppIcon(pngBytes)
 }
 
-// SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy.
-func (s *System) SupportInfo(_ context.Context) SupportInfo {
+// SupportInfo returns application build, host platform, storage, and workspace count metadata for troubleshooting.
+func (s *System) SupportInfo(ctx context.Context) SupportInfo {
 	osName := runtime.GOOS
 	switch runtime.GOOS {
 	case "windows":
@@ -172,11 +234,239 @@ func (s *System) SupportInfo(_ context.Context) SupportInfo {
 	case "linux":
 		osName = "Linux"
 	}
-	return SupportInfo{
-		Version: s.version,
-		OS:      osName,
-		Arch:    runtime.GOARCH,
+
+	var mygoVersion, gitCommit, buildTime string
+	if bi, ok := debug.ReadBuildInfo(); ok && bi != nil {
+		for _, dep := range bi.Deps {
+			if dep.Path == "github.com/egoist/mygo" {
+				mygoVersion = dep.Version
+				break
+			}
+		}
+		var vcsRev string
+		var vcsDirty bool
+		for _, setting := range bi.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				vcsRev = setting.Value
+			case "vcs.time":
+				buildTime = setting.Value
+			case "vcs.modified":
+				vcsDirty = setting.Value == "true"
+			}
+		}
+		if vcsRev != "" {
+			if len(vcsRev) > 8 {
+				vcsRev = vcsRev[:8]
+			}
+			if vcsDirty {
+				vcsRev += "-dirty"
+			}
+			gitCommit = vcsRev
+		}
 	}
+
+	stats, _ := s.queryStorageStats(ctx)
+	dataDir := s.dataDir
+	if dataDir == "" && stats.DBPath != "" {
+		dataDir = filepath.Dir(stats.DBPath)
+	}
+
+	return SupportInfo{
+		Version:           s.version,
+		OS:                osName,
+		Arch:              runtime.GOARCH,
+		GoVersion:         runtime.Version(),
+		MyGoVersion:       mygoVersion,
+		GitCommit:         gitCommit,
+		BuildTime:         buildTime,
+		DataDir:           dataDir,
+		DBPath:            stats.DBPath,
+		DBSizeBytes:       stats.DBSizeBytes,
+		SchemaVersion:     stats.SchemaVersion,
+		ConnectionCount:   stats.ConnectionCount,
+		SubscriptionCount: stats.SubscriptionCount,
+		MessageCount:      stats.MessageCount,
+		TemplateCount:     stats.TemplateCount,
+	}
+}
+
+func (s *System) resolveDBPath(ctx context.Context) string {
+	if s.dbPath != "" {
+		return s.dbPath
+	}
+	if s.db == nil {
+		return ""
+	}
+	rows, err := s.db.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if scanErr := rows.Scan(&seq, &name, &file); scanErr == nil && name == "main" {
+			return strings.TrimSpace(file)
+		}
+	}
+	return ""
+}
+
+func sqliteTotalDiskBytes(dbPath string) int64 {
+	if dbPath == "" || strings.HasPrefix(dbPath, ":memory:") {
+		return 0
+	}
+	var total int64
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if info, err := os.Stat(dbPath + suffix); err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
+func (s *System) queryStorageStats(ctx context.Context) (StorageStats, error) {
+	dbPath := s.resolveDBPath(ctx)
+	stats := StorageStats{
+		DBPath:      dbPath,
+		DBSizeBytes: sqliteTotalDiskBytes(dbPath),
+	}
+	if s.db == nil {
+		return stats, nil
+	}
+
+	_ = s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = 1").Scan(&stats.SchemaVersion)
+	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM connections").Scan(&stats.ConnectionCount)
+	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM subscriptions").Scan(&stats.SubscriptionCount)
+	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MIN(timestamp_ms), 0) FROM messages").Scan(&stats.MessageCount, &stats.OldestMessageMs)
+	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM publish_templates").Scan(&stats.TemplateCount)
+	return stats, nil
+}
+
+// GetStorageStats returns SQLite database footprint, schema version, and record counts.
+func (s *System) GetStorageStats(ctx context.Context) (StorageStats, error) {
+	if s.db == nil {
+		return StorageStats{}, errors.New("数据库未初始化")
+	}
+	return s.queryStorageStats(ctx)
+}
+
+func (s *System) compactSQLite(ctx context.Context) error {
+	if s.db == nil {
+		return errors.New("数据库未初始化")
+	}
+	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
+		return fmt.Errorf("压缩数据库失败: %w", err)
+	}
+	return nil
+}
+
+// PruneMessages deletes historical messages matching age/connection filters and optionally runs SQLite VACUUM.
+func (s *System) PruneMessages(ctx context.Context, req PruneMessagesRequest) (PruneMessagesResult, error) {
+	if s.db == nil {
+		return PruneMessagesResult{}, errors.New("数据库未初始化")
+	}
+	dbPath := s.resolveDBPath(ctx)
+	beforeBytes := sqliteTotalDiskBytes(dbPath)
+
+	var query strings.Builder
+	var args []any
+	query.WriteString("DELETE FROM messages WHERE 1=1")
+	if req.ConnectionID > 0 {
+		query.WriteString(" AND connection_id = ?")
+		args = append(args, req.ConnectionID)
+	}
+	if req.OlderThanDays > 0 {
+		cutoffMs := time.Now().Add(-time.Duration(req.OlderThanDays) * 24 * time.Hour).UnixMilli()
+		query.WriteString(" AND timestamp_ms < ?")
+		args = append(args, cutoffMs)
+	}
+
+	res, err := s.db.ExecContext(ctx, query.String(), args...)
+	if err != nil {
+		return PruneMessagesResult{}, fmt.Errorf("清理历史消息失败: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+
+	if req.Vacuum {
+		if vacErr := s.compactSQLite(ctx); vacErr != nil {
+			return PruneMessagesResult{}, vacErr
+		}
+	}
+
+	afterBytes := sqliteTotalDiskBytes(dbPath)
+	return PruneMessagesResult{
+		DeletedCount: deleted,
+		BeforeBytes:  beforeBytes,
+		AfterBytes:   afterBytes,
+	}, nil
+}
+
+// VacuumDatabase runs WAL checkpoint and SQLite VACUUM to reclaim unused disk pages.
+func (s *System) VacuumDatabase(ctx context.Context) (PruneMessagesResult, error) {
+	if s.db == nil {
+		return PruneMessagesResult{}, errors.New("数据库未初始化")
+	}
+	dbPath := s.resolveDBPath(ctx)
+	beforeBytes := sqliteTotalDiskBytes(dbPath)
+	if err := s.compactSQLite(ctx); err != nil {
+		return PruneMessagesResult{}, err
+	}
+	afterBytes := sqliteTotalDiskBytes(dbPath)
+	return PruneMessagesResult{
+		DeletedCount: 0,
+		BeforeBytes:  beforeBytes,
+		AfterBytes:   afterBytes,
+	}, nil
+}
+
+// OpenDataDir opens the application data directory in the OS file explorer.
+func (s *System) OpenDataDir(ctx context.Context) error {
+	dir := s.dataDir
+	if dir == "" {
+		if dbPath := s.resolveDBPath(ctx); dbPath != "" {
+			dir = filepath.Dir(dbPath)
+		}
+	}
+	if dir == "" {
+		return errors.New("数据目录尚未初始化")
+	}
+	if s.devHooks == nil || s.devHooks.OpenPath == nil {
+		return errors.New("当前环境不支持打开本地目录")
+	}
+	return s.devHooks.OpenPath(dir)
+}
+
+// OpenExternalURL opens an http:// or https:// URL in the user's default system browser.
+func (s *System) OpenExternalURL(_ context.Context, rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return errors.New("仅允许打开 HTTP/HTTPS 链接")
+	}
+	if s.devHooks == nil || s.devHooks.OpenExternal == nil {
+		return errors.New("当前环境不支持打开外部链接")
+	}
+	return s.devHooks.OpenExternal(trimmed)
+}
+
+// GetProxyConfig returns the saved outbound network proxy settings.
+func (s *System) GetProxyConfig(_ context.Context) (ProxyConfig, error) {
+	return loadProxyConfig(s.dataDir), nil
+}
+
+// SaveProxyConfig validates, persists, and hot-reloads the outbound HTTP proxy configuration.
+func (s *System) SaveProxyConfig(_ context.Context, cfg ProxyConfig) (ProxyConfig, error) {
+	saved, err := saveProxyConfig(s.dataDir, cfg)
+	if err != nil {
+		return ProxyConfig{}, err
+	}
+	if s.devHooks != nil && s.devHooks.OnProxyChanged != nil {
+		s.devHooks.OnProxyChanged(saved)
+	}
+	return saved, nil
 }
 
 // ListSystemFonts returns sorted unique font family names installed on the host OS.
@@ -237,8 +527,60 @@ func exportWorkspaceBundle(ctx context.Context, db *sql.DB) (workspaceExportBund
 	}, nil
 }
 
+const redactedSecretValue = "***REDACTED***"
+
+func isSensitiveHeaderKey(key string) bool {
+	k := strings.ToLower(strings.TrimSpace(key))
+	if k == "" {
+		return false
+	}
+	for _, token := range []string{"auth", "token", "secret", "password", "passwd", "cookie", "key", "sig", "credential"} {
+		if strings.Contains(k, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeUserPropsForExport(items []UserProperty) []UserProperty {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]UserProperty, len(items))
+	for i, item := range items {
+		out[i] = item
+		if isSensitiveHeaderKey(item.Key) && item.Value != "" {
+			out[i].Value = redactedSecretValue
+		}
+	}
+	return out
+}
+
+func sanitizeExportBundle(bundle workspaceExportBundle) workspaceExportBundle {
+	if len(bundle.Connections) == 0 {
+		return bundle
+	}
+	sanitized := make([]Connection, len(bundle.Connections))
+	for i, conn := range bundle.Connections {
+		c := conn
+		if c.Password != "" {
+			c.Password = redactedSecretValue
+		}
+		c.WSHeaders = sanitizeUserPropsForExport(c.WSHeaders)
+		c.ConnectUserProperties = sanitizeUserPropsForExport(c.ConnectUserProperties)
+		sanitized[i] = c
+	}
+	bundle.Connections = sanitized
+	return bundle
+}
+
 // ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON.
 func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
+	return s.ExportWorkspaceWithOptions(ctx, false)
+}
+
+// ExportWorkspaceWithOptions serializes the workspace JSON, optionally redacting passwords and auth headers.
+func (s *System) ExportWorkspaceWithOptions(ctx context.Context, sanitizeSecrets bool) (string, error) {
 	if s.db == nil {
 		return "", errors.New("数据库未初始化")
 	}
@@ -246,6 +588,9 @@ func (s *System) ExportWorkspace(ctx context.Context) (string, error) {
 	bundle, err := exportWorkspaceBundle(ctx, s.db)
 	if err != nil {
 		return "", err
+	}
+	if sanitizeSecrets {
+		bundle = sanitizeExportBundle(bundle)
 	}
 	encoded, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
@@ -294,6 +639,23 @@ func (s *System) SaveTextFile(ctx context.Context, req SaveFileRequest) (SaveFil
 		return SaveFileResult{}, fmt.Errorf("write export file: %w", err)
 	}
 	return SaveFileResult{Saved: true, Path: chosenPath}, nil
+}
+
+// PickCertificateFile prompts the user via native file picker to select a PEM/CRT/KEY certificate file.
+func (s *System) PickCertificateFile(ctx context.Context, title string) (string, error) {
+	if s.openFilePicker == nil {
+		return "", errors.New("当前窗口不支持文件选择对话框")
+	}
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		cleanTitle = "选择证书或私钥文件"
+	}
+	return s.openFilePicker(ctx, cleanTitle, []string{"pem", "crt", "cer", "der", "key"})
+}
+
+// InspectCertificate parses a PEM certificate or key file and verifies optional hostname match against brokerHost.
+func (s *System) InspectCertificate(_ context.Context, filePath, brokerHost string) (mqttclient.CertInspectResult, error) {
+	return mqttclient.InspectCertificateFile(filePath, brokerHost)
 }
 
 type importedSubscription struct {
@@ -430,8 +792,10 @@ func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceIm
 				auth_type, username, password, ca_cert_path, client_cert_path, client_key_path,
 				tls_enabled, keep_alive, connect_timeout, auto_reconnect, reconnect_period,
 				clean_start, session_expiry_interval, will_enabled, will_topic, will_payload,
-				will_qos, will_retained, will_delay_interval, notes, position
-			) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+				will_qos, will_retained, will_delay_interval,
+				tls_insecure_skip_verify, receive_maximum, connect_user_properties_json, ws_headers_json,
+				notes, position
+			) VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			prepared.FolderID,
 			prepared.Name,
 			prepared.BrokerURL,
@@ -457,6 +821,10 @@ func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceIm
 			prepared.WillQoS,
 			boolToInt(prepared.WillRetained),
 			prepared.WillDelayInterval,
+			boolToInt(prepared.TLSInsecureSkipVerify),
+			prepared.ReceiveMaximum,
+			encodeUserPropertiesJSON(prepared.ConnectUserProperties),
+			encodeUserPropertiesJSON(prepared.WSHeaders),
 			prepared.Notes,
 			prepared.Position,
 		).Scan(&newID); err != nil {
@@ -546,13 +914,20 @@ func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceIm
 		if sub.Enabled != nil {
 			enabled = *sub.Enabled
 		}
+		rh := sub.RetainHandling
+		if rh < 0 || rh > 2 {
+			rh = 0
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscriptions (connection_id, folder_id, topic_filter, qos, alias, enabled, color, position)
-			VALUES (?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO subscriptions (connection_id, folder_id, topic_filter, qos, no_local, retain_as_published, retain_handling, alias, enabled, color, position)
+			VALUES (?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			mappedConnID,
 			mappedFolderID,
 			filter,
 			qos,
+			boolToInt(sub.NoLocal),
+			boolToInt(sub.RetainAsPublished),
+			rh,
 			strings.TrimSpace(sub.Alias),
 			boolToInt(enabled),
 			normalizeSubscriptionColor(sub.Color),

@@ -5,6 +5,8 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Check,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   FolderPlus,
   Hash,
@@ -52,6 +54,8 @@ interface SubscriptionSidebarProps {
   onDisplayModeChange: (mode: SubscriptionDisplayMode) => void;
   collapsedFolderIds: readonly number[];
   onToggleFolderExpanded: (folderId: number, expanded: boolean) => void;
+  onExpandAllFolders?: () => void;
+  onCollapseAllFolders?: () => void;
   onReorder: (plan: TreeReorderPlan) => void;
   messages: MqttMessage[];
   onSelectScope: (selection: ExplorerSelection | null) => void;
@@ -79,6 +83,8 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
   onDisplayModeChange,
   collapsedFolderIds,
   onToggleFolderExpanded,
+  onExpandAllFolders,
+  onCollapseAllFolders,
   onReorder,
   messages,
   onSelectScope,
@@ -107,6 +113,11 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
     }
     return { enabledCount: enabled, disabledCount: disabled };
   }, [catalog.subscriptions]);
+
+  const hasFolders = catalog.folders.length > 0;
+  const allFoldersExpanded = collapsedFolderIds.length === 0;
+  const allFoldersCollapsed =
+    hasFolders && catalog.folders.every((folder) => collapsedFolderIds.includes(folder.id));
 
   const { subMatchCounts, folderMatchCounts } = useMemo(() => {
     const subCounts = new Map<number, number>();
@@ -213,6 +224,21 @@ export const SubscriptionSidebar = memo(function SubscriptionSidebar({
                   icon: <PauseCircle size={14} aria-hidden="true" />,
                   isDisabled: catalog.subscriptions.length === 0 || enabledCount === 0,
                   onClick: () => onSetAllEnabled(false),
+                },
+                { type: "divider" },
+                {
+                  id: "expand-all-folders",
+                  label: t("topics.expandAllFolders"),
+                  icon: <ChevronsUpDown size={14} aria-hidden="true" />,
+                  isDisabled: !hasFolders || allFoldersExpanded,
+                  onClick: () => onExpandAllFolders?.(),
+                },
+                {
+                  id: "collapse-all-folders",
+                  label: t("topics.collapseAllFolders"),
+                  icon: <ChevronsDownUp size={14} aria-hidden="true" />,
+                  isDisabled: !hasFolders || allFoldersCollapsed,
+                  onClick: () => onCollapseAllFolders?.(),
                 },
                 { type: "divider" },
                 {

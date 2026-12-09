@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ type Options struct {
 	WillQoS               byte
 	WillRetained          bool
 	WillDelayInterval     uint32
+	ReceiveMaximum        uint16
+	ConnectUserProperties []UserProperty
+	WSHeaders             []UserProperty
 }
 
 func (o Options) effectiveCleanStart() bool {
@@ -110,6 +114,35 @@ func (o Options) MQTT5() (autopaho.ClientConfig, error) {
 			}
 		}
 	}
+	if o.ReceiveMaximum > 0 || len(o.ConnectUserProperties) > 0 {
+		receiveMax := o.ReceiveMaximum
+		userProps := append([]UserProperty(nil), o.ConnectUserProperties...)
+		cfg.ConnectPacketBuilder = func(cp *paho.Connect, _ *url.URL) (*paho.Connect, error) {
+			if cp.Properties == nil {
+				cp.Properties = &paho.ConnectProperties{}
+			}
+			if receiveMax > 0 {
+				v := receiveMax
+				cp.Properties.ReceiveMaximum = &v
+			}
+			for _, item := range userProps {
+				if key := strings.TrimSpace(item.Key); key != "" {
+					cp.Properties.User.Add(key, item.Value)
+				}
+			}
+			return cp, nil
+		}
+	}
+	if len(o.WSHeaders) > 0 {
+		hdr := buildHTTPHeader(o.WSHeaders)
+		if len(hdr) > 0 {
+			cfg.WebSocketCfg = &autopaho.WebSocketConfig{
+				Header: func(_ *url.URL, _ *tls.Config) http.Header {
+					return hdr.Clone()
+				},
+			}
+		}
+	}
 	return cfg, nil
 }
 
@@ -135,7 +168,24 @@ func (o Options) MQTT311() (*mqtt311.ClientOptions, error) {
 	if willTopic := strings.TrimSpace(o.WillTopic); o.WillEnabled && willTopic != "" {
 		opts.SetWill(willTopic, o.WillPayload, o.WillQoS, o.WillRetained)
 	}
+	if len(o.WSHeaders) > 0 {
+		if hdr := buildHTTPHeader(o.WSHeaders); len(hdr) > 0 {
+			opts.SetHTTPHeaders(hdr)
+		}
+	}
 	return opts, nil
+}
+
+func buildHTTPHeader(items []UserProperty) http.Header {
+	hdr := make(http.Header)
+	for _, item := range items {
+		key := strings.TrimSpace(item.Key)
+		if key == "" {
+			continue
+		}
+		hdr.Add(key, item.Value)
+	}
+	return hdr
 }
 
 func parseBroker(address string) (*url.URL, error) {

@@ -39,6 +39,7 @@ import {
   formatTimestamp,
   getMessageByteLength,
 } from "../lib/mqttTopic";
+import type { TimestampFormat } from "../lib/settings";
 import {
   buildTopicTree,
   collectBranchPaths,
@@ -53,6 +54,8 @@ interface TopicTreeViewProps {
   payloadFormat: PayloadFormat;
   codecConfig?: PayloadCodecConfig;
   codecVersion?: number;
+  timestampFormat?: TimestampFormat;
+  jsonIndent?: 2 | 4;
   isConnected: boolean;
   onFillPublish: (
     topic: string,
@@ -91,12 +94,13 @@ function formatInspectorPayload(
   msg: MqttMessage,
   format: PayloadFormat,
   codecConfig?: PayloadCodecConfig,
+  jsonIndent: 2 | 4 = 2,
 ): FormattedInspectorPayload {
   if (!msg.payload && !msg.payloadBase64) {
     return { text: "", tokens: null, isBinaryFormat: false };
   }
 
-  const decoded = decodeMessagePayload(msg, format, codecConfig, msg.connectionId);
+  const decoded = decodeMessagePayload(msg, format, codecConfig, msg.connectionId, jsonIndent);
   const tokens =
     (format === "json" ||
       format === "auto" ||
@@ -124,6 +128,8 @@ export function TopicTreeView({
   payloadFormat,
   codecConfig,
   codecVersion = 0,
+  timestampFormat = "full",
+  jsonIndent = 2,
   isConnected,
   onFillPublish,
   onClearRetained,
@@ -132,7 +138,7 @@ export function TopicTreeView({
   onCopyText,
   onOpenPublish,
 }: TopicTreeViewProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [filter, setFilter] = useState("");
   const [retainedOnly, setRetainedOnly] = useState(false);
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(() => new Set());
@@ -202,8 +208,8 @@ export function TopicTreeView({
   const formattedPayload = useMemo(() => {
     if (!activeMessage) return null;
     void codecVersion;
-    return formatInspectorPayload(activeMessage, payloadFormat, codecConfig);
-  }, [activeMessage, codecConfig, codecVersion, payloadFormat]);
+    return formatInspectorPayload(activeMessage, payloadFormat, codecConfig, jsonIndent);
+  }, [activeMessage, codecConfig, codecVersion, payloadFormat, jsonIndent]);
 
   const toggleBranch = (path: string) => {
     setCollapsedPaths((prev) => {
@@ -559,7 +565,7 @@ export function TopicTreeView({
                   />
                 ) : null}
                 <span className="topic-tree-inspector-meta">
-                  {formatTimestamp(activeMessage.timestampMs)}
+                  {formatTimestamp(activeMessage.timestampMs, timestampFormat, locale)}
                 </span>
               </div>
 
@@ -619,6 +625,23 @@ export function TopicTreeView({
             {activeMessage.properties && countActiveMqtt5Properties(activeMessage.properties) > 0 ? (
               <div className="message-props-box">
                 <div className="message-props-chips">
+                  {activeMessage.properties.contentType ? (
+                    <span className="message-props-chip">
+                      <span className="message-props-k">{t("props.contentType")}:</span>
+                      <code className="message-props-v">{activeMessage.properties.contentType}</code>
+                    </span>
+                  ) : null}
+                  {activeMessage.properties.payloadFormatIndicator === 0 ||
+                  activeMessage.properties.payloadFormatIndicator === 1 ? (
+                    <span className="message-props-chip">
+                      <span className="message-props-k">{t("props.payloadFormat")}:</span>
+                      <code className="message-props-v">
+                        {activeMessage.properties.payloadFormatIndicator === 1
+                          ? t("props.payloadFormatChip1")
+                          : t("props.payloadFormatChip0")}
+                      </code>
+                    </span>
+                  ) : null}
                   {activeMessage.properties.responseTopic ? (
                     <span className="message-props-chip">
                       <span className="message-props-k">{t("props.responseTopic")}:</span>
@@ -730,7 +753,7 @@ export function TopicTreeView({
                         onClick={() => setSelectedHistoryId(item.id)}
                       >
                         <span className="topic-tree-history-time">
-                          {formatTimestamp(item.timestampMs)}
+                          {formatTimestamp(item.timestampMs, timestampFormat, locale)}
                         </span>
                         {idx === 0 ? (
                           <span className="topic-tree-history-latest">

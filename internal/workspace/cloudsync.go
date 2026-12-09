@@ -505,6 +505,16 @@ func (c *CloudSync) DownloadToLocal(ctx context.Context, keyOrFileName string) (
 
 // RestoreRemote downloads a remote snapshot to local backup storage and restores it using `mode` ("replace" or "merge").
 func (c *CloudSync) RestoreRemote(ctx context.Context, keyOrFileName string, mode string) (RestoreResult, error) {
+	return c.RestoreRemoteWithPassword(ctx, keyOrFileName, mode, "")
+}
+
+// RestoreRemoteWithPassword downloads a remote snapshot and decrypts it using an optional password when encrypted.
+func (c *CloudSync) RestoreRemoteWithPassword(
+	ctx context.Context,
+	keyOrFileName string,
+	mode string,
+	password string,
+) (RestoreResult, error) {
 	if c.backup == nil {
 		return RestoreResult{}, errors.New("本地备份服务未初始化")
 	}
@@ -527,7 +537,7 @@ func (c *CloudSync) RestoreRemote(ctx context.Context, keyOrFileName string, mod
 		return RestoreResult{}, err
 	}
 
-	res, err := c.backup.Restore(ctx, rec.ID, mode)
+	res, err := c.backup.RestoreWithPassword(ctx, rec.ID, mode, password)
 	if err != nil {
 		c.emitEvent("error", "restore", rec.FileName, err.Error())
 		return RestoreResult{}, err

@@ -20,6 +20,8 @@ export interface BackupPolicy {
   intervalMinutes: number;
   maxCount: number;
   maxTotalSizeMB: number;
+  encryptionEnabled: boolean;
+  encryptionPassword?: string;
 }
 
 /** BackupRecord summarizes a stored backup snapshot shown in the history UI. */
@@ -37,7 +39,30 @@ export interface BackupRecord {
   subscriptions: number;
   publishTemplates: number;
   hasClientData: boolean;
+  encrypted?: boolean;
   contentHash: string;
+}
+
+export interface CertInspectResult {
+  path: string;
+  exists: boolean;
+  kind: string;
+  subject?: string;
+  issuer?: string;
+  serialNumber?: string;
+  dnsNames?: string[];
+  ipAddresses?: string[];
+  notBefore?: string;
+  notAfter?: string;
+  notBeforeMs?: number;
+  notAfterMs?: number;
+  daysRemaining?: number;
+  isExpired?: boolean;
+  isNotYetValid?: boolean;
+  selfSigned?: boolean;
+  hostnameChecked?: string;
+  hostnameMatch?: boolean;
+  error?: string;
 }
 
 /** CloudBackupItem represents a backup snapshot stored on a remote WebDAV or S3 target. */
@@ -118,6 +143,10 @@ export interface Connection {
   willQos: number;
   willRetained: boolean;
   willDelayInterval: number;
+  tlsInsecureSkipVerify: boolean;
+  receiveMaximum: number;
+  connectUserProperties?: UserProperty[];
+  wsHeaders?: UserProperty[];
   notes: string;
   position: number;
 }
@@ -126,6 +155,21 @@ export interface Connection {
 export interface ConnectionCatalog {
   folders: ConnectionFolder[];
   connections: Connection[];
+}
+
+/** ConnectionDiagEvent represents one chronological connection diagnostic timeline entry. */
+export interface ConnectionDiagEvent {
+  id: number;
+  connectionId: number;
+  timestampMs: number;
+  stage: string;
+  level: string;
+  summary: string;
+  detail?: string;
+  reasonCode?: number;
+  reasonName?: string;
+  reasonString?: string;
+  durationMs?: number;
 }
 
 /** ConnectionFolder is a directory in the connection tree. A zero ParentID denotes the root. */
@@ -172,6 +216,8 @@ export interface Message {
 
 /** MessageProperties holds MQTT 5.0 PUBLISH extended properties serialized with a message. */
 export interface MessageProperties {
+  payloadFormatIndicator?: number;
+  contentType?: string;
   messageExpiryInterval?: number;
   responseTopic?: string;
   correlationData?: string;
@@ -183,6 +229,28 @@ export interface MessageProperties {
 export interface MoveTemplatesRequest {
   templateIds: number[];
   targetFolderId: number;
+}
+
+/** ProxyConfig configures outbound HTTP proxy behavior for updates and cloud sync. */
+export interface ProxyConfig {
+  /** "system" | "direct" | "custom" */
+  mode: string;
+  proxyUrl: string;
+  noProxy: string;
+}
+
+/** PruneMessagesRequest configures deleting historical messages and optional SQLite VACUUM compaction. */
+export interface PruneMessagesRequest {
+  connectionId: number;
+  olderThanDays: number;
+  vacuum: boolean;
+}
+
+/** PruneMessagesResult reports how many messages were deleted and SQLite byte size before/after compaction. */
+export interface PruneMessagesResult {
+  deletedCount: number;
+  beforeBytes: number;
+  afterBytes: number;
 }
 
 /** PublishRequest describes a single MQTT publish invocation from the UI. */
@@ -273,13 +341,28 @@ export interface SimulatorStatus {
   lastError?: string;
 }
 
-/** Subscription stores a topic filter, QoS, alias, enabled state, color tag, and sort position. */
+/** StorageStats reports SQLite disk footprint and row counts for storage maintenance UI. */
+export interface StorageStats {
+  dbPath: string;
+  dbSizeBytes: number;
+  schemaVersion: number;
+  connectionCount: number;
+  subscriptionCount: number;
+  messageCount: number;
+  templateCount: number;
+  oldestMessageMs: number;
+}
+
+/** Subscription stores a topic filter, QoS, MQTT 5.0 subscription options, alias, enabled state, color tag, and sort position. */
 export interface Subscription {
   id: number;
   connectionId: number;
   folderId: number;
   topicFilter: string;
   qos: number;
+  noLocal: boolean;
+  retainAsPublished: boolean;
+  retainHandling: number;
   alias: string;
   enabled: boolean;
   color: string;
@@ -292,11 +375,23 @@ export interface SubscriptionCatalog {
   subscriptions: Subscription[];
 }
 
-/** SupportInfo describes the running application build and host platform. */
+/** SupportInfo describes the running application build, host platform, storage, and workspace summary. */
 export interface SupportInfo {
   version: string;
   os: string;
   arch: string;
+  goVersion: string;
+  mygoVersion?: string;
+  gitCommit?: string;
+  buildTime?: string;
+  dataDir?: string;
+  dbPath?: string;
+  dbSizeBytes: number;
+  schemaVersion: number;
+  connectionCount: number;
+  subscriptionCount: number;
+  messageCount: number;
+  templateCount: number;
 }
 
 /** TemplateCatalog is a consistent snapshot of all template folders and publish templates. */
@@ -431,6 +526,8 @@ export const Templates = {
 
 /** MQTT is the MyGo runtime service managing live broker connections, subscriptions, and messages. */
 export const MQTT = {
+  /** ClearDiagnostics removes recorded diagnostic events for a connection. */
+  clearDiagnostics: bind<[number], void>("MQTT.ClearDiagnostics", (connectionID: number) => [connectionID]),
   /** ClearMessages deletes all persisted messages for connectionID. */
   clearMessages: bind<[number], void>("MQTT.ClearMessages", (connectionID: number) => [connectionID]),
   /** ClearMessagesByTopicFilters deletes persisted messages for connectionID matching any filter in filters. */
@@ -443,6 +540,8 @@ export const MQTT = {
   connectionStatuses: bind<[], ConnectionStateEvent[]>("MQTT.ConnectionStatuses", () => []),
   /** Disconnect closes any active MQTT session for connectionID. */
   disconnect: bind<[number], void>("MQTT.Disconnect", (connectionID: number) => [connectionID]),
+  /** ListDiagnostics returns stored chronological diagnostic events for a connection. */
+  listDiagnostics: bind<[number], ConnectionDiagEvent[]>("MQTT.ListDiagnostics", (connectionID: number) => [connectionID]),
   /** ListMessages returns recent persisted messages for connectionID ordered newest-first. */
   listMessages: bind<[number, number], Message[]>("MQTT.ListMessages", (connectionID: number, limit: number) => [connectionID, limit]),
   /** Publish sends an MQTT message over the live session and persists it to SQLite. */
@@ -487,6 +586,8 @@ export const Backup = {
   overview: bind<[], BackupOverview>("Backup.Overview", () => []),
   /** Restore restores workspace entities from the chosen backup snapshot (`mode`: "replace" or "merge"). */
   restore: bind<[string, string], RestoreResult>("Backup.Restore", (backupID: string, mode: string) => [backupID, mode]),
+  /** RestoreWithPassword restores workspace entities from a plain or AES-256-GCM encrypted backup snapshot. */
+  restoreWithPassword: bind<[string, string, string], RestoreResult>("Backup.RestoreWithPassword", (backupID: string, mode: string, password: string) => [backupID, mode, password]),
   /** SavePolicy updates auto-backup interval and retention limits, pruning older snapshots immediately. */
   savePolicy: bind<[BackupPolicy], BackupOverview>("Backup.SavePolicy", (policy: BackupPolicy) => [policy]),
   /** StartScheduler starts the background automatic backup ticker once. */
@@ -507,6 +608,8 @@ export const CloudSync = {
   listRemote: bind<[], CloudBackupItem[]>("CloudSync.ListRemote", () => []),
   /** RestoreRemote downloads a remote snapshot to local backup storage and restores it using `mode` ("replace" or "merge"). */
   restoreRemote: bind<[string, string], RestoreResult>("CloudSync.RestoreRemote", (keyOrFileName: string, mode: string) => [keyOrFileName, mode]),
+  /** RestoreRemoteWithPassword downloads a remote snapshot and decrypts it using an optional password when encrypted. */
+  restoreRemoteWithPassword: bind<[string, string, string], RestoreResult>("CloudSync.RestoreRemoteWithPassword", (keyOrFileName: string, mode: string, password: string) => [keyOrFileName, mode, password]),
   /** SaveConfig validates, normalizes, and persists the cloud synchronization configuration (`0o600`). */
   saveConfig: bind<[CloudSyncConfig], CloudSyncConfig>("CloudSync.SaveConfig", (cfg: CloudSyncConfig) => [cfg]),
   /** TestConnection tests credentials and remote directory/bucket reachability for the provided config without saving it. */
@@ -521,24 +624,44 @@ export const CloudSync = {
 export const System = {
   /** ExportWorkspace serializes all connection folders, connections, topic folders, and subscriptions as JSON. */
   exportWorkspace: bind<[], string>("System.ExportWorkspace", () => []),
+  /** ExportWorkspaceWithOptions serializes the workspace JSON, optionally redacting passwords and auth headers. */
+  exportWorkspaceWithOptions: bind<[boolean], string>("System.ExportWorkspaceWithOptions", (sanitizeSecrets: boolean) => [sanitizeSecrets]),
+  /** GetProxyConfig returns the saved outbound network proxy settings. */
+  getProxyConfig: bind<[], ProxyConfig>("System.GetProxyConfig", () => []),
+  /** GetStorageStats returns SQLite database footprint, schema version, and record counts. */
+  getStorageStats: bind<[], StorageStats>("System.GetStorageStats", () => []),
   /** ImportWorkspace imports folders, connections, topic folders, and subscriptions from an exported JSON bundle. */
   importWorkspace: bind<[string], ImportResult>("System.ImportWorkspace", (rawJSON: string) => [rawJSON]),
+  /** InspectCertificate parses a PEM certificate or key file and verifies optional hostname match against brokerHost. */
+  inspectCertificate: bind<[string, string], CertInspectResult>("System.InspectCertificate", (filePath: string, brokerHost: string) => [filePath, brokerHost]),
   /** IsDevToolsOpen reports whether the native WebView developer console is currently open. */
   isDevToolsOpen: bind<[], boolean>("System.IsDevToolsOpen", () => []),
   /** ListSystemFonts returns sorted unique font family names installed on the host OS. */
   listSystemFonts: bind<[], string[]>("System.ListSystemFonts", () => []),
+  /** OpenDataDir opens the application data directory in the OS file explorer. */
+  openDataDir: bind<[], void>("System.OpenDataDir", () => []),
   /** OpenDevTools opens the native WebView developer console when developer mode is enabled. */
   openDevTools: bind<[], void>("System.OpenDevTools", () => []),
+  /** OpenExternalURL opens an http:// or https:// URL in the user's default system browser. */
+  openExternalURL: bind<[string], void>("System.OpenExternalURL", (rawURL: string) => [rawURL]),
+  /** PickCertificateFile prompts the user via native file picker to select a PEM/CRT/KEY certificate file. */
+  pickCertificateFile: bind<[string], string>("System.PickCertificateFile", (title: string) => [title]),
+  /** PruneMessages deletes historical messages matching age/connection filters and optionally runs SQLite VACUUM. */
+  pruneMessages: bind<[PruneMessagesRequest], PruneMessagesResult>("System.PruneMessages", (req: PruneMessagesRequest) => [req]),
+  /** SaveProxyConfig validates, persists, and hot-reloads the outbound HTTP proxy configuration. */
+  saveProxyConfig: bind<[ProxyConfig], ProxyConfig>("System.SaveProxyConfig", (cfg: ProxyConfig) => [cfg]),
   /** SaveTextFile prompts the user for a destination path and writes UTF-8 text content to disk. */
   saveTextFile: bind<[SaveFileRequest], SaveFileResult>("System.SaveTextFile", (req: SaveFileRequest) => [req]),
   /** SetAppIconColor renders the application icon in the chosen color preset and applies it to the native window/Dock. */
   setAppIconColor: bind<[string], void>("System.SetAppIconColor", (colorID: string) => [colorID]),
   /** SetDeveloperMode enables or disables developer tools access; disabling closes any open inspector. */
   setDeveloperMode: bind<[boolean], void>("System.SetDeveloperMode", (enabled: boolean) => [enabled]),
-  /** SupportInfo returns application version, OS, and CPU architecture for troubleshooting and copy. */
+  /** SupportInfo returns application build, host platform, storage, and workspace count metadata for troubleshooting. */
   supportInfo: bind<[], SupportInfo>("System.SupportInfo", () => []),
   /** ToggleDevTools toggles the native WebView developer console when developer mode is enabled. */
   toggleDevTools: bind<[], boolean>("System.ToggleDevTools", () => []),
+  /** VacuumDatabase runs WAL checkpoint and SQLite VACUUM to reclaim unused disk pages. */
+  vacuumDatabase: bind<[], PruneMessagesResult>("System.VacuumDatabase", () => []),
 } as const;
 
 /** Updater checks GitHub Releases / MyGo signed manifests and installs or opens updates. */
@@ -560,6 +683,7 @@ export const events = {
   mqttMessage: event<Message>("mqtt:message"),
   mqttSysMessage: event<Message>("mqtt:sysMessage"),
   mqttState: event<ConnectionStateEvent>("mqtt:state"),
+  mqttDiagnostic: event<ConnectionDiagEvent>("mqtt:diagnostic"),
   simulatorStatus: event<SimulatorStatus>("simulator:status"),
   backupUpdated: event<BackupOverview>("backup:updated"),
   cloudSync: event<CloudSyncEvent>("cloud:sync"),
