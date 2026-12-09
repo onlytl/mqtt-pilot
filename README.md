@@ -6,7 +6,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-[Project website](https://onlytl.github.io/mqtt-pilot/) · [User guide](https://onlytl.github.io/mqtt-pilot/en/docs/)
+[Project website](https://onlytl.github.io/mqtt-pilot/) · [User guide](https://onlytl.github.io/mqtt-pilot/en/docs/) · [Demo](#screenshots)
 
 [![Version](https://img.shields.io/badge/version-v0.4.1-blue.svg)](./CHANGELOG.md)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
@@ -71,17 +71,29 @@ The release includes `SHA256SUMS.txt`. On first launch, create a connection, use
 
 ## Screenshots
 
-### Time-series chart
+### Desktop walkthrough
 
-![MQTT Pilot plotting two numeric payload fields above the live message stream](./docs/screenshots/en-US/time-series-chart.png)
+A 28-second silent walkthrough of live messages, the topic tree, automatic replies, and scheduled publishing from three simulated clients. Recorded with the Simplified Chinese UI, a test broker, and sample data.
+
+[![Play the walkthrough: MQTT Pilot live messages and grouped subscriptions](./website/public/media/01-live-messages.webp)](https://onlytl.github.io/mqtt-pilot/en/#recording)
+
+[Watch on the project website](https://onlytl.github.io/mqtt-pilot/en/#recording) · [Open MP4](https://onlytl.github.io/mqtt-pilot/media/desktop-demo.mp4)
+
+### Telemetry chart
+
+![Telemetry chart showing temperature and humidity above the message stream](./website/public/media/02-telemetry-chart.webp)
 
 ### Topic tree
 
-![MQTT Pilot browsing a topic hierarchy and the selected topic’s recent messages](./docs/screenshots/en-US/topic-tree.png)
+![Topic tree with the latest payload and message history for the selected topic](./website/public/media/03-topic-tree.webp)
 
 ### Automatic replies
 
-![MQTT Pilot’s Automation and Simulator panel showing an automatic acknowledgment rule and its match count](./docs/screenshots/en-US/automatic-replies.png)
+![Automatic reply rule showing its topic filter and match count](./website/public/media/04-auto-reply.webp)
+
+### Device simulation
+
+![Device simulation panel showing three clients and their publish counts](./website/public/media/05-device-simulation.webp)
 
 ## Tech Stack
 

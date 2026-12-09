@@ -6,7 +6,7 @@
 
 [English](./README.md) | **简体中文**
 
-[项目网站](https://onlytl.github.io/mqtt-pilot/) · [使用文档](https://onlytl.github.io/mqtt-pilot/docs/)
+[项目网站](https://onlytl.github.io/mqtt-pilot/) · [使用文档](https://onlytl.github.io/mqtt-pilot/docs/) · [界面演示](#界面截图)
 
 [![Version](https://img.shields.io/badge/version-v0.4.1-blue.svg)](./CHANGELOG.md)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
@@ -71,17 +71,29 @@
 
 ## 界面截图
 
-### 数值时序曲线
+### 桌面演示
 
-![MQTT Pilot 在实时消息列表上方展示两个数值字段的时序曲线](./docs/screenshots/zh-CN/time-series-chart.png)
+28 秒，无声。用测试 Broker 和模拟数据演示实时消息、主题树、自动回复，以及三个模拟客户端定时上报。
 
-### 主题拓扑树
+[![播放演示：MQTT Pilot 实时消息列表与分组订阅](./website/public/media/01-live-messages.webp)](https://onlytl.github.io/mqtt-pilot/#recording)
 
-![MQTT Pilot 展示主题层级以及所选主题的近期消息](./docs/screenshots/zh-CN/topic-tree.png)
+[在官网播放](https://onlytl.github.io/mqtt-pilot/#recording) · [打开 MP4](https://onlytl.github.io/mqtt-pilot/media/desktop-demo.mp4)
+
+### 遥测时序曲线
+
+![消息列表上方的温度和湿度时序曲线](./website/public/media/02-telemetry-chart.webp)
+
+### 主题树
+
+![主题树及所选主题的最新载荷和消息历史](./website/public/media/03-topic-tree.webp)
 
 ### 自动回复
 
-![MQTT Pilot 的自动化与仿真面板展示自动 ACK 回复规则及命中次数](./docs/screenshots/zh-CN/automatic-replies.png)
+![自动回复规则的主题筛选条件及命中次数](./website/public/media/04-auto-reply.webp)
+
+### 设备模拟
+
+![设备模拟面板中的三个客户端及其发布计数](./website/public/media/05-device-simulation.webp)
 
 ## 技术栈
 
