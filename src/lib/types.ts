@@ -1,6 +1,10 @@
-export type PayloadFormat = "json" | "plaintext" | "base64" | "hex";
+export type BinaryCodecKind = "protobuf" | "msgpack" | "cbor" | "sparkplug_b";
+
+export type PayloadFormat = "auto" | "json" | "plaintext" | "base64" | "hex" | BinaryCodecKind;
 
 export type PublishPayloadFormat = "json" | "plaintext";
+
+export type PublishBinaryEncoding = "none" | "hex" | "base64" | BinaryCodecKind;
 
 export type MessageDirection = "received" | "published";
 
@@ -38,6 +42,7 @@ export interface MqttMessage {
   connectionId: number;
   topic: string;
   payload: string;
+  payloadBase64?: string;
   direction: MessageDirection;
   qos: 0 | 1 | 2;
   retained: boolean;
@@ -56,6 +61,9 @@ export interface PublishDraft {
   qos: 0 | 1 | 2;
   retained: boolean;
   format: PublishPayloadFormat;
+  binaryEncoding?: PublishBinaryEncoding;
+  protoSchemaId?: string;
+  protoMessageType?: string;
   properties?: MqttMessageProperties;
 }
 

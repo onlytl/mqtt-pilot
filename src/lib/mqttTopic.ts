@@ -121,9 +121,8 @@ export function formatJsonPayload(raw: string): { valid: boolean; formatted: str
 
 const utf8Encoder = new TextEncoder();
 
-/** Encodes a payload string as UTF-8 Base64. */
-export function encodePayloadBase64(text: string): string {
-  const bytes = utf8Encoder.encode(text);
+/** Encodes raw bytes to Base64 without UTF-8 loss. */
+export function encodeBytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -131,14 +130,86 @@ export function encodePayloadBase64(text: string): string {
   return btoa(binary);
 }
 
-/** Encodes a payload string as space-separated uppercase UTF-8 Hex bytes. */
-export function encodePayloadHex(text: string): string {
-  const bytes = utf8Encoder.encode(text);
+/** Decodes a Base64 string into raw bytes, throwing on invalid input. */
+export function decodeBase64ToBytes(b64: string): Uint8Array {
+  const cleaned = b64.replace(/\s+/g, "");
+  if (cleaned.length === 0) return new Uint8Array(0);
+  const binary = atob(cleaned);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+/** Encodes raw bytes to space-separated uppercase Hex. */
+export function encodeBytesToHex(bytes: Uint8Array): string {
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += 1) {
     parts.push(bytes[i]!.toString(16).toUpperCase().padStart(2, "0"));
   }
   return parts.join(" ");
+}
+
+/** Parses Hex input (supports spaces, colons, `0x` prefixes, newlines) into bytes. */
+export function decodeHexToBytes(input: string): Uint8Array {
+  const stripped = input.replace(/0x/gi, "").replace(/[\s:,\-_]+/g, "");
+  if (stripped.length === 0) return new Uint8Array(0);
+  if (stripped.length % 2 !== 0) {
+    throw new Error("Hex string must have an even number of digits");
+  }
+  if (!/^[0-9a-fA-F]+$/.test(stripped)) {
+    throw new Error("Hex string contains invalid characters");
+  }
+  const out = new Uint8Array(stripped.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(stripped.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/** Resolves lossless wire bytes from an MqttMessage (preferring `payloadBase64` when present). */
+export function getMessageRawBytes(msg: { payload: string; payloadBase64?: string }): Uint8Array {
+  if (msg.payloadBase64) {
+    try {
+      return decodeBase64ToBytes(msg.payloadBase64);
+    } catch {
+      // Fall back to UTF-8 text if malformed base64 ever arrives
+    }
+  }
+  return utf8Encoder.encode(msg.payload);
+}
+
+/** Computes exact wire byte length of an MqttMessage. */
+export function getMessageByteLength(msg: { payload: string; payloadBase64?: string }): number {
+  if (msg.payloadBase64) {
+    const cleaned = msg.payloadBase64.replace(/\s+/g, "");
+    if (cleaned.length > 0) {
+      let padding = 0;
+      if (cleaned.endsWith("==")) padding = 2;
+      else if (cleaned.endsWith("=")) padding = 1;
+      return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding);
+    }
+  }
+  return utf8Encoder.encode(msg.payload).length;
+}
+
+/** Formats a byte count into a compact human-readable string. */
+export function formatByteCount(byteLength: number): string {
+  if (!Number.isFinite(byteLength) || byteLength <= 0) return "0 B";
+  if (byteLength < 1024) return `${byteLength} B`;
+  if (byteLength < 1024 * 1024) return `${(byteLength / 1024).toFixed(1)} KB`;
+  return `${(byteLength / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Encodes a payload string as UTF-8 Base64. */
+export function encodePayloadBase64(text: string): string {
+  return encodeBytesToBase64(utf8Encoder.encode(text));
+}
+
+/** Encodes a payload string as space-separated uppercase UTF-8 Hex bytes. */
+export function encodePayloadHex(text: string): string {
+  return encodeBytesToHex(utf8Encoder.encode(text));
 }
 
 /** Formats epoch milliseconds as local `YYYY-MM-DD HH:mm:ss`. */
@@ -155,10 +226,7 @@ export function formatTimestamp(ms: number): string {
 
 /** Formats UTF-8 byte size into a compact human-readable string. */
 export function formatByteSize(text: string): string {
-  const bytes = utf8Encoder.encode(text).length;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return formatByteCount(utf8Encoder.encode(text).length);
 }
 
 /** Returns true if a subscription topic filter contains no wildcards and can be published directly. */

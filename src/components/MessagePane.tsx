@@ -13,6 +13,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import {
   Activity,
   ArrowUp,
+  Binary,
   Bot,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -38,6 +39,9 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type PayloadCodecConfig,
+} from "../lib/codecs/codecRegistry";
 import { DEFAULT_TIME_RANGE, type ConnectionViewState } from "../lib/connectionViewState";
 import { useI18n } from "../lib/i18n";
 import {
@@ -92,6 +96,7 @@ import type {
 import type { ExplorerSelection } from "./ExplorerTree";
 import { AutomationPanel } from "./AutomationPanel";
 import { BrokerSysPanel } from "./BrokerSysPanel";
+import type { CodecDialogTab } from "./CodecManagerDialog";
 import { formatMessageForCopy, MessageCard } from "./MessageCard";
 import { MessageChartPanel } from "./MessageChartPanel";
 import { PublishPanel } from "./PublishPanel";
@@ -173,14 +178,10 @@ interface MessagePaneProps {
   simStatus: SimulatorStatus | null;
   onStartSimulator: () => void | Promise<void>;
   onStopSimulator: () => void | Promise<void>;
+  codecConfig?: PayloadCodecConfig;
+  codecVersion?: number;
+  onOpenCodecManager?: (tab?: CodecDialogTab) => void;
 }
-
-const payloadFormatOptions: { value: PayloadFormat; label: string }[] = [
-  { value: "json", label: "JSON" },
-  { value: "plaintext", label: "Plaintext" },
-  { value: "base64", label: "Base64" },
-  { value: "hex", label: "Hex" },
-];
 
 export function MessagePane({
   connection,
@@ -243,9 +244,35 @@ export function MessagePane({
   simStatus,
   onStartSimulator,
   onStopSimulator,
+  codecConfig,
+  codecVersion = 0,
+  onOpenCodecManager,
 }: MessagePaneProps) {
   const { t, locale } = useI18n();
   const showToast = useAppToast();
+
+  const payloadFormatOptions = useMemo<{ value: PayloadFormat; label: string }[]>(
+    () => [
+      { value: "auto", label: t("messages.payloadFormatAuto") },
+      { value: "json", label: "JSON" },
+      { value: "plaintext", label: "Plaintext" },
+      { value: "base64", label: "Base64" },
+      { value: "hex", label: "Hex" },
+      { value: "protobuf", label: "Protobuf" },
+      { value: "msgpack", label: "MessagePack" },
+      { value: "cbor", label: "CBOR" },
+      { value: "sparkplug_b", label: "Sparkplug B" },
+    ],
+    [t],
+  );
+
+  const activeCodecBindingsCount = useMemo(() => {
+    if (!codecConfig) return 0;
+    const cid = connection?.id;
+    return codecConfig.bindings.filter(
+      (b) => b.enabled && (b.connectionId === null || (cid !== undefined && b.connectionId === cid)),
+    ).length;
+  }, [codecConfig, connection?.id]);
 
   const searchModeOptions = useMemo<{ value: MessageSearchMode; label: string }[]>(
     () => [
@@ -648,9 +675,17 @@ export function MessagePane({
       const mode = isCollapsed ? "c" : expandedLongIds[msg.id] ? "f" : "e";
       const isDiff = !isCollapsed && Boolean(diffOpenIds[msg.id]);
       const diffKey = isDiff ? `d:${getDiffBaselineFor(msg).baseline?.id ?? ""}` : "";
-      return `${msg.id}|${mode}|${payloadFormat}|${diffKey}`;
+      return `${msg.id}|${mode}|${payloadFormat}|v${codecVersion}|${diffKey}`;
     },
-    [collapseOverrides, defaultCollapsed, diffOpenIds, expandedLongIds, getDiffBaselineFor, payloadFormat],
+    [
+      codecVersion,
+      collapseOverrides,
+      defaultCollapsed,
+      diffOpenIds,
+      expandedLongIds,
+      getDiffBaselineFor,
+      payloadFormat,
+    ],
   );
 
   const estimateMessageHeight = useCallback(
@@ -675,6 +710,8 @@ export function MessagePane({
           msg={msg}
           topicColor={topicColor}
           payloadFormat={payloadFormat}
+          codecConfig={codecConfig}
+          codecVersion={codecVersion}
           isCollapsed={isCollapsed}
           isLongExpanded={isLongExpanded}
           isCopied={copiedId === msg.id}
@@ -710,6 +747,8 @@ export function MessagePane({
       handleToggleDiff,
       handleClearPinnedBaseline,
       payloadFormat,
+      codecConfig,
+      codecVersion,
       copiedId,
       handleToggleCollapseOne,
       handleToggleLongExpand,
@@ -792,7 +831,11 @@ export function MessagePane({
         {
           label: t("messages.copyPayload"),
           icon: <Copy size={14} aria-hidden="true" />,
-          onClick: () => handleCopyPayload(targetMsg.id, formatMessageForCopy(targetMsg, payloadFormat)),
+          onClick: () =>
+            handleCopyPayload(
+              targetMsg.id,
+              formatMessageForCopy(targetMsg, payloadFormat, codecConfig, codecVersion),
+            ),
         },
         {
           label: t("messages.copyTopic"),
@@ -1134,20 +1177,38 @@ export function MessagePane({
             label={t("messages.payloadFormatLabel")}
             isLabelHidden
             size="sm"
-            width={106}
+            width={124}
             options={payloadFormatOptions}
             value={payloadFormat}
             onChange={(value) => {
               if (
+                value === "auto" ||
                 value === "json" ||
                 value === "plaintext" ||
                 value === "base64" ||
-                value === "hex"
+                value === "hex" ||
+                value === "protobuf" ||
+                value === "msgpack" ||
+                value === "cbor" ||
+                value === "sparkplug_b"
               ) {
                 onViewStateChange({ payloadFormat: value });
               }
             }}
           />
+
+          {onOpenCodecManager ? (
+            <Tooltip content={t("codecs.toolbarTooltip")} placement="below">
+              <Button
+                label={t("codecs.dialogTitle")}
+                icon={<Binary size={14} strokeWidth={1.7} aria-hidden="true" />}
+                variant={activeCodecBindingsCount > 0 ? "secondary" : "ghost"}
+                size="sm"
+                isIconOnly
+                onClick={() => onOpenCodecManager("bindings")}
+              />
+            </Tooltip>
+          ) : null}
 
           <ToggleButton
             label={isReceivePaused ? t("messages.resumeShort") : t("messages.pauseShort")}
@@ -1451,6 +1512,8 @@ export function MessagePane({
           <TopicTreeView
             messages={filteredMessages}
             payloadFormat={payloadFormat}
+            codecConfig={codecConfig}
+            codecVersion={codecVersion}
             isConnected={isConnected}
             onFillPublish={onFillPublish}
             onClearRetained={onClearRetained}
@@ -1585,12 +1648,17 @@ export function MessagePane({
           />
           <div className="publish-drawer" style={{ height: publishPanel.size }}>
             <PublishPanel
+              connectionId={connection.id}
               protocolVersion={connection.protocolVersion}
               topic={publishDraft.topic}
               payload={publishDraft.payload}
               qos={publishDraft.qos}
               retained={publishDraft.retained}
               format={publishDraft.format}
+              binaryEncoding={publishDraft.binaryEncoding ?? "none"}
+              protoSchemaId={publishDraft.protoSchemaId}
+              protoMessageType={publishDraft.protoMessageType}
+              codecConfig={codecConfig}
               properties={publishDraft.properties}
               isConnected={isConnected}
               templateCatalog={templateCatalog}
@@ -1615,6 +1683,11 @@ export function MessagePane({
               onQosChange={(qos) => onPublishDraftChange({ qos })}
               onRetainedChange={(retained) => onPublishDraftChange({ retained })}
               onFormatChange={(format) => onPublishDraftChange({ format })}
+              onBinaryEncodingChange={(binaryEncoding) =>
+                onPublishDraftChange({ binaryEncoding })
+              }
+              onProtoSelectionChange={(patch) => onPublishDraftChange(patch)}
+              onOpenCodecManager={onOpenCodecManager}
               onPropertiesChange={(properties) => onPublishDraftChange({ properties })}
               onClear={onClearPublish}
               onPublish={onPublish}

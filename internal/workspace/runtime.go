@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,15 +34,16 @@ type MessageProperties struct {
 
 // Message represents a persisted or live MQTT message displayed in the UI.
 type Message struct {
-	ID           int64              `json:"id"`
-	ConnectionID int64              `json:"connectionId"`
-	Topic        string             `json:"topic"`
-	Payload      string             `json:"payload"`
-	Direction    string             `json:"direction"`
-	QoS          int                `json:"qos"`
-	Retained     bool               `json:"retained"`
-	TimestampMs  int64              `json:"timestampMs"`
-	Properties   *MessageProperties `json:"properties,omitempty"`
+	ID            int64              `json:"id"`
+	ConnectionID  int64              `json:"connectionId"`
+	Topic         string             `json:"topic"`
+	Payload       string             `json:"payload"`
+	PayloadBase64 string             `json:"payloadBase64,omitempty"`
+	Direction     string             `json:"direction"`
+	QoS           int                `json:"qos"`
+	Retained      bool               `json:"retained"`
+	TimestampMs   int64              `json:"timestampMs"`
+	Properties    *MessageProperties `json:"properties,omitempty"`
 }
 
 // ConnectionStateEvent reports connection lifecycle transitions to the UI.
@@ -53,12 +55,13 @@ type ConnectionStateEvent struct {
 
 // PublishRequest describes a single MQTT publish invocation from the UI.
 type PublishRequest struct {
-	ConnectionID int64              `json:"connectionId"`
-	Topic        string             `json:"topic"`
-	Payload      string             `json:"payload"`
-	QoS          int                `json:"qos"`
-	Retained     bool               `json:"retained"`
-	Properties   *MessageProperties `json:"properties,omitempty"`
+	ConnectionID  int64              `json:"connectionId"`
+	Topic         string             `json:"topic"`
+	Payload       string             `json:"payload"`
+	PayloadBase64 string             `json:"payloadBase64,omitempty"`
+	QoS           int                `json:"qos"`
+	Retained      bool               `json:"retained"`
+	Properties    *MessageProperties `json:"properties,omitempty"`
 }
 
 type managedSession struct {
@@ -414,6 +417,15 @@ func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error)
 		return Message{}, err
 	}
 
+	rawPayload := []byte(req.Payload)
+	if b64 := strings.TrimSpace(req.PayloadBase64); b64 != "" {
+		decoded, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return Message{}, fmt.Errorf("二进制载荷 Base64 解码失败: %w", err)
+		}
+		rawPayload = decoded
+	}
+
 	m.mu.Lock()
 	cur := m.sessions[req.ConnectionID]
 	var session *mqttclient.Session
@@ -429,7 +441,7 @@ func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error)
 	if err := session.PublishWithProperties(
 		ctx,
 		topic,
-		[]byte(req.Payload),
+		rawPayload,
 		byte(req.QoS),
 		req.Retained,
 		toClientMessageProperties(props),
@@ -437,18 +449,23 @@ func (m *MQTT) Publish(ctx context.Context, req PublishRequest) (Message, error)
 		return Message{}, fmt.Errorf("发布消息失败: %w", err)
 	}
 
+	payloadBase64 := ""
+	if len(rawPayload) > 0 {
+		payloadBase64 = base64.StdEncoding.EncodeToString(rawPayload)
+	}
 	msg := Message{
-		ConnectionID: req.ConnectionID,
-		Topic:        topic,
-		Payload:      req.Payload,
-		Direction:    "published",
-		QoS:          req.QoS,
-		Retained:     req.Retained,
-		TimestampMs:  time.Now().UnixMilli(),
-		Properties:   props,
+		ConnectionID:  req.ConnectionID,
+		Topic:         topic,
+		Payload:       string(rawPayload),
+		PayloadBase64: payloadBase64,
+		Direction:     "published",
+		QoS:           req.QoS,
+		Retained:      req.Retained,
+		TimestampMs:   time.Now().UnixMilli(),
+		Properties:    props,
 	}
 	if m.db != nil {
-		saved, err := m.insertMessage(ctx, msg)
+		saved, err := m.insertMessage(ctx, msg, rawPayload)
 		if err != nil {
 			return Message{}, err
 		}
@@ -497,6 +514,9 @@ func (m *MQTT) ListMessages(ctx context.Context, connectionID int64, limit int) 
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
 		msg.Payload = string(payloadBytes)
+		if len(payloadBytes) > 0 {
+			msg.PayloadBase64 = base64.StdEncoding.EncodeToString(payloadBytes)
+		}
 		msg.Retained = retainedInt != 0
 		msg.Properties = decodePropertiesJSON(propsJSON)
 		items = append(items, msg)
@@ -707,16 +727,21 @@ func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mq
 		return
 	}
 
+	payloadBase64 := ""
+	if len(incoming.Payload) > 0 {
+		payloadBase64 = base64.StdEncoding.EncodeToString(incoming.Payload)
+	}
 	isSys := incoming.Topic == "$SYS" || strings.HasPrefix(incoming.Topic, "$SYS/")
 	msg := Message{
-		ConnectionID: connectionID,
-		Topic:        incoming.Topic,
-		Payload:      string(incoming.Payload),
-		Direction:    "received",
-		QoS:          int(incoming.QoS),
-		Retained:     incoming.Retained,
-		TimestampMs:  incoming.TimestampMs,
-		Properties:   fromClientMessageProperties(incoming.Properties),
+		ConnectionID:  connectionID,
+		Topic:         incoming.Topic,
+		Payload:       string(incoming.Payload),
+		PayloadBase64: payloadBase64,
+		Direction:     "received",
+		QoS:           int(incoming.QoS),
+		Retained:      incoming.Retained,
+		TimestampMs:   incoming.TimestampMs,
+		Properties:    fromClientMessageProperties(incoming.Properties),
 	}
 
 	if isSys {
@@ -739,7 +764,7 @@ func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mq
 
 	if m.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		saved, err := m.insertMessage(ctx, msg)
+		saved, err := m.insertMessage(ctx, msg, incoming.Payload)
 		cancel()
 		if err == nil {
 			msg = saved
@@ -748,7 +773,7 @@ func (m *MQTT) handleIncomingMessage(connectionID int64, gen uint64, incoming mq
 	m.emitMessage(msg)
 }
 
-func (m *MQTT) insertMessage(ctx context.Context, msg Message) (Message, error) {
+func (m *MQTT) insertMessage(ctx context.Context, msg Message, rawPayload []byte) (Message, error) {
 	retainedInt := boolToInt(msg.Retained)
 	propsJSON := encodePropertiesJSON(msg.Properties)
 	err := m.db.QueryRowContext(ctx, `
@@ -757,7 +782,7 @@ func (m *MQTT) insertMessage(ctx context.Context, msg Message) (Message, error) 
 		RETURNING id`,
 		msg.ConnectionID,
 		msg.Topic,
-		[]byte(msg.Payload),
+		rawPayload,
 		msg.Direction,
 		msg.QoS,
 		retainedInt,

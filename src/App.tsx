@@ -7,6 +7,7 @@ import { ArrowUpCircle, PanelLeftOpen, Settings, X } from "lucide-react";
 import { isMyGo, runtime } from "mygo-runtime";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppIcon } from "./components/AppIcon";
+import type { CodecDialogTab } from "./components/CodecManagerDialog";
 import type { ConnectionDialogRequest } from "./components/ConnectionDialog";
 import { ConnectionSidebar, type CatalogNode } from "./components/ConnectionSidebar";
 import type { ExplorerSelection } from "./components/ExplorerTree";
@@ -33,6 +34,14 @@ import {
   isSysTopic,
   type BrokerSysEntry,
 } from "./lib/brokerSys";
+import {
+  encodePublishPayload,
+  findMatchingCodecBinding,
+  loadPayloadCodecConfig,
+  sanitizePayloadCodecConfig,
+  savePayloadCodecConfig,
+  type PayloadCodecConfig,
+} from "./lib/codecs/codecRegistry";
 import {
   DEFAULT_CONNECTION_VIEW_STATE,
   loadAllConnectionViewStates,
@@ -119,6 +128,7 @@ const ConnectionDialog = lazy(() => import("./components/ConnectionDialog"));
 const SubscriptionDialog = lazy(() => import("./components/SubscriptionDialog"));
 const SettingsDialog = lazy(() => import("./components/SettingsDialog"));
 const UpdateDialog = lazy(() => import("./components/UpdateDialog"));
+const CodecManagerDialog = lazy(() => import("./components/CodecManagerDialog"));
 
 const defaultPublishDraft: PublishDraft = {
   topic: "factory/line-a/cmd",
@@ -158,6 +168,7 @@ function toFrontendMessage(msg: GoMessage): MqttMessage {
     connectionId: msg.connectionId,
     topic: msg.topic,
     payload: msg.payload,
+    payloadBase64: msg.payloadBase64,
     direction: msg.direction === "published" ? "published" : "received",
     qos: msg.qos === 1 || msg.qos === 2 ? msg.qos : 0,
     retained: msg.retained,
@@ -244,6 +255,27 @@ export function App({
   );
   const [splitRatio, setSplitRatio] = useState(0.5);
   const panesContainerRef = useRef<HTMLDivElement>(null);
+
+  // Binary payload codec schemas & topic bindings
+  const [codecConfig, setCodecConfig] = useState<PayloadCodecConfig>(() => loadPayloadCodecConfig());
+  const codecConfigRef = useRef(codecConfig);
+  codecConfigRef.current = codecConfig;
+  const [codecVersion, setCodecVersion] = useState(0);
+  const [codecDialogOpen, setCodecDialogOpen] = useState(false);
+  const [codecDialogTab, setCodecDialogTab] = useState<CodecDialogTab>("bindings");
+
+  const handleCodecConfigChange = useCallback((nextRaw: PayloadCodecConfig) => {
+    const next = sanitizePayloadCodecConfig(nextRaw);
+    codecConfigRef.current = next;
+    setCodecConfig(next);
+    savePayloadCodecConfig(next);
+    setCodecVersion((v) => v + 1);
+  }, []);
+
+  const handleOpenCodecManager = useCallback((tab: CodecDialogTab = "bindings") => {
+    setCodecDialogTab(tab);
+    setCodecDialogOpen(true);
+  }, []);
 
   useEffect(() => {
     saveWorkspaceTabsState(tabsState);
@@ -2287,12 +2319,45 @@ export function App({
         ? renderMqtt5PropertiesVariables(draft.properties, { seq, nowMs })
         : undefined;
 
+      let rawPayloadBase64: string | undefined;
+      if (draft.binaryEncoding && draft.binaryEncoding !== "none") {
+        try {
+          const cfg = codecConfigRef.current;
+          let protoSchema = draft.protoSchemaId
+            ? cfg.schemas.find((s) => s.id === draft.protoSchemaId)
+            : undefined;
+          let protoMsgType = draft.protoMessageType;
+          if (draft.binaryEncoding === "protobuf" && (!protoSchema || !protoMsgType)) {
+            const matched = findMatchingCodecBinding(cfg, connId, renderedTopic);
+            if (matched?.codec === "protobuf") {
+              protoSchema = protoSchema ?? cfg.schemas.find((s) => s.id === matched.protoSchemaId);
+              protoMsgType = protoMsgType ?? matched.protoMessageType;
+            }
+          }
+          const encoded = encodePublishPayload(renderedPayload, draft.binaryEncoding, {
+            schema: protoSchema,
+            messageType: protoMsgType,
+          });
+          rawPayloadBase64 = encoded.payloadBase64;
+        } catch (err) {
+          showToast({
+            body: t("publish.encodeFailed", {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+            type: "error",
+            uniqueID: silent ? `schedule-enc-err-${connId}` : "publish-encode-err",
+          });
+          return false;
+        }
+      }
+
       if (!hasRuntime) {
         const newMsg: MqttMessage = {
           id: `pub-${nowMs}-${seq}-${Math.random().toString(36).slice(2, 7)}`,
           connectionId: connId,
           topic: renderedTopic,
           payload: renderedPayload,
+          ...(rawPayloadBase64 ? { payloadBase64: rawPayloadBase64 } : {}),
           direction: "published",
           qos: draft.qos,
           retained: draft.retained,
@@ -2317,6 +2382,7 @@ export function App({
           connectionId: connId,
           topic: renderedTopic,
           payload: renderedPayload,
+          ...(rawPayloadBase64 ? { payloadBase64: rawPayloadBase64 } : {}),
           qos: draft.qos,
           retained: draft.retained,
           properties: renderedProps,
@@ -3282,6 +3348,9 @@ export function App({
             }
           }}
           defaultMessageDisplay={settings.defaultMessageDisplay}
+          codecConfig={codecConfig}
+          codecVersion={codecVersion}
+          onOpenCodecManager={handleOpenCodecManager}
           publishOpen={!panePublish.isCollapsed}
           onTogglePublish={(open) => (open ? panePublish.expand() : panePublish.collapse())}
           publishPanel={panePublish}
@@ -3688,6 +3757,7 @@ export function App({
               JSON.stringify({
                 settings,
                 automationRules,
+                payloadCodecs: codecConfig,
               })
             }
             onRestoreClientData={(rawClientJSON) => {
@@ -3695,12 +3765,16 @@ export function App({
                 const parsed = JSON.parse(rawClientJSON) as {
                   settings?: Partial<AppSettings>;
                   automationRules?: unknown;
+                  payloadCodecs?: unknown;
                 };
                 if (parsed.settings && typeof parsed.settings === "object") {
                   onSettingsChange(parsed.settings);
                 }
                 if (Array.isArray(parsed.automationRules)) {
                   setAutomationRules(sanitizeAutomationRules(parsed.automationRules));
+                }
+                if (parsed.payloadCodecs && typeof parsed.payloadCodecs === "object") {
+                  handleCodecConfigChange(sanitizePayloadCodecConfig(parsed.payloadCodecs));
                 }
               } catch {
                 // Ignore malformed client preferences section inside backup
@@ -3726,6 +3800,19 @@ export function App({
             onInstall={() => void handleInstallUpdate()}
             onOpenReleasePage={() => void handleOpenUpdateURL(updateInfo.releaseUrl)}
             onClose={() => setUpdateDialogOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {codecDialogOpen ? (
+        <Suspense fallback={null}>
+          <CodecManagerDialog
+            config={codecConfig}
+            connections={catalog.connections}
+            activeConnectionId={selectedConnectionId}
+            initialTab={codecDialogTab}
+            onChange={handleCodecConfigChange}
+            onClose={() => setCodecDialogOpen(false)}
           />
         </Suspense>
       ) : null}

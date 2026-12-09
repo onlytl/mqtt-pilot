@@ -125,12 +125,20 @@ export function sanitizeConnectionViewState(raw: unknown): ConnectionViewState {
       ? src.directionFilter
       : "all";
 
-  const payloadFormat: PayloadFormat =
-    src.payloadFormat === "plaintext" ||
-    src.payloadFormat === "base64" ||
-    src.payloadFormat === "hex"
-      ? src.payloadFormat
-      : "json";
+  const validPayloadFormats: readonly PayloadFormat[] = [
+    "auto",
+    "json",
+    "plaintext",
+    "base64",
+    "hex",
+    "protobuf",
+    "msgpack",
+    "cbor",
+    "sparkplug_b",
+  ];
+  const payloadFormat: PayloadFormat = validPayloadFormats.includes(src.payloadFormat as PayloadFormat)
+    ? (src.payloadFormat as PayloadFormat)
+    : "json";
 
   const subscriptionDisplayMode: SubscriptionDisplayMode | null =
     src.subscriptionDisplayMode === "topic" || src.subscriptionDisplayMode === "alias"

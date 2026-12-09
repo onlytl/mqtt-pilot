@@ -321,3 +321,69 @@ func TestMessageMqtt5PropertiesPersistence(t *testing.T) {
 		t.Fatalf("unexpected persisted MQTT5 properties: %+v", p)
 	}
 }
+
+func TestBinaryPayloadLosslessRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "binary.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	conn, err := NewConnections(db).SaveConnection(ctx, Connection{
+		Name:            "Binary Codec",
+		BrokerURL:       "mqtt://127.0.0.1",
+		Port:            1883,
+		ProtocolVersion: "5.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var emitted []Message
+	rt := NewMQTT(db, func(msg Message) {
+		emitted = append(emitted, msg)
+	}, nil)
+
+	rt.mu.Lock()
+	rt.sessions[conn.ID] = &managedSession{gen: 1, status: "connected"}
+	rt.mu.Unlock()
+
+	rawBinary := []byte{0x08, 0x96, 0x01, 0x80, 0xff, 0x00, 0xfe}
+	expectedB64 := "CJYBgP8A/g=="
+
+	rt.handleIncomingMessage(conn.ID, 1, mqttclient.IncomingMessage{
+		Topic:       "sensors/telemetry/bin",
+		Payload:     rawBinary,
+		QoS:         1,
+		Retained:    false,
+		TimestampMs: time.Now().UnixMilli(),
+	})
+
+	if len(emitted) != 1 {
+		t.Fatalf("expected 1 emitted message, got %d", len(emitted))
+	}
+	if emitted[0].PayloadBase64 != expectedB64 {
+		t.Fatalf("expected emitted PayloadBase64 %q, got %q", expectedB64, emitted[0].PayloadBase64)
+	}
+
+	listed, err := rt.ListMessages(ctx, conn.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("expected 1 listed message, got %d", len(listed))
+	}
+	if listed[0].PayloadBase64 != expectedB64 {
+		t.Fatalf("expected persisted PayloadBase64 %q, got %q", expectedB64, listed[0].PayloadBase64)
+	}
+
+	if _, err := rt.Publish(ctx, PublishRequest{
+		ConnectionID:  conn.ID,
+		Topic:         "sensors/telemetry/bin",
+		PayloadBase64: "%%%not-valid-base64%%%",
+		QoS:           0,
+	}); err == nil {
+		t.Fatal("expected invalid PayloadBase64 to return an error")
+	}
+}

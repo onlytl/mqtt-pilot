@@ -33,12 +33,11 @@ import {
   type JsonToken,
 } from "../lib/jsonHighlight";
 import { countActiveMqtt5Properties } from "../lib/mqtt5Props";
+import { decodeMessagePayload, type PayloadCodecConfig } from "../lib/codecs/codecRegistry";
 import {
-  encodePayloadBase64,
-  encodePayloadHex,
-  formatByteSize,
-  formatJsonPayload,
+  formatByteCount,
   formatTimestamp,
+  getMessageByteLength,
 } from "../lib/mqttTopic";
 import {
   buildTopicTree,
@@ -52,6 +51,8 @@ import type { MqttMessage, MqttMessageProperties, PayloadFormat } from "../lib/t
 interface TopicTreeViewProps {
   messages: readonly MqttMessage[];
   payloadFormat: PayloadFormat;
+  codecConfig?: PayloadCodecConfig;
+  codecVersion?: number;
   isConnected: boolean;
   onFillPublish: (
     topic: string,
@@ -82,43 +83,47 @@ interface FormattedInspectorPayload {
   text: string;
   tokens: JsonToken[] | null;
   isBinaryFormat: boolean;
+  codecBadge?: string;
+  codecError?: string;
 }
 
 function formatInspectorPayload(
-  payload: string,
+  msg: MqttMessage,
   format: PayloadFormat,
+  codecConfig?: PayloadCodecConfig,
 ): FormattedInspectorPayload {
-  if (!payload) {
+  if (!msg.payload && !msg.payloadBase64) {
     return { text: "", tokens: null, isBinaryFormat: false };
   }
 
-  let text = payload;
-  let isJsonValid = false;
-  let isBinaryFormat = false;
-
-  if (format === "json") {
-    const res = formatJsonPayload(payload);
-    text = res.formatted;
-    isJsonValid = res.valid;
-  } else if (format === "base64") {
-    text = encodePayloadBase64(payload);
-    isBinaryFormat = true;
-  } else if (format === "hex") {
-    text = encodePayloadHex(payload);
-    isBinaryFormat = true;
-  }
-
+  const decoded = decodeMessagePayload(msg, format, codecConfig, msg.connectionId);
   const tokens =
-    format === "json" && isJsonValid && !isBinaryFormat && text.length <= HIGHLIGHT_CHAR_LIMIT
-      ? tokenizeJson(text)
+    (format === "json" ||
+      format === "auto" ||
+      format === "protobuf" ||
+      format === "msgpack" ||
+      format === "cbor" ||
+      format === "sparkplug_b") &&
+    decoded.isJsonValid &&
+    !decoded.isBinaryFormat &&
+    decoded.text.length <= HIGHLIGHT_CHAR_LIMIT
+      ? tokenizeJson(decoded.text)
       : null;
 
-  return { text, tokens, isBinaryFormat };
+  return {
+    text: decoded.text,
+    tokens,
+    isBinaryFormat: decoded.isBinaryFormat,
+    codecBadge: decoded.codecBadge,
+    codecError: decoded.codecError,
+  };
 }
 
 export function TopicTreeView({
   messages,
   payloadFormat,
+  codecConfig,
+  codecVersion = 0,
   isConnected,
   onFillPublish,
   onClearRetained,
@@ -196,8 +201,9 @@ export function TopicTreeView({
 
   const formattedPayload = useMemo(() => {
     if (!activeMessage) return null;
-    return formatInspectorPayload(activeMessage.payload, payloadFormat);
-  }, [activeMessage, payloadFormat]);
+    void codecVersion;
+    return formatInspectorPayload(activeMessage, payloadFormat, codecConfig);
+  }, [activeMessage, codecConfig, codecVersion, payloadFormat]);
 
   const toggleBranch = (path: string) => {
     setCollapsedPaths((prev) => {
@@ -544,8 +550,14 @@ export function TopicTreeView({
                   <Badge variant="warning" label={t("topicTree.retainedBadge")} />
                 ) : null}
                 <span className="topic-tree-inspector-meta">
-                  {formatByteSize(activeMessage.payload)}
+                  {formatByteCount(getMessageByteLength(activeMessage))}
                 </span>
+                {formattedPayload?.codecBadge ? (
+                  <Badge
+                    variant={formattedPayload.codecError ? "warning" : "info"}
+                    label={formattedPayload.codecBadge}
+                  />
+                ) : null}
                 <span className="topic-tree-inspector-meta">
                   {formatTimestamp(activeMessage.timestampMs)}
                 </span>
@@ -666,7 +678,12 @@ export function TopicTreeView({
             ) : null}
 
             <div className="topic-tree-payload-box">
-              {!activeMessage.payload ? (
+              {formattedPayload?.codecError ? (
+                <div className="message-codec-error">
+                  {t("codecs.cardDecodeError", { error: formattedPayload.codecError })}
+                </div>
+              ) : null}
+              {!activeMessage.payload && !activeMessage.payloadBase64 ? (
                 <div className="topic-tree-payload-empty">
                   {t("topicTree.emptyPayloadPlaceholder")}
                 </div>

@@ -162,6 +162,7 @@ export interface Message {
   connectionId: number;
   topic: string;
   payload: string;
+  payloadBase64?: string;
   direction: string;
   qos: number;
   retained: boolean;
@@ -189,6 +190,7 @@ export interface PublishRequest {
   connectionId: number;
   topic: string;
   payload: string;
+  payloadBase64?: string;
   qos: number;
   retained: boolean;
   properties?: MessageProperties;

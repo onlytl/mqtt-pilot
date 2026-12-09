@@ -20,6 +20,11 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+  findMatchingCodecBinding,
+  getParsedProtoSchema,
+  type PayloadCodecConfig,
+} from "../lib/codecs/codecRegistry";
 import { useI18n } from "../lib/i18n";
 import { countActiveMqtt5Properties, normalizeMqtt5Properties } from "../lib/mqtt5Props";
 import { formatJsonPayload } from "../lib/mqttTopic";
@@ -29,6 +34,7 @@ import { useAppToast } from "../lib/toast";
 import type { TreeReorderPlan } from "../lib/treeOrder";
 import type {
   MqttMessageProperties,
+  PublishBinaryEncoding,
   PublishPayloadFormat,
   PublishTemplateSaveInput,
   ScheduledPublishConfig,
@@ -39,17 +45,23 @@ import type {
   TemplateCatalog,
   TemplateFolder,
 } from "../mygo";
+import type { CodecDialogTab } from "./CodecManagerDialog";
 import { ExplorerDialog } from "./ExplorerDialog";
 import { JsonPayloadEditor } from "./JsonPayloadEditor";
 import { PublishTemplateDialog } from "./PublishTemplateDialog";
 
 interface PublishPanelProps {
+  connectionId?: number;
   protocolVersion: string;
   topic: string;
   payload: string;
   qos: 0 | 1 | 2;
   retained: boolean;
   format: PublishPayloadFormat;
+  binaryEncoding?: PublishBinaryEncoding;
+  protoSchemaId?: string;
+  protoMessageType?: string;
+  codecConfig?: PayloadCodecConfig;
   properties?: MqttMessageProperties;
   disabled?: boolean;
   isConnected: boolean;
@@ -79,6 +91,9 @@ interface PublishPanelProps {
   onQosChange: (qos: 0 | 1 | 2) => void;
   onRetainedChange: (retained: boolean) => void;
   onFormatChange: (format: PublishPayloadFormat) => void;
+  onBinaryEncodingChange?: (encoding: PublishBinaryEncoding) => void;
+  onProtoSelectionChange?: (patch: { protoSchemaId?: string; protoMessageType?: string }) => void;
+  onOpenCodecManager?: (tab?: CodecDialogTab) => void;
   onPropertiesChange: (properties: MqttMessageProperties | undefined) => void;
   onClear: () => void;
   onPublish: () => void;
@@ -98,12 +113,17 @@ const intervalPresets = [
 ];
 
 export function PublishPanel({
+  connectionId,
   protocolVersion,
   topic,
   payload,
   qos,
   retained,
   format,
+  binaryEncoding = "none",
+  protoSchemaId,
+  protoMessageType,
+  codecConfig,
   properties,
   disabled = false,
   isConnected,
@@ -129,6 +149,9 @@ export function PublishPanel({
   onQosChange,
   onRetainedChange,
   onFormatChange,
+  onBinaryEncodingChange,
+  onProtoSelectionChange,
+  onOpenCodecManager,
   onPropertiesChange,
   onClear,
   onPublish,
@@ -156,6 +179,46 @@ export function PublishPanel({
   const activePropsCount = countActiveMqtt5Properties(properties);
   const userPropRows = properties?.userProperties ?? [];
   const showPropsBar = isMqtt5 && propsExpanded;
+
+  const encodeOptions = useMemo<{ value: PublishBinaryEncoding; label: string }[]>(
+    () => [
+      { value: "none", label: t("publish.encodeNone") },
+      { value: "msgpack", label: "MessagePack" },
+      { value: "cbor", label: "CBOR" },
+      { value: "protobuf", label: "Protobuf" },
+      { value: "sparkplug_b", label: "Sparkplug B" },
+      { value: "hex", label: t("publish.encodeHex") },
+      { value: "base64", label: t("publish.encodeBase64") },
+    ],
+    [t],
+  );
+
+  const matchedProtoBinding = useMemo(() => {
+    if (binaryEncoding !== "protobuf") return undefined;
+    const matched = findMatchingCodecBinding(codecConfig, connectionId, topic.trim());
+    return matched?.codec === "protobuf" ? matched : undefined;
+  }, [binaryEncoding, codecConfig, connectionId, topic]);
+
+  const effectiveSchemaId =
+    protoSchemaId || matchedProtoBinding?.protoSchemaId || codecConfig?.schemas[0]?.id || "";
+  const effectiveSchema = useMemo(
+    () => codecConfig?.schemas.find((s) => s.id === effectiveSchemaId),
+    [codecConfig?.schemas, effectiveSchemaId],
+  );
+  const parsedSchemaMessages = useMemo(
+    () => (effectiveSchema ? getParsedProtoSchema(effectiveSchema).messageNames : []),
+    [effectiveSchema],
+  );
+  const effectiveMessageType =
+    protoMessageType || matchedProtoBinding?.protoMessageType || parsedSchemaMessages[0] || "";
+  const schemaSelectOptions = useMemo(
+    () => (codecConfig?.schemas ?? []).map((s) => ({ value: s.id, label: s.name })),
+    [codecConfig?.schemas],
+  );
+  const messageTypeOptions = useMemo(
+    () => parsedSchemaMessages.map((name) => ({ value: name, label: name })),
+    [parsedSchemaMessages],
+  );
 
   const canPublish = !disabled && topic.trim().length > 0;
   const canClear =
@@ -393,6 +456,32 @@ export function PublishPanel({
               <SegmentedControlItem value="plaintext" label="Plaintext" />
             </SegmentedControl>
 
+            {onBinaryEncodingChange ? (
+              <Selector
+                label={t("publish.encodeLabel")}
+                isLabelHidden
+                size="sm"
+                width={126}
+                placement="above"
+                options={encodeOptions}
+                value={binaryEncoding}
+                isDisabled={disabled}
+                onChange={(value) => {
+                  if (
+                    value === "none" ||
+                    value === "hex" ||
+                    value === "base64" ||
+                    value === "protobuf" ||
+                    value === "msgpack" ||
+                    value === "cbor" ||
+                    value === "sparkplug_b"
+                  ) {
+                    onBinaryEncodingChange(value);
+                  }
+                }}
+              />
+            ) : null}
+
             {isMqtt5 ? (
               <ToggleButton
                 label={
@@ -409,7 +498,7 @@ export function PublishPanel({
               />
             ) : null}
 
-            {format === "json" ? (
+            {format === "json" && binaryEncoding !== "hex" && binaryEncoding !== "base64" ? (
               <Tooltip content={t("publish.formatJson")} placement="above">
                 <Button
                   label={t("publish.formatJson")}
@@ -549,8 +638,62 @@ export function PublishPanel({
         </div>
       ) : null}
 
+      {binaryEncoding === "protobuf" ? (
+        <div className="publish-codec-bar">
+          <Selector
+            label={t("publish.encodeProtoSchema")}
+            isLabelHidden
+            size="sm"
+            width={160}
+            placement="above"
+            options={schemaSelectOptions}
+            value={effectiveSchemaId}
+            isDisabled={disabled || schemaSelectOptions.length === 0}
+            onChange={(nextId) => {
+              const id = String(nextId);
+              const nextSchema = codecConfig?.schemas.find((s) => s.id === id);
+              const firstMsg = nextSchema ? getParsedProtoSchema(nextSchema).messageNames[0] : "";
+              onProtoSelectionChange?.({ protoSchemaId: id, protoMessageType: firstMsg });
+            }}
+          />
+          <Selector
+            label={t("publish.encodeProtoMessage")}
+            isLabelHidden
+            size="sm"
+            width={185}
+            placement="above"
+            options={messageTypeOptions}
+            value={effectiveMessageType}
+            isDisabled={disabled || messageTypeOptions.length === 0}
+            onChange={(nextType) =>
+              onProtoSelectionChange?.({
+                protoSchemaId: effectiveSchemaId,
+                protoMessageType: String(nextType),
+              })
+            }
+          />
+          {!protoSchemaId && matchedProtoBinding && effectiveSchema ? (
+            <span className="publish-codec-hint">
+              {t("publish.encodeProtoAutoMatched", {
+                schema: effectiveSchema.name,
+                messageType: effectiveMessageType,
+              })}
+            </span>
+          ) : null}
+          {onOpenCodecManager ? (
+            <button
+              type="button"
+              className="publish-props-link-btn"
+              onClick={() => onOpenCodecManager("schemas")}
+            >
+              {t("publish.encodeProtoManage")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="publish-editor-area">
-        {format === "json" ? (
+        {format === "json" && binaryEncoding !== "hex" && binaryEncoding !== "base64" ? (
           <JsonPayloadEditor
             value={payload}
             onChange={onPayloadChange}
@@ -561,7 +704,13 @@ export function PublishPanel({
           <textarea
             className="plaintext-publish-editor"
             aria-label="Plaintext payload"
-            placeholder={t("publish.plaintextPlaceholder")}
+            placeholder={
+              binaryEncoding === "hex"
+                ? t("publish.encodeHexPlaceholder")
+                : binaryEncoding === "base64"
+                  ? t("publish.encodeBase64Placeholder")
+                  : t("publish.plaintextPlaceholder")
+            }
             value={payload}
             disabled={disabled}
             onChange={(event) => onPayloadChange(event.target.value)}

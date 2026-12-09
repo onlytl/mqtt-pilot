@@ -24,14 +24,19 @@ import {
 } from "../lib/messageDiff";
 import { countActiveMqtt5Properties } from "../lib/mqtt5Props";
 import {
+  decodeMessagePayload,
+  findMatchingCodecBinding,
+  type PayloadCodecConfig,
+} from "../lib/codecs/codecRegistry";
+import {
   encodePayloadBase64,
   encodePayloadHex,
-  formatByteSize,
-  formatJsonPayload,
+  formatByteCount,
   formatTimestamp,
+  getMessageByteLength,
 } from "../lib/mqttTopic";
 import type { TopicColor } from "../lib/topicColors";
-import type { MqttMessage, MqttMessageProperties, PayloadFormat } from "../lib/types";
+import type { BinaryCodecKind, MqttMessage, MqttMessageProperties, PayloadFormat } from "../lib/types";
 
 const PREVIEW_RAW_CHAR_LIMIT = 12 * 1024;
 const HUGE_PREVIEW_SLICE_CHARS = 4 * 1024;
@@ -48,6 +53,9 @@ interface CachedDisplay {
   isTruncated: boolean;
   totalLines: number;
   isLong: boolean;
+  codecUsed?: BinaryCodecKind;
+  codecBadge?: string;
+  codecError?: string;
 }
 
 const displayCache = new Map<string, CachedDisplay>();
@@ -64,8 +72,10 @@ function getFormattedPayload(
   msg: MqttMessage,
   format: PayloadFormat,
   allowFullPayload: boolean,
+  codecConfig?: PayloadCodecConfig,
+  codecVersion = 0,
 ): CachedDisplay {
-  const key = `${msg.id}|${msg.timestampMs}|${format}|${allowFullPayload ? "1" : "0"}`;
+  const key = `${msg.id}|${msg.timestampMs}|${msg.payloadBase64 ? 1 : 0}|${format}|${allowFullPayload ? "1" : "0"}|v${codecVersion}`;
   const hit = displayCache.get(key);
   if (hit) return hit;
 
@@ -75,8 +85,22 @@ function getFormattedPayload(
   let isTruncated = false;
   let totalLines = 1;
   let isLong = false;
+  let codecUsed: BinaryCodecKind | undefined;
+  let codecBadge: string | undefined;
+  let codecError: string | undefined;
 
-  if (!allowFullPayload && msg.payload.length > PREVIEW_RAW_CHAR_LIMIT) {
+  const hasBinding =
+    (format === "json" || format === "auto" || format === "protobuf") &&
+    Boolean(findMatchingCodecBinding(codecConfig, msg.connectionId, msg.topic));
+
+  const skipHugeOptimize =
+    !allowFullPayload &&
+    !hasBinding &&
+    (format === "json" || format === "plaintext" || format === "base64" || format === "hex") &&
+    msg.payload.length > PREVIEW_RAW_CHAR_LIMIT &&
+    !msg.payloadBase64;
+
+  if (skipHugeOptimize) {
     // Skip expensive JSON.parse / full encoding on >12 KB payloads until explicitly expanded.
     const head = msg.payload.slice(0, HUGE_PREVIEW_SLICE_CHARS);
     isTruncated = true;
@@ -99,19 +123,13 @@ function getFormattedPayload(
       text = text.slice(0, PREVIEW_SINGLE_LINE_CHAR_LIMIT);
     }
   } else {
-    let fullText = msg.payload;
-
-    if (format === "json") {
-      const res = formatJsonPayload(msg.payload);
-      fullText = res.formatted;
-      isJsonValid = res.valid;
-    } else if (format === "base64") {
-      fullText = encodePayloadBase64(msg.payload);
-      isBinaryFormat = true;
-    } else if (format === "hex") {
-      fullText = encodePayloadHex(msg.payload);
-      isBinaryFormat = true;
-    }
+    const decoded = decodeMessagePayload(msg, format, codecConfig, msg.connectionId);
+    const fullText = decoded.text;
+    isJsonValid = decoded.isJsonValid;
+    isBinaryFormat = decoded.isBinaryFormat;
+    codecUsed = decoded.codecUsed;
+    codecBadge = decoded.codecBadge;
+    codecError = decoded.codecError;
 
     if (!allowFullPayload) {
       const sliced = sliceLines(fullText, PREVIEW_MAX_LINES);
@@ -134,7 +152,12 @@ function getFormattedPayload(
   }
 
   const shouldHighlight =
-    format === "json" &&
+    (format === "json" ||
+      format === "auto" ||
+      format === "protobuf" ||
+      format === "msgpack" ||
+      format === "cbor" ||
+      format === "sparkplug_b") &&
     (isJsonValid || isTruncated) &&
     text.length > 0 &&
     text.length <= HIGHLIGHT_CHAR_LIMIT &&
@@ -151,18 +174,28 @@ function getFormattedPayload(
     isTruncated,
     totalLines,
     isLong,
+    codecUsed,
+    codecBadge,
+    codecError,
   };
   setCacheEntry(key, entry);
   return entry;
 }
 
-export function formatMessageForCopy(msg: MqttMessage, format: PayloadFormat): string {
-  return getFormattedPayload(msg, format, true).text;
+export function formatMessageForCopy(
+  msg: MqttMessage,
+  format: PayloadFormat,
+  codecConfig?: PayloadCodecConfig,
+  codecVersion = 0,
+): string {
+  return getFormattedPayload(msg, format, true, codecConfig, codecVersion).text;
 }
 
 interface MessageCardProps {
   msg: MqttMessage;
   payloadFormat: PayloadFormat;
+  codecConfig?: PayloadCodecConfig;
+  codecVersion?: number;
   topicColor?: TopicColor;
   isCollapsed: boolean;
   isLongExpanded: boolean;
@@ -188,6 +221,8 @@ interface MessageCardProps {
 export const MessageCard = memo(function MessageCard({
   msg,
   payloadFormat,
+  codecConfig,
+  codecVersion = 0,
   topicColor,
   isCollapsed,
   isLongExpanded,
@@ -210,7 +245,10 @@ export const MessageCard = memo(function MessageCard({
 
   const propsCount = useMemo(() => countActiveMqtt5Properties(msg.properties), [msg.properties]);
 
-  const sizeLabel = useMemo(() => formatByteSize(msg.payload), [msg.payload]);
+  const sizeLabel = useMemo(
+    () => formatByteCount(getMessageByteLength(msg)),
+    [msg],
+  );
   const timeLabel = useMemo(() => formatTimestamp(msg.timestampMs), [msg.timestampMs]);
   const baselineTimeLabel = useMemo(
     () => (diffBaseline ? formatTimestamp(diffBaseline.timestampMs) : ""),
@@ -224,12 +262,25 @@ export const MessageCard = memo(function MessageCard({
   const diffVisible = !isCollapsed && isDiffOpen && Boolean(diffBaseline);
   const showPayloadBody = !isCollapsed && (!diffVisible || showRawWithDiff);
 
-  const display = showPayloadBody ? getFormattedPayload(msg, payloadFormat, isLongExpanded) : null;
+  const display = showPayloadBody
+    ? getFormattedPayload(msg, payloadFormat, isLongExpanded, codecConfig, codecVersion)
+    : null;
 
   const diffResult = useMemo(() => {
     if (!diffVisible || !diffBaseline) return null;
-    return computeMessageFieldDiff(diffBaseline.payload, msg.payload);
-  }, [diffBaseline, diffVisible, msg.payload]);
+    const beforeDecoded = decodeMessagePayload(
+      diffBaseline,
+      payloadFormat,
+      codecConfig,
+      diffBaseline.connectionId,
+    );
+    const currentDecoded = decodeMessagePayload(msg, payloadFormat, codecConfig, msg.connectionId);
+    const beforeRaw =
+      beforeDecoded.codecUsed && !beforeDecoded.codecError ? beforeDecoded.text : diffBaseline.payload;
+    const currentRaw =
+      currentDecoded.codecUsed && !currentDecoded.codecError ? currentDecoded.text : msg.payload;
+    return computeMessageFieldDiff(beforeRaw, currentRaw);
+  }, [codecConfig, diffBaseline, diffVisible, msg, payloadFormat]);
 
   const isExpandedScroll =
     Boolean(isLongExpanded && display && (display.totalLines > 24 || display.text.length > 2400));
@@ -241,13 +292,17 @@ export const MessageCard = memo(function MessageCard({
 
   function handleCopyClick(e: React.MouseEvent) {
     e.stopPropagation();
-    const fullText = getFormattedPayload(msg, payloadFormat, true).text;
+    const fullText = getFormattedPayload(msg, payloadFormat, true, codecConfig, codecVersion).text;
     onCopy(msg.id, fullText);
   }
 
   function handleFillClick(e: React.MouseEvent) {
     e.stopPropagation();
-    onFillPublish(msg.topic, msg.payload, msg.qos, msg.properties);
+    const filledPayload =
+      display?.codecUsed && !display.codecError
+        ? getFormattedPayload(msg, payloadFormat, true, codecConfig, codecVersion).text
+        : msg.payload;
+    onFillPublish(msg.topic, filledPayload, msg.qos, msg.properties);
   }
 
   function handleToggleBtnClick(e: React.MouseEvent) {
@@ -291,11 +346,18 @@ export const MessageCard = memo(function MessageCard({
             <span className="message-meta-chip is-diff-baseline">{t("diff.badgeBaseline")}</span>
           ) : null}
 
+          {!isCollapsed && display?.codecBadge ? (
+            <span className={`message-meta-chip is-codec${display.codecError ? " is-error" : ""}`}>
+              {display.codecBadge}
+            </span>
+          ) : null}
+
           {!isCollapsed &&
           payloadFormat === "json" &&
           display &&
           !display.isJsonValid &&
-          !display.isTruncated ? (
+          !display.isTruncated &&
+          !display.codecUsed ? (
             <span className="message-meta-chip">{t("messages.textBadge")}</span>
           ) : null}
 
@@ -539,6 +601,14 @@ export const MessageCard = memo(function MessageCard({
 
       {showPayloadBody && display ? (
         <>
+          {display.codecError ? (
+            <div className="message-codec-error">
+              {t("codecs.cardDecodeError", { error: display.codecError })}
+            </div>
+          ) : display.codecBadge === "Protobuf (Raw)" ? (
+            <div className="message-codec-hint">{t("codecs.protoRawFallback")}</div>
+          ) : null}
+
           <div className={`message-card-body${isExpandedScroll ? " is-expanded-scroll" : ""}`}>
             {display.tokens ? (
               <pre className="json-highlight-pre">
