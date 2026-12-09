@@ -1,0 +1,11 @@
+{
+  "example": "scheduled-publish",
+  "purpose": "Reference values for a test publisher, not a workspace import",
+  "subscribe": "tutorial/schedule/#",
+  "topic": "tutorial/schedule/telemetry",
+  "payloadTemplate": "{\"deviceId\":\"sample-01\",\"seq\":{{seq}},\"temperature\":{{randomInt(22,27)}},\"at\":\"{{isoTime}}\"}",
+  "qos": 0,
+  "retained": false,
+  "intervalMs": 2000,
+  "count": 5
+}

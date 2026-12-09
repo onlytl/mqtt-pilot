@@ -1,0 +1,14 @@
+{
+  "example": "batch-simulation",
+  "purpose": "Reference values for simulated MQTT clients, not a workspace import",
+  "subscribe": "tutorial/sim/+/telemetry",
+  "deviceCount": 3,
+  "clientIdPrefix": "tutorial-sim-",
+  "topicTemplate": "tutorial/sim/{{deviceId}}/telemetry",
+  "payloadTemplate": "{\"deviceId\":\"{{deviceId}}\",\"seq\":{{seq}},\"humidity\":{{randomInt(45,55)}}}",
+  "qos": 0,
+  "retained": false,
+  "intervalMs": 2000,
+  "messagesPerDevice": 4,
+  "rampUpMs": 1000
+}

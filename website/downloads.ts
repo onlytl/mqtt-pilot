@@ -182,6 +182,25 @@ const packageNames: Record<Locale, Record<PackageFormat, string>> = {
   "zh-CN": { exe: "EXE 安装包", zip: "ZIP 便携版", dmg: "DMG 安装镜像", AppImage: "AppImage", deb: "DEB 安装包", rpm: "RPM 安装包", "tar.gz": "tar.gz 压缩包" },
   en: { exe: "EXE installer", zip: "Portable ZIP", dmg: "DMG disk image", AppImage: "AppImage", deb: "DEB package", rpm: "RPM package", "tar.gz": "tar.gz archive" },
 };
+const platformFormatPriority: Record<DownloadOS, readonly PackageFormat[]> = {
+  windows: ["exe", "zip", "tar.gz"],
+  macos: ["dmg", "tar.gz"],
+  linux: ["AppImage", "deb", "rpm", "tar.gz"],
+};
+
+export function groupDownloadPackages(packages: DownloadAsset[], os: DownloadOS) {
+  const formatPriority = platformFormatPriority[os];
+  const platformPackages = packages.filter((asset) => asset.os === os);
+  const primary = downloadArchitectures.flatMap((arch) => {
+    const matching = platformPackages.filter((asset) => asset.arch === arch);
+    // Recommend a real package for this architecture, even if the usual format is not published.
+    const selected = formatPriority.map((format) => matching.find((asset) => asset.format === format)).find(Boolean) ??
+      matching[0];
+    return selected ? [selected] : [];
+  });
+  return { primary, alternatives: platformPackages.filter((asset) => !primary.includes(asset)) };
+}
+
 const downloadCopy = {
   "zh-CN": {
     title: "下载 MQTT Pilot", stable: "最新稳定版", snapshot: "稳定版快照", packageList: "选择安装包",
@@ -192,10 +211,12 @@ const downloadCopy = {
     noAssets: "此版本没有符合当前选择的安装包。请更改筛选，或查看 GitHub 发布页。",
     release: "查看此版本的发布页", latestRelease: "GitHub 最新稳定版", checksum: "下载 SHA256SUMS.txt",
     download: "下载", checks: "校验下载文件", history: "历史版本", getStarted: "安装后：快速入门", updates: "查看更新日志",
-    install: "安装方法", verify: "下载后在安装包所在目录运行对应命令。将文件名替换为实际下载的文件名，再与 SHA256SUMS.txt 中同名条目比对。",
-    windows: "运行 EXE 安装包，或解压便携 ZIP 后运行 mqtt-pilot.exe。",
-    macos: "打开 DMG，将 MQTT Pilot 拖入「应用程序」。Apple 芯片选 ARM64，Intel 选 x64。",
-    linux: "按发行版选 DEB 或 RPM。使用 AppImage 时，先添加执行权限再打开；也可解压 tar.gz 使用。",
+    recommended: "建议格式", otherFormats: "其他安装格式", jumpCompatibility: "兼容性与安装", compatibility: "兼容性、依赖与安装排查",
+    verify: "下载后在安装包所在目录运行对应命令。将文件名替换为实际下载的文件名，再与 SHA256SUMS.txt 中同名条目比对。",
+    windows: "通常选择 EXE 安装包，也可解压便携 ZIP 后运行 mqtt-pilot.exe。客户端依赖 Microsoft Edge WebView2 Runtime；若出现缺少 WebView2 的提示，请先安装或修复该运行时，再重新启动。",
+    macos: "打开 DMG，将 MQTT Pilot 拖入「应用程序」。Apple 芯片选择 ARM64，Intel 选择 x64。客户端使用 macOS 自带的 WebKit。若系统拦截启动，先确认下载来自 GitHub Releases，核对 SHA-256，并根据系统提示判断是否继续。",
+    linux: "可先尝试 AppImage，运行前赋予执行权限。Debian 系发行版可选 DEB，使用 RPM 的发行版可选 RPM；AppImage 如遇 FUSE 错误，可改用适合系统的原生包或 tar.gz。客户端使用 WebKitGTK；若无法启动，请确认桌面环境及 GTK 3、WebKitGTK 4.1 运行时已安装。",
+    evidence: "发布验证：安装包文件名和 SHA-256 对照 GitHub 发布清单检查。原生实测：v0.4.1 的 Linux x64 tar.gz 在 Debian 13 上启动，验证了 Broker 连接、设备模拟与回复。这不是最低系统版本；尚未原生验证 Windows、macOS 或 Linux ARM64。",
   },
   en: {
     title: "Download MQTT Pilot", stable: "Latest stable release", snapshot: "Stable release snapshot", packageList: "Choose a package",
@@ -206,10 +227,12 @@ const downloadCopy = {
     noAssets: "No packages match this selection. Change the filters or check the GitHub release page.",
     release: "View this release on GitHub", latestRelease: "Latest stable on GitHub", checksum: "Download SHA256SUMS.txt",
     download: "Download", checks: "Verify your download", history: "Release history", getStarted: "After installing: quick start", updates: "Read the changelog",
-    install: "Installation", verify: "Run the command in the download folder. Replace the filename with your actual package name, then compare the result with that file’s entry in SHA256SUMS.txt.",
-    windows: "Run the EXE installer, or extract the portable ZIP and run mqtt-pilot.exe.",
-    macos: "Open the DMG and drag MQTT Pilot into Applications. Choose ARM64 for Apple silicon; choose x64 for Intel Macs.",
-    linux: "Use DEB or RPM for your distribution. Mark the AppImage as executable before opening it, or extract the tar.gz archive instead.",
+    recommended: "Recommended format", otherFormats: "Other package formats", jumpCompatibility: "Compatibility and installation", compatibility: "Compatibility, dependencies and troubleshooting",
+    verify: "Run the command in the download folder. Replace the filename with your actual package name, then compare the result with that file’s entry in SHA256SUMS.txt.",
+    windows: "Use the EXE installer, or extract the portable ZIP and run mqtt-pilot.exe. The app uses Microsoft Edge WebView2 Runtime. If an error says WebView2 is missing, install or repair the runtime and restart the app.",
+    macos: "Open the DMG and drag MQTT Pilot into Applications. Choose ARM64 for Apple silicon or x64 for Intel Macs. The app uses the WebKit supplied by macOS. If macOS blocks launch, verify the GitHub Releases source and SHA-256 before following the system prompt.",
+    linux: "Try the AppImage after marking it executable. Choose DEB on Debian-based systems or RPM on RPM-based systems. If the AppImage reports a FUSE error, try your distribution’s native package or the tar.gz archive. The app uses WebKitGTK; if it does not start, check that a desktop session and the GTK 3 and WebKitGTK 4.1 runtimes are available.",
+    evidence: "Release verification: package names and SHA-256 values are checked against GitHub Releases. Native smoke test: the v0.4.1 Linux x64 tar.gz launched on Debian 13 with broker connection, device simulation and replies verified. This is not a minimum OS requirement. Windows, macOS and Linux ARM64 were not smoke-tested natively.",
   },
 } as const;
 
@@ -226,6 +249,17 @@ export function renderDownloadPage(locale: Locale, release: ReleaseCatalog, path
   const t = downloadCopy[locale];
   const date = release.publishedAt.slice(0, 10);
   const introLabel = release.source === "github" ? t.stable : t.snapshot;
+  const quickstart = `${escapeHtml(paths.docs)}#quickstart`;
+  const renderAsset = (item: DownloadAsset, primary = false) => {
+    const format = packageNames[locale][item.format];
+    return `<article class="download-asset" data-download-asset${primary ? " data-download-primary" : ""} data-os="${item.os}" data-arch="${item.arch}">
+      ${primary ? `<p class="download-recommended">${t.recommended}</p>` : ""}
+      <div class="download-asset-heading"><h4>${format}</h4><span>${architectureLabel(item.arch)} · ${(item.size / 1048576).toFixed(1)} MiB</span></div>
+      <p class="download-filename"><code>${escapeHtml(item.name)}</code></p>
+      <a class="button ${primary ? "button-primary" : "button-secondary"} download-asset-link" href="${escapeHtml(item.url)}" aria-label="${t.download} ${escapeHtml(item.name)}" data-release-asset="${escapeHtml(item.name)}" data-sha256="${item.sha256}">${t.download} ${format}</a>
+      <details class="download-hash"><summary>SHA-256</summary><code>${item.sha256}</code></details>
+    </article>`;
+  };
   return `<section class="download-page" aria-labelledby="download-title">
   <header class="download-hero"><div class="wrap">
     <p class="download-release-label">${introLabel} · <span>${escapeHtml(release.version)}</span> · <time datetime="${date}">${date}</time></p>
@@ -233,9 +267,11 @@ export function renderDownloadPage(locale: Locale, release: ReleaseCatalog, path
     <p>${t.intro}</p>
     ${release.source === "snapshot" ? `<p class="download-notice">${t.offline}</p>` : ""}
     <div class="download-release-links">
-      <a class="button button-primary download-checksums" href="${escapeHtml(release.checksumUrl)}">${t.checksum}</a>
+      <a class="button button-primary" href="#download-packages">${t.packageList}</a>
+      <a class="button button-secondary download-checksums" href="${escapeHtml(release.checksumUrl)}">${t.checksum}</a>
       <a class="button button-secondary" href="${escapeHtml(release.releaseUrl)}">${t.release}</a>
     </div>
+    <p class="download-guide-links"><a href="${quickstart}">${t.getStarted}</a> · <a href="#compatibility">${t.jumpCompatibility}</a></p>
   </div></header>
   <div class="wrap download-layout">
     <section class="download-picker" aria-labelledby="download-packages" data-download-picker>
@@ -256,25 +292,22 @@ export function renderDownloadPage(locale: Locale, release: ReleaseCatalog, path
       </fieldset>
       <p class="download-notice" data-download-empty role="status" hidden>${t.noAssets}</p>
       ${downloadPlatforms.map(([os, label]) => {
-        const packages = release.assets.filter((item) => item.os === os);
-        return packages.length ? `<section class="download-platform" data-download-platform>
+        const { primary, alternatives } = groupDownloadPackages(release.assets, os);
+        return primary.length ? `<section class="download-platform" data-download-platform>
           <h3>${label}</h3>
-          <div class="download-asset-grid">${packages.map((item) => {
-            const format = packageNames[locale][item.format];
-            return `<article class="download-asset" data-download-asset data-os="${item.os}" data-arch="${item.arch}">
-              <div class="download-asset-heading"><h4>${format}</h4><span>${architectureLabel(item.arch)} · ${(item.size / 1048576).toFixed(1)} MiB</span></div>
-              <p class="download-filename"><code>${escapeHtml(item.name)}</code></p>
-              <a class="button button-secondary download-asset-link" href="${escapeHtml(item.url)}" aria-label="${t.download} ${escapeHtml(item.name)}" data-release-asset="${escapeHtml(item.name)}" data-sha256="${item.sha256}">${t.download} ${format}</a>
-              <details class="download-hash"><summary>SHA-256</summary><code>${item.sha256}</code></details>
-            </article>`;
-          }).join("")}</div>
+          <div class="download-asset-grid download-primary-assets">${primary.map((item) => renderAsset(item, true)).join("")}</div>
+          ${alternatives.length ? `<details class="download-alternatives" data-download-alternatives>
+            <summary>${t.otherFormats}<span class="visually-hidden"> · ${label}</span></summary>
+            <div class="download-asset-grid">${alternatives.map((item) => renderAsset(item)).join("")}</div>
+          </details>` : ""}
         </section>` : "";
       }).join("")}
     </section>
     <aside class="download-help">
-      <section class="download-install"><h2>${t.install}</h2>
-      ${downloadPlatforms.map(([id, name]) => `<h3>${name}</h3><p>${t[id]}</p>`).join("")}
-      <a href="${escapeHtml(paths.docs)}#quickstart">${t.getStarted}</a></section>
+      <section class="download-install download-compatibility" id="compatibility"><h2>${t.compatibility}</h2>
+        ${downloadPlatforms.map(([id, name]) => `<h3>${name}</h3><p>${t[id]}</p>`).join("")}
+        <p class="download-notice">${t.evidence}</p>
+      </section>
       <section class="download-verify"><h2>${t.checks}</h2><p>${t.verify}</p>
         <h3>Windows (PowerShell)</h3><pre><code>Get-FileHash -Algorithm SHA256 .\\filename.exe</code></pre>
         <h3>macOS</h3><pre><code>shasum -a 256 filename.dmg</code></pre>

@@ -8,6 +8,7 @@
   const notice = picker.querySelector("[data-device-note]");
   const empty = picker.querySelector("[data-download-empty]");
   const platforms = [...picker.querySelectorAll("[data-download-platform]")];
+  const alternatives = [...picker.querySelectorAll("[data-download-alternatives]")];
   const assets = [...picker.querySelectorAll("[data-download-asset]")];
   if (!controls || !osInput || !archInput || !notice || !empty || !assets.length) return;
   let edited = false;
@@ -22,6 +23,9 @@
     }
     for (const platform of platforms) {
       platform.hidden = !platform.querySelector("[data-download-asset]:not([hidden])");
+    }
+    for (const disclosure of alternatives) {
+      disclosure.hidden = !disclosure.querySelector("[data-download-asset]:not([hidden])");
     }
     empty.hidden = visible !== 0;
   }

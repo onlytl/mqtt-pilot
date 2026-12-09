@@ -1,19 +1,26 @@
 ## 安装与首次连接 {#quickstart}
 
-从 [GitHub Releases](https://github.com/onlytl/mqtt-pilot/releases/latest) 下载与电脑系统和处理器匹配的安装包。Windows 可运行安装程序，或解压便携版 ZIP 后启动；macOS 打开对应 Apple 芯片或 Intel 的 DMG，把应用拖到「应用程序」；Linux 可选对应发行版的 DEB、RPM，或为 AppImage 添加执行权限后运行，也可解压 tar 压缩包。下载后，可将安装包的 SHA-256 与发布页 `SHA256SUMS.txt` 中对应文件的值比对。
+**1. 安装 MQTT Pilot。** 在[下载页](../download/)按电脑的系统和处理器选择安装包。不确定选哪个？查看[安装包怎么选](../faq/#install)。
 
-1. 先准备本机或测试环境的 Broker。MQTT Pilot 是客户端，不会替你启动 Broker。
-2. 在**连接**栏新建连接。如果 Broker 已经在本机 1883 端口运行，可以填下面的地址。为客户端设置唯一的 ID；只有测试 Broker 要求认证时才填写凭据。
-3. 点击**测试连接**。通过后保存并连接，确认状态显示**已连接**。
-4. 添加并启用订阅 `demo/#`。打开发布区，主题填 `demo/telemetry`，选择 JSON，把示例贴到载荷框，使用 QoS 0 并关闭 Retain 后发布。消息列表应显示本次发布和 Broker 发回的消息。如果用 MQTT 5.0 做同一客户端的收发测试，不要开启该订阅的 No Local。
+**2. 准备测试 Broker。** 已有测试 Broker 的话，直接用它的连接参数。否则先[安装 Mosquitto 2.x](https://mosquitto.org/download/)，然后在终端运行：
 
-```text
-mqtt://127.0.0.1:1883
+```sh
+mosquitto -p 1883 -v
 ```
+
+这里不加载配置文件。[该模式](https://mosquitto.org/documentation/migrating-to-2-0/#listener-without-configuration)只接受同一台电脑上的免密连接。测试时保持终端开启。如果 1883 端口已被占用，将命令和连接设置中的端口都改为 18883。
+
+**3. 连接并订阅。** 新建名为「本机测试」的连接。若使用上面的 Mosquitto 命令，传输协议选 `mqtt://`，主机填 `127.0.0.1`，端口填 `1883`，MQTT 版本选 **5.0**，认证方式选「无」。点击「测试连接」，通过后保存并连接。添加并启用订阅 `demo/#`，保持 **No Local** 关闭。
+
+**4. 发一条消息。** 打开发布区，主题填 `demo/telemetry`，格式选 JSON，QoS 选 **0**，关闭 Retain。粘贴下面的载荷并发布。
 
 ```json
 {"deviceId":"demo-01","temperature":24.8,"humidity":51,"online":true}
 ```
+
+**预期结果：**消息列表中，`demo/telemetry` 下会出现一条「发布」和一条「接收」记录。展开接收记录，确认载荷中有 `"temperature":24.8`。
+
+**遇到问题时：**测试连接不通过，先确认 Mosquitto 正在运行、主机和端口填对了。只看到「发布」时，检查 `demo/#` 是否启用、**No Local** 是否关闭，以及消息列表是否启用了筛选。更多排查方法见[常见问题](../faq/#no-messages)。连接远程 Broker 时，继续看 [TLS 与 WebSocket 配置](#connections)。
 
 ## 连接与订阅 {#connections}
 

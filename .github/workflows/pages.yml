@@ -66,6 +66,7 @@ jobs:
           fi
           bun run build:site
           bun run website/check.ts
+          bun test website/download.test.ts website/release-history.test.ts website/search.test.ts
       - uses: actions/upload-pages-artifact@v4
         if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/main'
         with:

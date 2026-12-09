@@ -53,6 +53,10 @@ if (guide && navigator.clipboard?.writeText) {
 // Preserve a matching fragment when changing languages on the same page.
 document.querySelector("[data-language-switch]")?.addEventListener("click", (event) => {
   if (location.hash) event.currentTarget.hash = location.hash;
+  if (document.querySelector("[data-search]")) {
+    const query = new URLSearchParams(location.search).get("q");
+    if (query) event.currentTarget.search = new URLSearchParams({ q: query }).toString();
+  }
 });
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");

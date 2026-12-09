@@ -1,19 +1,26 @@
 ## Install and connect {#quickstart}
 
-Get the package for your operating system and processor from [GitHub Releases](https://github.com/onlytl/mqtt-pilot/releases/latest). Use the Windows installer or extract the portable ZIP before launching. On macOS, open the DMG for Apple silicon or Intel and copy the app to Applications. On Linux, choose the DEB or RPM for your distribution, make the AppImage executable, or extract the tar archive. For verification, compare the chosen file’s SHA-256 hash with its entry in the release’s `SHA256SUMS.txt`.
+**1. Install MQTT Pilot.** On the [download page](../download/), choose the package for your computer’s operating system and processor. Not sure which one to pick? See [which installer to choose](../faq/#install).
 
-1. Start with a local or test broker. MQTT Pilot is a client; it does not run a broker for you.
-2. In **Connections**, create a connection. If your broker is already running on this computer at port 1883, use the address below. Give the client a unique ID and enter credentials only if the test broker requires them.
-3. Select **Test Connection**, then save and connect. Confirm that the connection status is **Connected**.
-4. Add a subscription for `demo/#` and make sure it is enabled. Open the publisher, set the topic to `demo/telemetry`, select JSON, paste the example below, and publish with QoS 0 and Retain off. Look for the outgoing publish and the incoming copy from the broker. If using MQTT 5.0, keep **No Local** off for this loopback test.
+**2. Start a test broker.** If you already have a test broker, use its connection settings. Otherwise, [install Mosquitto 2.x](https://mosquitto.org/download/) and run this in a terminal:
 
-```text
-mqtt://127.0.0.1:1883
+```sh
+mosquitto -p 1883 -v
 ```
+
+Run it without a configuration file. [This Mosquitto mode](https://mosquitto.org/documentation/migrating-to-2-0/#listener-without-configuration) allows password-free connections only from the same computer. Keep the terminal open while testing. If port 1883 is already in use, use 18883 in both the command and the connection settings.
+
+**3. Connect and subscribe.** Create a connection named **Local test**. For the Mosquitto command above, choose protocol `mqtt://`, host `127.0.0.1`, port `1883`, MQTT version **5.0**, and authentication **None**. Select **Test Connection**, save, then connect. Add and enable the subscription `demo/#`; leave **No Local** off for this test.
+
+**4. Publish and check.** Open the publisher. Set the topic to `demo/telemetry`, choose JSON, and publish the payload below with QoS **0** and Retain off.
 
 ```json
 {"deviceId":"demo-01","temperature":24.8,"humidity":51,"online":true}
 ```
+
+**What you should see:** The message list shows one **Published** record and one **Received** record for `demo/telemetry`. Expand the received record to confirm it contains `"temperature":24.8`.
+
+**If it doesn’t work:** If the connection test fails, check that Mosquitto is running and that the host and port match. If you only see the published record, check that `demo/#` is enabled, **No Local** is off, and the message list isn’t filtered. See the [FAQ](../faq/#no-messages) for more help. For a remote broker, continue to [TLS and WebSocket settings](#connections).
 
 ## Connections and subscriptions {#connections}
 
