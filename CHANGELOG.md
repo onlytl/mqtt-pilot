@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-09
+
+### Fixed
+
+- Abort overwrite restore if the protective snapshot cannot be created, and report a safety snapshot only when one exists.
+- Restore connection-scoped automation rules against the correct connection IDs and preserve existing rules during a merge.
+- Apply subscription changes made while offline after reconnect, including removing stale filters from resumed broker sessions.
+- Report broker rejections of MQTT 5.0 QoS 2 publishes instead of recording a successful send.
+- Stop simulated devices before deleting their connection or replacing the workspace.
+- Report per-topic MQTT 3.1.1 subscription rejections on first connect, during live changes, and after reconnect; show the granted QoS on success.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
