@@ -15,7 +15,7 @@ export const copy = {
     intro: "连接 Broker、订阅主题、查看和发送报文。没有真实设备时，也能用虚拟客户端测试报文上报和自动回复。",
     download: "下载 MQTT Pilot", quickstart: "快速入门", original: "打开原图",
     demoName: "MQTT 功能演示 · 模拟数据", demoStatus: "自动演示",
-    demoLabel: "自动演示三台设备通过 Broker 收发消息、定时上报，以及规则匹配后的自动回复。演示不连接真实 Broker。",
+    demoLabel: "自动演示三台设备通过 Broker 收发消息、查看报文载荷、定时上报，以及规则匹配后的自动回复。演示不连接真实 Broker。",
     phases: ["连接拓扑", "消息流", "设备模拟"],
     workflowTitle: "主要功能",
     features: [
@@ -50,7 +50,7 @@ export const copy = {
     headline: ["MQTT desktop", "client"], intro: "Connect to a broker, subscribe to topics, and inspect or publish messages. Use simulated clients to test publishing and automatic replies without physical devices.",
     download: "Download MQTT Pilot", quickstart: "Quickstart", original: "Open full image",
     demoName: "MQTT demo · Simulated", demoStatus: "Auto demo",
-    demoLabel: "Three devices publish to a broker, which forwards data to matching subscribers. Simulated clients publish on a schedule and a separate rule responds to matching requests. No live broker is connected.",
+    demoLabel: "Three devices publish to a broker, which forwards data to matching subscribers. The message stream shows topic, QoS and payload. Simulated clients publish on a schedule and a separate rule responds to matching requests. No live broker is connected.",
     phases: ["Topology", "Message stream", "Simulation"],
     workflowTitle: "What you can do",
     features: [

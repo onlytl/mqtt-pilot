@@ -44,14 +44,29 @@ function diagram(){
  const receivers=subscribers.map((d,i)=>graphNode(519,outY[i]-26,143,52,d,i,true)).join('');
  return '<svg class="scene-shell network-map" data-phase="'+mode+'" viewBox="0 0 680 369" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><pattern id="graph-grid" width="22" height="22" patternUnits="userSpaceOnUse"><path d="M22 0H0V22" fill="none" stroke="#8de6b2" stroke-opacity=".10"/></pattern><radialGradient id="graph-halo"><stop stop-color="#2aad74" stop-opacity=".46"/><stop offset="1" stop-color="#2aad74" stop-opacity="0"/></radialGradient><linearGradient id="node-fill" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#18392a"/><stop offset="1" stop-color="#0c231a"/></linearGradient><linearGradient id="broker-fill" x2="0" y2="1"><stop stop-color="#265d42"/><stop offset="1" stop-color="#102c20"/></linearGradient></defs><rect x="2" y="6" width="676" height="353" rx="22" fill="url(#graph-grid)"/><circle cx="340" cy="195" r="145" fill="url(#graph-halo)"/><g class="radar-rings" fill="none" stroke="#8dfec2"><circle cx="340" cy="195" r="71" opacity=".22"/><circle cx="340" cy="195" r="102" opacity=".16" stroke-dasharray="3 5"/><circle cx="340" cy="195" r="124" opacity=".12"/><circle class="broker-wave" cx="340" cy="195" r="58" opacity=".3"/></g><g class="orbit" fill="#c2ffdd"><circle cx="340" cy="93" r="2.6"/><circle cx="340" cy="297" r="1.8"/></g><g class="map-head"><text x="18" y="25">'+l('发布端 · 3 台设备','PUBLISHERS / 3')+'</text><text x="519" y="25">'+l('订阅端 · 2 个客户端','SUBSCRIBERS / 2')+'</text></g>'+inbound+outbound+senders+receivers+'<g class="broker-core"><path d="M310 142h60l21 21v64l-21 21h-60l-21-21v-64z" fill="url(#broker-fill)" stroke="#8ff9bf" stroke-opacity=".76" stroke-width="1.5"/><path d="m340 156 15 8-15 8-15-8zm-15 15 15 8 15-8m-30 15 15 8 15-8" fill="none" stroke="#b3ffcc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><text x="340" y="212" class="broker-name" text-anchor="middle">MQTT Broker</text><text x="340" y="229" class="map-sub" text-anchor="middle">'+l('按主题分发','Routes by topic')+'</text></g><text class="map-foot" x="340" y="347" text-anchor="middle">'+l('发布 / 转发 / 接收','PUBLISH / ROUTE / RECEIVE')+'</text></svg>';
 }
-const msgs=topics.map((topic,i)=>({topic,q:i%2?'QoS 0':'QoS 1',type:'PUBLISH'}));
-let feed=msgs.slice(0,4);
+function sampleMessage(seq) {
+  const channel = (seq - 1) % topics.length;
+  return {
+    topic: topics[channel],
+    q: channel % 2 ? 'QoS 0' : 'QoS 1',
+    type: 'PUBLISH',
+    payload: JSON.stringify({ online: true, seq, uptime_s: 420 + seq * 3 }),
+  };
+}
+function messageRows() {
+  return '<div class="activity-feed">'+feed.map((m,i)=>
+    '<article class="row" style="--i:'+i+'"><strong>'+m.type+'</strong><span>'+m.topic+
+    '</span><span>'+m.q+'</span><div class="message-payload"><span>'+l('载荷','Payload')+
+    '</span><code>'+m.payload+'</code></div></article>'
+  ).join('')+'</div>';
+}
+let feed=[3,2,1].map(sampleMessage);
 const phases=['topology','stream','sim'];
 const scene=$('#scene'),studio=$('.studio');
 let timer=0,tick=0,inView=false;
 const phaseSeconds=[5,5,simSeconds];
 function render(){
-  scene.innerHTML=mode==='sim'?simulation(tick):mode==='stream'?'<div class="activity-feed">'+feed.map((m,i)=>'<div class="row" style="--i:'+i+'"><strong>'+m.type+'</strong><span>'+m.topic+'</span><span>'+m.q+'</span></div>').join('')+'</div>':diagram();
+  scene.innerHTML=mode==='sim'?simulation(tick):mode==='stream'?messageRows():diagram();
   if(reduce.matches||!inView||document.hidden)scene.querySelector('svg')?.pauseAnimations?.();
 }
 function playPhase(index){
@@ -72,8 +87,8 @@ function step(){
     return;
   }
   if(mode==='sim'){render();return;}
-  const m=msgs[counter++%msgs.length];
-  feed=[m,...feed].slice(0,4);
+  const m=sampleMessage(++counter+3);
+  feed=[m,...feed].slice(0,3);
   $('#trace').textContent=m.topic;
   $('#count').textContent=l(counter+' 条模拟消息',counter+' demo '+(counter===1?'message':'messages'));
   if(mode==='stream') render();

@@ -156,6 +156,38 @@ const zhs = localeAssets.get("zh-CN");
 const ens = localeAssets.get("en");
 check(zhs && ens && zhs.size === ens.size && [...zhs].every((a) => ens.has(a)),
   "Download catalogs must offer the same packages in both languages");
+const historicalLinks = new Map<string, Set<string>>();
+for (const [locale, file] of [["zh-CN", "changelog/index.html"], ["en", "en/changelog/index.html"]] as const) {
+  const page = pages.get(file);
+  if (!page) continue; // Required pages are checked separately.
+  check(page.ids.has("upgrade"), file + ": missing upgrade checklist");
+  const prefix = github + "/releases/download/";
+  const links = new Set(page.tags.flatMap((tag) => {
+    const href = tag.attrs.get("href");
+    return tag.name === "a" && href?.startsWith(prefix) ? [href.slice(prefix.length)] : [];
+  }));
+  historicalLinks.set(locale, links);
+  for (const asset of page.tags.filter((t) => t.attrs.has("data-history-asset"))) {
+    const tag = asset.attrs.get("data-history-version") ?? "";
+    const href = asset.attrs.get("href") ?? "";
+    const hash = asset.attrs.get("data-sha256");
+    check(!!tag && page.ids.has(tag) && href.startsWith(prefix + encodeURIComponent(tag) + "/"), file + ": invalid historical asset for " + tag);
+    if (/^v0\.[1-4]\.[0-9]$/.test(tag) || hash) {
+      check(!!hash && /^[a-f0-9]{64}$/.test(hash), file + ": missing or invalid historical SHA-256 for " + href);
+    }
+  }
+  for (const tag of ["v0.2.0", "v0.2.1", "v0.3.0", "v0.3.1", "v0.4.0", "v0.4.1"]) {
+    check(page.ids.has(tag), file + ": missing release anchor #" + tag);
+    check(links.has(tag + "/SHA256SUMS.txt"), file + ": missing verified checksum link for " + tag);
+    check([...links].some((url) => url.startsWith(tag + "/") && !url.endsWith("/SHA256SUMS.txt")),
+      file + ": missing direct package links for " + tag);
+  }
+  check(page.ids.has("v0.1.0") && [...links].some((url) => /^v0\.1\.0\/.+\.zip$/i.test(url)),
+    file + ": missing original v0.1.0 ZIP");
+}
+const [zhHistory, enHistory] = [historicalLinks.get("zh-CN"), historicalLinks.get("en")];
+check(zhHistory && enHistory && zhHistory.size === enHistory.size && [...zhHistory].every((url) => enHistory.has(url)),
+  "Release archives must offer the same downloads and checksum links in both languages");
 const missing = pages.get("404.html");
 check(missing?.tags.some((t) => t.name === "meta" && t.attrs.get("name") === "robots" && t.attrs.get("content")?.includes("noindex")),
   "404.html must exist and declare noindex");

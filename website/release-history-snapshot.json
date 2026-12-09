@@ -1,0 +1,812 @@
+[
+  {
+    "metadata": {
+      "tag_name": "v0.4.1",
+      "published_at": "2026-12-09T12:57:00Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.4.1",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-0.4.1-1.aarch64.rpm",
+          "size": 8087780,
+          "digest": "sha256:7453c015bc2adcb246f72e499e5b8b83bc60eb6cf4d14bc8cf77504de914631a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-1.aarch64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-1.x86_64.rpm",
+          "size": 8753503,
+          "digest": "sha256:0974d4b721d95cdf600787e206b118d4c6803b4dd6663324f7e77689d9c521f7",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-1.x86_64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-amd64.dmg",
+          "size": 7242752,
+          "digest": "sha256:27273f8ae65cfc889b7ddeb697ab1beaa78ae9b23c8abbdd4ebcb5592420b81f",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-amd64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-arm64.dmg",
+          "size": 6231040,
+          "digest": "sha256:d9d78ef77abc638670bfce01baabdea96b7484a66467c1cd07297efaa035a3ca",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-arm64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-darwin-amd64.tar.gz",
+          "size": 9086542,
+          "digest": "sha256:dfe9957a0e690930e2be5bf162a0cdda848d590e118b3f19b77279b1c51e3f54",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-darwin-arm64.tar.gz",
+          "size": 8311161,
+          "digest": "sha256:a17d666d925ea042c3183b80897ac951be276d11950a90bab3587c9074ea816c",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-linux-amd64.AppImage",
+          "size": 8911352,
+          "digest": "sha256:536277860fd5683ff9e3a68e87c1208ae022c6723acef938c945305f56ab053f",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-linux-amd64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-linux-amd64.tar.gz",
+          "size": 8762568,
+          "digest": "sha256:503a12554ced4bd4d4e1009ebae67b6ac430d04194d781ee38ee835df1808159",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-linux-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-linux-arm64.AppImage",
+          "size": 8210952,
+          "digest": "sha256:37fadf2357971d427858e34c4c41f21b64aae7be57d9ce712cad2a099894d3a4",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-linux-arm64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-linux-arm64.tar.gz",
+          "size": 8096785,
+          "digest": "sha256:0d7a3d68bd88958582405cb8ca44c7f9fcb35daeedbc3222e447f9a9800051a2",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-linux-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-windows-amd64-portable.zip",
+          "size": 8782784,
+          "digest": "sha256:247bf402e2d7398d9b196c72c85031007dbe2d3d176768d0203a388b24d4b2c1",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-windows-amd64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-windows-amd64.tar.gz",
+          "size": 8937662,
+          "digest": "sha256:4ab2e316d778995b6926230a4ade67d6d42f757b6e67a4c5d42066a7d48a8676",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-windows-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-windows-arm64-portable.zip",
+          "size": 8003334,
+          "digest": "sha256:276636a65b3f7deca8a35a50a8b5d6f9fa1a249a8911438b5669669430476d52",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-windows-arm64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.4.1-windows-arm64.tar.gz",
+          "size": 8154715,
+          "digest": "sha256:e2195abecb4cd938787b00ac0ef652ae9d39ce89f4d6f670328b202a5f922261",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-0.4.1-windows-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.4.1-amd64.exe",
+          "size": 7042608,
+          "digest": "sha256:7332e34be78207380f6ef1a1685530b850eb80bad793d5e5c79969a4c74d0d9b",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-setup-0.4.1-amd64.exe"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.4.1-arm64.exe",
+          "size": 6110320,
+          "digest": "sha256:467008e1d855eff4236906e0ebd67559780bb540ec1dfacdf2f8ce3c5d6f8a23",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot-setup-0.4.1-arm64.exe"
+        },
+        {
+          "name": "mqtt-pilot_0.4.1_amd64.deb",
+          "size": 8751980,
+          "digest": "sha256:04e834cc4e9f5e16bc67bc8438cc4fb3b8c5ae56458735ab986fef65734417cf",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot_0.4.1_amd64.deb"
+        },
+        {
+          "name": "mqtt-pilot_0.4.1_arm64.deb",
+          "size": 8086446,
+          "digest": "sha256:94df54edf6c564869ed489ed7900f5dffe0602455c2c3bfbf3e491a6e33fecc3",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/mqtt-pilot_0.4.1_arm64.deb"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 3534,
+          "digest": "sha256:802e73cdf80581ba968ad87c5079e09ec8bf8a3c9682c91f7a1f8bba1eeba935",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/SHA256SUMS"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 4585,
+          "digest": "sha256:7bcaf5db34f64fa593b09658fad94b24dffbc24b8cec3418034cb8a0a80aa8ae",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    "checksums": "802e73cdf80581ba968ad87c5079e09ec8bf8a3c9682c91f7a1f8bba1eeba935  SHA256SUMS\n6fbcde64770295a32268e0cbf82065fff333411f51636d2ca9ecd33818b10872  install.ps1\n135ef89cf51a068427b7c28ac916ae39ca3fb4e2a45865e58e39427cee2d70bc  install.sh\nc99ac16ea4b5ea9e435d50606d61ccdc4f3d217a38b9f3da6d98ca8001dccb73  mqtt-pilot-0.3.0-to-0.4.1-darwin-amd64.delta\nd84fd60672807dbae81e335d3b91612532d7af726638cc5096c176e8a5bb7d2d  mqtt-pilot-0.3.0-to-0.4.1-darwin-arm64.delta\n33986278816355d2a4f84c97b8e02bbdaba2c70d8e074e77569cc8a0af2a18ea  mqtt-pilot-0.3.0-to-0.4.1-linux-amd64.delta\n14132fd6bea63045672f6ee34a28044e56fbff1d53cff197226197ad56c86080  mqtt-pilot-0.3.0-to-0.4.1-linux-arm64.delta\n41682483f351e73c4cb75a00a7bb7fe381451349d2e9170bf44f9daf78cec4ca  mqtt-pilot-0.3.0-to-0.4.1-windows-amd64.delta\n9ded4dafdfafe419a4b193d08ff9c35ad233e01b1b071292daca952b0f5a131b  mqtt-pilot-0.3.0-to-0.4.1-windows-arm64.delta\ndfaf69e97d4b94e13d8d20c349728ddfa77888c860d5ee6786b0f7ee3a645ebd  mqtt-pilot-0.3.1-to-0.4.1-darwin-amd64.delta\n406783398528aa655f22d99b64c0b7e38810460eea6dcd5d6d7ce24f71040f72  mqtt-pilot-0.3.1-to-0.4.1-darwin-arm64.delta\n39f6643ce95e09c3cfa541ff1ef7494761071b566d73c713715b52a7293a7681  mqtt-pilot-0.3.1-to-0.4.1-linux-amd64.delta\nb11bd2d892dfc25a7ac83544a46798d8be6426423e4e4d737d59dfe71ee17951  mqtt-pilot-0.3.1-to-0.4.1-linux-arm64.delta\n938aea88870a23a8a9ecd2d9542a80fec3bab20d5a668d4ea6f2759aad1c3d87  mqtt-pilot-0.3.1-to-0.4.1-windows-amd64.delta\n29f7a090200b4e32e12e9896546114bb861ef218d18d93d5ff64ae36acabffa5  mqtt-pilot-0.3.1-to-0.4.1-windows-arm64.delta\nd40cd5ef4b36ebe77a29cba71a45fa8654aa748927b4f1056757004257771b8f  mqtt-pilot-0.4.0-to-0.4.1-darwin-amd64.delta\n5f680d616bcbee46e66ae546b494225ae6fc3d827f8e26ff6bcd74082a3d885d  mqtt-pilot-0.4.0-to-0.4.1-darwin-arm64.delta\nc0932ff781ee57c90982039cb119132905dcc91d265f4bc802a7d1a83c9ee547  mqtt-pilot-0.4.0-to-0.4.1-linux-amd64.delta\n7b060c00af4aa3781cbe1ef26f175fe2780cca33e2a52ff151b084549fdaa86e  mqtt-pilot-0.4.0-to-0.4.1-linux-arm64.delta\na00eb17ccc82ec19091623ecd0afffb0df73b0363acdb632c1f2048d8bc3cfb4  mqtt-pilot-0.4.0-to-0.4.1-windows-amd64.delta\nf270f45ffaf9339c4a7ad00b5f7040f4993e5354693fc85985312501b23c2c1d  mqtt-pilot-0.4.0-to-0.4.1-windows-arm64.delta\n7453c015bc2adcb246f72e499e5b8b83bc60eb6cf4d14bc8cf77504de914631a  mqtt-pilot-0.4.1-1.aarch64.rpm\n0974d4b721d95cdf600787e206b118d4c6803b4dd6663324f7e77689d9c521f7  mqtt-pilot-0.4.1-1.x86_64.rpm\n27273f8ae65cfc889b7ddeb697ab1beaa78ae9b23c8abbdd4ebcb5592420b81f  mqtt-pilot-0.4.1-amd64.dmg\nd9d78ef77abc638670bfce01baabdea96b7484a66467c1cd07297efaa035a3ca  mqtt-pilot-0.4.1-arm64.dmg\ndfe9957a0e690930e2be5bf162a0cdda848d590e118b3f19b77279b1c51e3f54  mqtt-pilot-0.4.1-darwin-amd64.tar.gz\na17d666d925ea042c3183b80897ac951be276d11950a90bab3587c9074ea816c  mqtt-pilot-0.4.1-darwin-arm64.tar.gz\n536277860fd5683ff9e3a68e87c1208ae022c6723acef938c945305f56ab053f  mqtt-pilot-0.4.1-linux-amd64.AppImage\n503a12554ced4bd4d4e1009ebae67b6ac430d04194d781ee38ee835df1808159  mqtt-pilot-0.4.1-linux-amd64.tar.gz\n37fadf2357971d427858e34c4c41f21b64aae7be57d9ce712cad2a099894d3a4  mqtt-pilot-0.4.1-linux-arm64.AppImage\n0d7a3d68bd88958582405cb8ca44c7f9fcb35daeedbc3222e447f9a9800051a2  mqtt-pilot-0.4.1-linux-arm64.tar.gz\n247bf402e2d7398d9b196c72c85031007dbe2d3d176768d0203a388b24d4b2c1  mqtt-pilot-0.4.1-windows-amd64-portable.zip\n4ab2e316d778995b6926230a4ade67d6d42f757b6e67a4c5d42066a7d48a8676  mqtt-pilot-0.4.1-windows-amd64.tar.gz\n276636a65b3f7deca8a35a50a8b5d6f9fa1a249a8911438b5669669430476d52  mqtt-pilot-0.4.1-windows-arm64-portable.zip\ne2195abecb4cd938787b00ac0ef652ae9d39ce89f4d6f670328b202a5f922261  mqtt-pilot-0.4.1-windows-arm64.tar.gz\n7332e34be78207380f6ef1a1685530b850eb80bad793d5e5c79969a4c74d0d9b  mqtt-pilot-setup-0.4.1-amd64.exe\n467008e1d855eff4236906e0ebd67559780bb540ec1dfacdf2f8ce3c5d6f8a23  mqtt-pilot-setup-0.4.1-arm64.exe\n04e834cc4e9f5e16bc67bc8438cc4fb3b8c5ae56458735ab986fef65734417cf  mqtt-pilot_0.4.1_amd64.deb\n94df54edf6c564869ed489ed7900f5dffe0602455c2c3bfbf3e491a6e33fecc3  mqtt-pilot_0.4.1_arm64.deb\n21c4bc8fdfb395ded33f07b26073d0492aa4450cdce8c3bbf3f18d2aa91102ff  update-darwin-amd64.json\n46aa5779a4cf3ae974d05b1891ed175e5a3db17fa0864a0f7fa42f0cef7c4a7e  update-darwin-arm64.json\ncf784f5df817b5b41f429d130461f164f27ec35986b33984738acd9a6bb7e0ac  update-linux-amd64.json\n19b08140baf8f1290eb6bf7c206cc0e168c9d3748a39a2de4ecb9813387e8595  update-linux-arm64.json\n882886b58a066208625c719315ecb4d74e39420cf53753794f8414d83527c594  update-windows-amd64.json\n941c9af7334d412c9b9219993f2a71585dace49a2f07b46881a1771cfa994a8d  update-windows-arm64.json\n"
+  },
+  {
+    "metadata": {
+      "tag_name": "v0.4.0",
+      "published_at": "2026-12-09T03:57:28Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.4.0",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-0.4.0-1.aarch64.rpm",
+          "size": 8079199,
+          "digest": "sha256:e02d6d168cefc0ccee9a5c761f201da063fce82fbe3934ff5dab146cfefdf36c",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-1.aarch64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-1.x86_64.rpm",
+          "size": 8742915,
+          "digest": "sha256:50a8e3998536c03f81914cc25c4aae546de638a7c2eefd2658bb89c616443a4e",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-1.x86_64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-amd64.dmg",
+          "size": 7234560,
+          "digest": "sha256:ef1b68e1220a88eaf16d5fee48f730da977e088857e930aeeeb1a5fa62760864",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-amd64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-arm64.dmg",
+          "size": 6225408,
+          "digest": "sha256:801c9b5020da4c9608ba9a118fd000e43fd35c833f65a2cb5ad7bcfecdcf97bf",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-arm64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-darwin-amd64.tar.gz",
+          "size": 9077460,
+          "digest": "sha256:1cce0dcd6e2a09ba097e950a0c3b999e58ec19934c99d021bae68837969abe6e",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-darwin-arm64.tar.gz",
+          "size": 8304133,
+          "digest": "sha256:fe01d8087a89ebd2033f5acf18e338f7db5f176eb3417b55b0927c9cd3f9564b",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-linux-amd64.AppImage",
+          "size": 8903160,
+          "digest": "sha256:0374b1ed6bb136c1bf69e529a23167cbe8cc88210741601bc699ced5f2833f55",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-linux-amd64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-linux-amd64.tar.gz",
+          "size": 8751791,
+          "digest": "sha256:1333a661a08b478185918a5c18faddbe461fa9dd45fe842d1a2ceb10b3ba9f8b",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-linux-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-linux-arm64.AppImage",
+          "size": 8198664,
+          "digest": "sha256:3db9f6a59de663652dfe252fb8ac7925e7c7d0dee52d246698207f0fe005e5b4",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-linux-arm64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-linux-arm64.tar.gz",
+          "size": 8088297,
+          "digest": "sha256:572dcf948ab71d8b0efa8870224f1439a11fde77ad25349b85904bc9b7829174",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-linux-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-windows-amd64-portable.zip",
+          "size": 8770830,
+          "digest": "sha256:385ab8b32c81da1453963f327355474507ee56d172f27c3c1b30b42d354bb8d8",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-windows-amd64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-windows-amd64.tar.gz",
+          "size": 8927569,
+          "digest": "sha256:af8a9418574d3d49654ce6b26c092d055b71925550214e7cc1970e5ac93a6d87",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-windows-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-windows-arm64-portable.zip",
+          "size": 7992576,
+          "digest": "sha256:026ed5cf500c8ddf77c2006014056f4db7d5dcb2cea5c25af01a3ff79ab9f1c4",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-windows-arm64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.4.0-windows-arm64.tar.gz",
+          "size": 8145904,
+          "digest": "sha256:f30c0fae77ff4062f99a43c59d53c941aa67788c74c68f649903413d1c2ac3af",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-0.4.0-windows-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.4.0-amd64.exe",
+          "size": 7030850,
+          "digest": "sha256:5b02a229f2e30e403b2252661e90b845a5372cb81e67ee7f7f3053e2ae4fb5cf",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-setup-0.4.0-amd64.exe"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.4.0-arm64.exe",
+          "size": 6106483,
+          "digest": "sha256:0ece58c9a95500c6805a28c794616e2328139bf6d621535aa806542b8f9eed15",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot-setup-0.4.0-arm64.exe"
+        },
+        {
+          "name": "mqtt-pilot_0.4.0_amd64.deb",
+          "size": 8741148,
+          "digest": "sha256:64d4de215ff3e9821622611b03959969b3d20cea49a5380ab6e1d74cd1804ea1",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot_0.4.0_amd64.deb"
+        },
+        {
+          "name": "mqtt-pilot_0.4.0_arm64.deb",
+          "size": 8077638,
+          "digest": "sha256:a7c1ffaf3272472eab08ea595f44313ba3086b072482da41a29125325c095245",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/mqtt-pilot_0.4.0_arm64.deb"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 3534,
+          "digest": "sha256:dac3ee7327f2c4c85b771404e3dcbea442c36a0859df295da2a17409d07f74e9",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/SHA256SUMS"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 4585,
+          "digest": "sha256:d152e9b47d9e7d22ac944a01388f3118614421fc95895f20b23b9fe377bf2bcd",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.4.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    "checksums": "dac3ee7327f2c4c85b771404e3dcbea442c36a0859df295da2a17409d07f74e9  SHA256SUMS\n6fbcde64770295a32268e0cbf82065fff333411f51636d2ca9ecd33818b10872  install.ps1\nfb0613205e1a8bd9b74d617a095cf49e26f391926f80f53b91c48131269c6f6a  install.sh\n638ff5cfd6fb871808ab0ae07a410467ac45a2ac61bcc8027cb2f8630865da91  mqtt-pilot-0.2.1-to-0.4.0-darwin-amd64.delta\nc2c68d99d310cf2894a46f095f45367fcacba3289a0051e316169600823fcfe6  mqtt-pilot-0.2.1-to-0.4.0-darwin-arm64.delta\n0aaa6fdab83118187c8fe9b93336ce68f9faf55e7d3bbec67ad4aa0afadedcf1  mqtt-pilot-0.2.1-to-0.4.0-linux-amd64.delta\n867f1e3638a5c8801d24a7b03f3ff9b082c390a264233cb4f32b489225eab715  mqtt-pilot-0.2.1-to-0.4.0-linux-arm64.delta\nd2b591604d8753c5fdf10b45accf35e658ad2f68a225b7fa1137aa45557cc938  mqtt-pilot-0.2.1-to-0.4.0-windows-amd64.delta\n76fcb472351d40f85c7ac9eb4339b78800de7df0e90c611b1b4272b0b377505f  mqtt-pilot-0.2.1-to-0.4.0-windows-arm64.delta\nf854a791829fab3e3bf30f3098d9ceb39e8be53b3d7e34eb8b84f11d4efbad50  mqtt-pilot-0.3.0-to-0.4.0-darwin-amd64.delta\n87b1ef74143a1a1ad9b5b205fefa1fb490ae659ab5630251e08be0ec2e04ff18  mqtt-pilot-0.3.0-to-0.4.0-darwin-arm64.delta\ncc30c7b48e33b0d73b07768c003c2c9e91a201ad04c9bfafad36f118a1124264  mqtt-pilot-0.3.0-to-0.4.0-linux-amd64.delta\n0b3c7abde2a04c450204646458f2db8d7b473e8b2cf15bdf10d97be2c2e1ae84  mqtt-pilot-0.3.0-to-0.4.0-linux-arm64.delta\nec995ca80e0eab88e805b716614c1fbbe866128080c8bc910b763c4e87d45f4f  mqtt-pilot-0.3.0-to-0.4.0-windows-amd64.delta\n436b74bbc73058d229e5b93dd869ea2bc19ab7005e21a98d15434ae820e4cf2b  mqtt-pilot-0.3.0-to-0.4.0-windows-arm64.delta\n7a8831d0dcddaee86bbf3d915a433089bff78b9f9f2a9f4757b239e9f95011b4  mqtt-pilot-0.3.1-to-0.4.0-darwin-amd64.delta\ncfaa828938626dd2dd9b431a832571f6cbc71d30550305e5d128de2b965ea3ab  mqtt-pilot-0.3.1-to-0.4.0-darwin-arm64.delta\n73cfb306bc54c9693bcfe562771c6f5dcf3e5f6a7f91613ab8eade2ba7d50862  mqtt-pilot-0.3.1-to-0.4.0-linux-amd64.delta\ndba9b7601eeba28e52bcdea4c18569e43761514e81cc5b00bd0579c29d38f654  mqtt-pilot-0.3.1-to-0.4.0-linux-arm64.delta\n59a543001cb0b15c890b4477e162bce57621740e780dbb13f71e03d7ab2d77be  mqtt-pilot-0.3.1-to-0.4.0-windows-amd64.delta\nb07ad6ef84eb52bb4eb45b069ba6437e133798113ed02de074279561aa02b5db  mqtt-pilot-0.3.1-to-0.4.0-windows-arm64.delta\ne02d6d168cefc0ccee9a5c761f201da063fce82fbe3934ff5dab146cfefdf36c  mqtt-pilot-0.4.0-1.aarch64.rpm\n50a8e3998536c03f81914cc25c4aae546de638a7c2eefd2658bb89c616443a4e  mqtt-pilot-0.4.0-1.x86_64.rpm\nef1b68e1220a88eaf16d5fee48f730da977e088857e930aeeeb1a5fa62760864  mqtt-pilot-0.4.0-amd64.dmg\n801c9b5020da4c9608ba9a118fd000e43fd35c833f65a2cb5ad7bcfecdcf97bf  mqtt-pilot-0.4.0-arm64.dmg\n1cce0dcd6e2a09ba097e950a0c3b999e58ec19934c99d021bae68837969abe6e  mqtt-pilot-0.4.0-darwin-amd64.tar.gz\nfe01d8087a89ebd2033f5acf18e338f7db5f176eb3417b55b0927c9cd3f9564b  mqtt-pilot-0.4.0-darwin-arm64.tar.gz\n0374b1ed6bb136c1bf69e529a23167cbe8cc88210741601bc699ced5f2833f55  mqtt-pilot-0.4.0-linux-amd64.AppImage\n1333a661a08b478185918a5c18faddbe461fa9dd45fe842d1a2ceb10b3ba9f8b  mqtt-pilot-0.4.0-linux-amd64.tar.gz\n3db9f6a59de663652dfe252fb8ac7925e7c7d0dee52d246698207f0fe005e5b4  mqtt-pilot-0.4.0-linux-arm64.AppImage\n572dcf948ab71d8b0efa8870224f1439a11fde77ad25349b85904bc9b7829174  mqtt-pilot-0.4.0-linux-arm64.tar.gz\n385ab8b32c81da1453963f327355474507ee56d172f27c3c1b30b42d354bb8d8  mqtt-pilot-0.4.0-windows-amd64-portable.zip\naf8a9418574d3d49654ce6b26c092d055b71925550214e7cc1970e5ac93a6d87  mqtt-pilot-0.4.0-windows-amd64.tar.gz\n026ed5cf500c8ddf77c2006014056f4db7d5dcb2cea5c25af01a3ff79ab9f1c4  mqtt-pilot-0.4.0-windows-arm64-portable.zip\nf30c0fae77ff4062f99a43c59d53c941aa67788c74c68f649903413d1c2ac3af  mqtt-pilot-0.4.0-windows-arm64.tar.gz\n5b02a229f2e30e403b2252661e90b845a5372cb81e67ee7f7f3053e2ae4fb5cf  mqtt-pilot-setup-0.4.0-amd64.exe\n0ece58c9a95500c6805a28c794616e2328139bf6d621535aa806542b8f9eed15  mqtt-pilot-setup-0.4.0-arm64.exe\n64d4de215ff3e9821622611b03959969b3d20cea49a5380ab6e1d74cd1804ea1  mqtt-pilot_0.4.0_amd64.deb\na7c1ffaf3272472eab08ea595f44313ba3086b072482da41a29125325c095245  mqtt-pilot_0.4.0_arm64.deb\n4ec5f0b1ea6041e28b01500362a9564e6fe5999896d88322f8182590776d84b2  update-darwin-amd64.json\n5dd3cbbfe3d91047535d9f14bea33fb9380ce3d04a58cccb1000a25cea5f2a91  update-darwin-arm64.json\n9b3328082c540e8969bc456aa2eea394016c6977663f30ba91f29496aebe2f67  update-linux-amd64.json\n2e6ccc19ee7f0361fdf0483d22cf5a1d115745bdb08ad485fcc71cf4e1add670  update-linux-arm64.json\n7af81ae0065262a5f32e03153868149ab0e3247f0bf68f9afe28d7fa774febfd  update-windows-amd64.json\n07cc65c7e4ccb6a918a2f15492e648d05ac8254148bb0fc5ce55c8b58123b3ce  update-windows-arm64.json\n"
+  },
+  {
+    "metadata": {
+      "tag_name": "v0.3.1",
+      "published_at": "2026-12-07T07:29:06Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.3.1",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-0.3.1-1.aarch64.rpm",
+          "size": 7966532,
+          "digest": "sha256:55a7f44e98d14ba753779cdcd5510ba026710bd017ae0700176283c53760f969",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-1.aarch64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-1.x86_64.rpm",
+          "size": 8628848,
+          "digest": "sha256:3ae4c6a3e6c0672fd880801786c3008e2942766e4963c24313484822fe3c4895",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-1.x86_64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-amd64.dmg",
+          "size": 7162368,
+          "digest": "sha256:492fc40e50d1fb9fb1135e4a8388bf334bc6a6de33d376aec6bdbcc693eeafb7",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-amd64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-arm64.dmg",
+          "size": 6158336,
+          "digest": "sha256:08adc88c5bb91dd1014952d3eb52e2a0ed53c9c73c378940734d72b6a4f4e81d",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-arm64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-darwin-amd64.tar.gz",
+          "size": 8956979,
+          "digest": "sha256:1d0a4cbaf086ef42cdbc51d0085ad74c977d89fcc09790b492fbea1f45d33596",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-darwin-arm64.tar.gz",
+          "size": 8191963,
+          "digest": "sha256:15e41b10ac8eccddd64faff7d98127af9e882521a47c366d4ade6c8be3852a5f",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-linux-amd64.AppImage",
+          "size": 8792568,
+          "digest": "sha256:e97b6dbe7dbd405160665afc1e2a49a552224a34b6ff7989b0c2906ee913f499",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-linux-amd64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-linux-amd64.tar.gz",
+          "size": 8638086,
+          "digest": "sha256:c4cd3409f0ac42423f421f572d137816d39da3062707fff5d65fa1cb29344ab0",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-linux-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-linux-arm64.AppImage",
+          "size": 8104456,
+          "digest": "sha256:29f2a6d2dd0642911bab4f34f817b4e859a2a86cd7146fe7bace08ddd88ba2df",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-linux-arm64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-linux-arm64.tar.gz",
+          "size": 7975281,
+          "digest": "sha256:c617189cffbe5aff1b28fd3119ec3feb1d035c02c2e54a92e273999cdebd2948",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-linux-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-windows-amd64-portable.zip",
+          "size": 8661514,
+          "digest": "sha256:4feb51821ab37cf05bdcd43f28cf073a6d702d3ccef4be023bea00c82ebcf243",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-windows-amd64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-windows-amd64.tar.gz",
+          "size": 8814622,
+          "digest": "sha256:9ff301aa4074e261c142309e29e163848a79a92923b7c9f499b7505469df2638",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-windows-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-windows-arm64-portable.zip",
+          "size": 7888378,
+          "digest": "sha256:34f968cea8d7c560d188a9adee053da3287b4b0a1bd83138b11ef564c46c7d1c",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-windows-arm64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.3.1-windows-arm64.tar.gz",
+          "size": 8040676,
+          "digest": "sha256:5ac0724592cb544ed1b6e65fa50c5644693319bcc5c32fbe71e6fde517509ddc",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-0.3.1-windows-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.3.1-amd64.exe",
+          "size": 6947159,
+          "digest": "sha256:1df8427448a9f86f6bc317bb6611de3fa2acff4ef73fc67963ba6046719b0ec6",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-setup-0.3.1-amd64.exe"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.3.1-arm64.exe",
+          "size": 6027807,
+          "digest": "sha256:938c57ffe43061e5ecd7316883243e2b00604d4dfc73f2c22586057de81a8c4a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot-setup-0.3.1-arm64.exe"
+        },
+        {
+          "name": "mqtt-pilot_0.3.1_amd64.deb",
+          "size": 8627238,
+          "digest": "sha256:ce3c1d8bc5b7ca87ff2a7e930238a4859f43f816cfd3e4b8821b51f0af0b1e96",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot_0.3.1_amd64.deb"
+        },
+        {
+          "name": "mqtt-pilot_0.3.1_arm64.deb",
+          "size": 7963942,
+          "digest": "sha256:89435ff03d5f16a317cff024839b15668128373c2216aecac8c07d1ea4a293e0",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/mqtt-pilot_0.3.1_arm64.deb"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 3534,
+          "digest": "sha256:2dcd820224f0427fa8ac6218f2c7ffa3ef707e4535bfdb048e654a6e1dc6bfc3",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/SHA256SUMS"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 4585,
+          "digest": "sha256:64958156c4bf5567ca8281c05db7586f8b481cb1b40957e609c12c5057121414",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    "checksums": "2dcd820224f0427fa8ac6218f2c7ffa3ef707e4535bfdb048e654a6e1dc6bfc3  SHA256SUMS\n6fbcde64770295a32268e0cbf82065fff333411f51636d2ca9ecd33818b10872  install.ps1\nd9b9cc7f59f206d71bc53ee6b0a8d5e01c547a88ad1fcdc54107843fe5c28a46  install.sh\nf1f77fc9d1ee5d5270404e6df773a84a4fea6c671b1fd4915adbea3cd1f2ff90  mqtt-pilot-0.2.0-to-0.3.1-darwin-amd64.delta\ne687630ec2378731908d2d4b5d6ead40710485e64eb99f040728bfe8c0cb58bc  mqtt-pilot-0.2.0-to-0.3.1-darwin-arm64.delta\n70a60231ff3aba23d5eae32bd0e35562b1e3d2b5b3f6af0949f93808800f7528  mqtt-pilot-0.2.0-to-0.3.1-linux-amd64.delta\nac9acdddee2d37d55b6da9fd0a09fdee088fad479ab20d493e9d829cb37e25dd  mqtt-pilot-0.2.0-to-0.3.1-linux-arm64.delta\n4c71dc4a319ae4d4a034b6c86c7b447a665946c273be7b0006232ccecc038503  mqtt-pilot-0.2.0-to-0.3.1-windows-amd64.delta\nea133c95ea54b0c84855913e02798b914b8a163e7e4988c65d121eb0eab90ab9  mqtt-pilot-0.2.0-to-0.3.1-windows-arm64.delta\n26b74b0d74f9f416ac901f94c5d7be374a98e5f3d20d5d0608670cc52c0a5af7  mqtt-pilot-0.2.1-to-0.3.1-darwin-amd64.delta\n392840daa8b2d8bc692e04d13fbd254ea8592efdbb62297ef2b3d19ac8237bf2  mqtt-pilot-0.2.1-to-0.3.1-darwin-arm64.delta\nc7c910b07a41089b50323f7047a30ffe0cfdf813504057aeeeac3f1f22e250cf  mqtt-pilot-0.2.1-to-0.3.1-linux-amd64.delta\n952c8c8bc9c43f767970fdda5b4703eafc790d8f989d46134006cbaa727998c2  mqtt-pilot-0.2.1-to-0.3.1-linux-arm64.delta\n06b305cf6e0929a127f12f9b14b364a2853c95e8d4ff46dd613c58d799a57d6d  mqtt-pilot-0.2.1-to-0.3.1-windows-amd64.delta\n54bc794c3b5c75da41c309ec35fcb9b6f47dc207b0d676a00c3ed3ca568452e3  mqtt-pilot-0.2.1-to-0.3.1-windows-arm64.delta\na3c4abdd729cdafd2f0b6f6016cebb922b6f46450e2b9c68efcd2923ee89c28c  mqtt-pilot-0.3.0-to-0.3.1-darwin-amd64.delta\n9eef6dafbff1120da9bed75caafaa4d6fc3763c6983716718dc54bf29334fb66  mqtt-pilot-0.3.0-to-0.3.1-darwin-arm64.delta\nf902df48ff885d06373b8ae26da0d50cf70caaa38626ac6815da7a9130ceda14  mqtt-pilot-0.3.0-to-0.3.1-linux-amd64.delta\ndec820d8c35f47730f53300d8cd566920db2334265203c25cd9e0a98a46100eb  mqtt-pilot-0.3.0-to-0.3.1-linux-arm64.delta\n71a5e33aa2a048bbc0e69cd3825f1e7c70fdacac6e0d7f80cb317c3e4c2a437a  mqtt-pilot-0.3.0-to-0.3.1-windows-amd64.delta\n4ae790dd7dc6db7ec4396ec8ff6a574ff7ee57467d00cc65d198f59b2722bfd8  mqtt-pilot-0.3.0-to-0.3.1-windows-arm64.delta\n55a7f44e98d14ba753779cdcd5510ba026710bd017ae0700176283c53760f969  mqtt-pilot-0.3.1-1.aarch64.rpm\n3ae4c6a3e6c0672fd880801786c3008e2942766e4963c24313484822fe3c4895  mqtt-pilot-0.3.1-1.x86_64.rpm\n492fc40e50d1fb9fb1135e4a8388bf334bc6a6de33d376aec6bdbcc693eeafb7  mqtt-pilot-0.3.1-amd64.dmg\n08adc88c5bb91dd1014952d3eb52e2a0ed53c9c73c378940734d72b6a4f4e81d  mqtt-pilot-0.3.1-arm64.dmg\n1d0a4cbaf086ef42cdbc51d0085ad74c977d89fcc09790b492fbea1f45d33596  mqtt-pilot-0.3.1-darwin-amd64.tar.gz\n15e41b10ac8eccddd64faff7d98127af9e882521a47c366d4ade6c8be3852a5f  mqtt-pilot-0.3.1-darwin-arm64.tar.gz\ne97b6dbe7dbd405160665afc1e2a49a552224a34b6ff7989b0c2906ee913f499  mqtt-pilot-0.3.1-linux-amd64.AppImage\nc4cd3409f0ac42423f421f572d137816d39da3062707fff5d65fa1cb29344ab0  mqtt-pilot-0.3.1-linux-amd64.tar.gz\n29f2a6d2dd0642911bab4f34f817b4e859a2a86cd7146fe7bace08ddd88ba2df  mqtt-pilot-0.3.1-linux-arm64.AppImage\nc617189cffbe5aff1b28fd3119ec3feb1d035c02c2e54a92e273999cdebd2948  mqtt-pilot-0.3.1-linux-arm64.tar.gz\n4feb51821ab37cf05bdcd43f28cf073a6d702d3ccef4be023bea00c82ebcf243  mqtt-pilot-0.3.1-windows-amd64-portable.zip\n9ff301aa4074e261c142309e29e163848a79a92923b7c9f499b7505469df2638  mqtt-pilot-0.3.1-windows-amd64.tar.gz\n34f968cea8d7c560d188a9adee053da3287b4b0a1bd83138b11ef564c46c7d1c  mqtt-pilot-0.3.1-windows-arm64-portable.zip\n5ac0724592cb544ed1b6e65fa50c5644693319bcc5c32fbe71e6fde517509ddc  mqtt-pilot-0.3.1-windows-arm64.tar.gz\n1df8427448a9f86f6bc317bb6611de3fa2acff4ef73fc67963ba6046719b0ec6  mqtt-pilot-setup-0.3.1-amd64.exe\n938c57ffe43061e5ecd7316883243e2b00604d4dfc73f2c22586057de81a8c4a  mqtt-pilot-setup-0.3.1-arm64.exe\nce3c1d8bc5b7ca87ff2a7e930238a4859f43f816cfd3e4b8821b51f0af0b1e96  mqtt-pilot_0.3.1_amd64.deb\n89435ff03d5f16a317cff024839b15668128373c2216aecac8c07d1ea4a293e0  mqtt-pilot_0.3.1_arm64.deb\n2d22100a597281f29286391c4e892189d16a55307688225e7ccb762e70e4d76a  update-darwin-amd64.json\n50d32fcbcc2ac35d254994e83a989d628e05eb0ae259638c64dc18a9b0a3717a  update-darwin-arm64.json\na551020c950666bf576159fa93f0eef706d56d8231227eca7c9b03ffdf6f5db3  update-linux-amd64.json\n5bcbbd7c64a8ca2e3e06a7e9641734c950d819356b1860b14d3606b9f9189fa2  update-linux-arm64.json\nd3d1bfc78b9cd17950a77710e8a825344bf2537f5eb84e325dc08acb319b8e2d  update-windows-amd64.json\n0aa729285a4e964e8e9ba63940aec8bc0f95291e5476a84b67d8ef5968258267  update-windows-arm64.json\n"
+  },
+  {
+    "metadata": {
+      "tag_name": "v0.3.0",
+      "published_at": "2026-12-07T06:57:43Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.3.0",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-0.3.0-1.aarch64.rpm",
+          "size": 7965894,
+          "digest": "sha256:41630b642eefa3b637c0a9a92b1f4a564f6d9c5346cfd8a826efd30b1f36fad5",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-1.aarch64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-1.x86_64.rpm",
+          "size": 8628966,
+          "digest": "sha256:8adee8bf6aede6768eac034318f8ecf8fe056b6bee48ad328b4ea78348ee10ae",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-1.x86_64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-amd64.dmg",
+          "size": 7162880,
+          "digest": "sha256:9249d23315b1bedcab536a638c52157fe574304e0039055a5015296f7bfaa6d6",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-amd64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-arm64.dmg",
+          "size": 6160896,
+          "digest": "sha256:d258cfa3240a92abf2c6ec0912ec323dd75983f101367c0cad25af4bd995c9ee",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-arm64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-darwin-amd64.tar.gz",
+          "size": 8956682,
+          "digest": "sha256:c1789e17832ecfa52d2d21139ebcabb7d60d5198122ab1c2e4ac2e96937bf915",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-darwin-arm64.tar.gz",
+          "size": 8191648,
+          "digest": "sha256:54d8f1888c83babf1b0bf9cd331d2c56ba7dface8060bf5a7bcc1682065a06a3",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-linux-amd64.AppImage",
+          "size": 8796664,
+          "digest": "sha256:b0734f1534c9e6f96dabadefb4b2dcdd15ec4179b1621e7ec50ced365cad33e9",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-linux-amd64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-linux-amd64.tar.gz",
+          "size": 8637282,
+          "digest": "sha256:24957d687533f1134af34a82978d94e3ffca2971b786453223e747e65b034299",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-linux-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-linux-arm64.AppImage",
+          "size": 8100360,
+          "digest": "sha256:fd3a20a25913b688ad42009c3ecc061f81597017c5df2afbe328413891aabc3a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-linux-arm64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-linux-arm64.tar.gz",
+          "size": 7975261,
+          "digest": "sha256:d2d711b21da203189d2721ad2dc0c5dc5269c8073b7efa6329b13fdc2e3e7c79",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-linux-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-windows-amd64-portable.zip",
+          "size": 8661026,
+          "digest": "sha256:8a4114770f659db2aaece2351251a8144d02c88a1ccfa1c91ecc5e4e5096470c",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-windows-amd64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-windows-amd64.tar.gz",
+          "size": 8814399,
+          "digest": "sha256:3244471a92ad9b8ad3d72c97da3f1c96643b66fd82c35d665b7497e0afc0f2fe",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-windows-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-windows-arm64-portable.zip",
+          "size": 7887957,
+          "digest": "sha256:b3eb8b25a989228bbe31c10b4996384f2c005afbca993a584bf3be32477c0dd2",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-windows-arm64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.3.0-windows-arm64.tar.gz",
+          "size": 8040210,
+          "digest": "sha256:93b31413b9277238ece347c73adbbc998c3cd37763782a029a11c4fe7e32bffa",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-0.3.0-windows-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.3.0-amd64.exe",
+          "size": 6952337,
+          "digest": "sha256:e857c38b4e93b10562d1e7e79951dbd6795086a6113d053723198fa629df7007",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-setup-0.3.0-amd64.exe"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.3.0-arm64.exe",
+          "size": 6029177,
+          "digest": "sha256:a78608ccc895733c7383c0c64da11734efed1916be13fc59151f35d346efaa09",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot-setup-0.3.0-arm64.exe"
+        },
+        {
+          "name": "mqtt-pilot_0.3.0_amd64.deb",
+          "size": 8627288,
+          "digest": "sha256:c99eb21111dc86e447b1e97629be38daa4c2d8e488102420e5ba6ec76b39532a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot_0.3.0_amd64.deb"
+        },
+        {
+          "name": "mqtt-pilot_0.3.0_arm64.deb",
+          "size": 7963830,
+          "digest": "sha256:fe3cb2a997f99db3575decf6dab195962313df0515205d8d4ddef893cbab66be",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/mqtt-pilot_0.3.0_arm64.deb"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 2868,
+          "digest": "sha256:e3ed63899fde8b29a4b3c43bb3872aecc5c965f32b59b1b8c30b28bf7f11ad32",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/SHA256SUMS"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 3919,
+          "digest": "sha256:9ebcd00ad4fdc770ec1159f312042f233328cbb3a8598a54bb25397571721a7a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.3.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    "checksums": "e3ed63899fde8b29a4b3c43bb3872aecc5c965f32b59b1b8c30b28bf7f11ad32  SHA256SUMS\n6fbcde64770295a32268e0cbf82065fff333411f51636d2ca9ecd33818b10872  install.ps1\n777dd6290e1d7e1968ec5ce0d16bc07f57398378658f2512e5bed0a85f6de429  install.sh\n2fbdae846bcdbc1ed8c59ad3377c7fcb1842524f31b909dfec3017d5b1cb5a65  mqtt-pilot-0.2.0-to-0.3.0-darwin-amd64.delta\n930e4ef9abcdc48fa4ea98fb5a05e657b449ec95b7828a10a362dc34dfc419d6  mqtt-pilot-0.2.0-to-0.3.0-darwin-arm64.delta\n28d811fdd3cc04291f37f9d2d747763fe2af89beb9d42615583aa6824c359849  mqtt-pilot-0.2.0-to-0.3.0-linux-amd64.delta\n1e227595ad827f56184b81ae2bdaa8be32c0c85f3642dc112a44e9d3e461033b  mqtt-pilot-0.2.0-to-0.3.0-linux-arm64.delta\nf34d971087e414e0222c8d6669b59fa110a01dacd9d4449a86125093518964dc  mqtt-pilot-0.2.0-to-0.3.0-windows-amd64.delta\n58e8d3a9b63cfe113aaee7a4a9086c2af587f91cacb9e9b61cdf8f4d4c1062ca  mqtt-pilot-0.2.0-to-0.3.0-windows-arm64.delta\nde76aacf89bea6f5e8c22c5f1bed080307fc54c71c769fe03510e2fc94a1f54e  mqtt-pilot-0.2.1-to-0.3.0-darwin-amd64.delta\n61b75311110579bf3d031dd01968b162d81c78cb40d834ca8fb37bc60ca06420  mqtt-pilot-0.2.1-to-0.3.0-darwin-arm64.delta\na64b8d497a31ea2f2d220c5e681374e615d08fea95a3db728f1440bf4a0d6ef3  mqtt-pilot-0.2.1-to-0.3.0-linux-amd64.delta\n376f73b029bd4621fe855f1740994b106f35ee395becba812b569dcd3283a04f  mqtt-pilot-0.2.1-to-0.3.0-linux-arm64.delta\n36badc9644d85179aa9d2efc3a84536d65d4ba2f6a170cab7b11c876a0d50416  mqtt-pilot-0.2.1-to-0.3.0-windows-amd64.delta\nafa8575a26aec328dbb6479b5196a5ead20a8f86c84af5c2938d70634a55a3e3  mqtt-pilot-0.2.1-to-0.3.0-windows-arm64.delta\n41630b642eefa3b637c0a9a92b1f4a564f6d9c5346cfd8a826efd30b1f36fad5  mqtt-pilot-0.3.0-1.aarch64.rpm\n8adee8bf6aede6768eac034318f8ecf8fe056b6bee48ad328b4ea78348ee10ae  mqtt-pilot-0.3.0-1.x86_64.rpm\n9249d23315b1bedcab536a638c52157fe574304e0039055a5015296f7bfaa6d6  mqtt-pilot-0.3.0-amd64.dmg\nd258cfa3240a92abf2c6ec0912ec323dd75983f101367c0cad25af4bd995c9ee  mqtt-pilot-0.3.0-arm64.dmg\nc1789e17832ecfa52d2d21139ebcabb7d60d5198122ab1c2e4ac2e96937bf915  mqtt-pilot-0.3.0-darwin-amd64.tar.gz\n54d8f1888c83babf1b0bf9cd331d2c56ba7dface8060bf5a7bcc1682065a06a3  mqtt-pilot-0.3.0-darwin-arm64.tar.gz\nb0734f1534c9e6f96dabadefb4b2dcdd15ec4179b1621e7ec50ced365cad33e9  mqtt-pilot-0.3.0-linux-amd64.AppImage\n24957d687533f1134af34a82978d94e3ffca2971b786453223e747e65b034299  mqtt-pilot-0.3.0-linux-amd64.tar.gz\nfd3a20a25913b688ad42009c3ecc061f81597017c5df2afbe328413891aabc3a  mqtt-pilot-0.3.0-linux-arm64.AppImage\nd2d711b21da203189d2721ad2dc0c5dc5269c8073b7efa6329b13fdc2e3e7c79  mqtt-pilot-0.3.0-linux-arm64.tar.gz\n8a4114770f659db2aaece2351251a8144d02c88a1ccfa1c91ecc5e4e5096470c  mqtt-pilot-0.3.0-windows-amd64-portable.zip\n3244471a92ad9b8ad3d72c97da3f1c96643b66fd82c35d665b7497e0afc0f2fe  mqtt-pilot-0.3.0-windows-amd64.tar.gz\nb3eb8b25a989228bbe31c10b4996384f2c005afbca993a584bf3be32477c0dd2  mqtt-pilot-0.3.0-windows-arm64-portable.zip\n93b31413b9277238ece347c73adbbc998c3cd37763782a029a11c4fe7e32bffa  mqtt-pilot-0.3.0-windows-arm64.tar.gz\ne857c38b4e93b10562d1e7e79951dbd6795086a6113d053723198fa629df7007  mqtt-pilot-setup-0.3.0-amd64.exe\na78608ccc895733c7383c0c64da11734efed1916be13fc59151f35d346efaa09  mqtt-pilot-setup-0.3.0-arm64.exe\nc99eb21111dc86e447b1e97629be38daa4c2d8e488102420e5ba6ec76b39532a  mqtt-pilot_0.3.0_amd64.deb\nfe3cb2a997f99db3575decf6dab195962313df0515205d8d4ddef893cbab66be  mqtt-pilot_0.3.0_arm64.deb\n7379eeb8befdd2f7728bf3aa301284faa3db9779e72f98506379d076dbca1bea  update-darwin-amd64.json\ne6afe8a12a992e4b590c3d8855da6f9758d46ccd243a47cf8922727bf8a66bda  update-darwin-arm64.json\na8ffce4c4678676a31823533ea05b43ee3418331415b40399584e7bd54835fdc  update-linux-amd64.json\nb1bb787b3f4eb5ee9b7da78fcd1fe4f2a55ce3a0dbb44417dffb3fbb2d2b2d83  update-linux-arm64.json\ne248e095931c8331ac5d4db74a08d96914966440e904cd285fffb10f69b79ee1  update-windows-amd64.json\n3a5f47f89cd7b7fb72a864f87c417e4363aa0b78b3ae409b066e15e0a7bb7710  update-windows-arm64.json\n"
+  },
+  {
+    "metadata": {
+      "tag_name": "v0.2.1",
+      "published_at": "2026-12-07T04:52:05Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.2.1",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-0.2.1-1.aarch64.rpm",
+          "size": 7822847,
+          "digest": "sha256:d65ebb81301c87d0b06d8671eacbef6e5dfee437327ec15614dcac4cdf0fc802",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-1.aarch64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-1.x86_64.rpm",
+          "size": 8474759,
+          "digest": "sha256:6a5b4d3fddba3b1e5c0f20d2b3f459a2dba4e061c89285a2ebc1d6bd0dab91ef",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-1.x86_64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-amd64.dmg",
+          "size": 7009280,
+          "digest": "sha256:b781e4537f4450b33b96e0bf515b298e754d8e4a15a6c7dca7fb670ebf33c077",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-amd64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-arm64.dmg",
+          "size": 6039040,
+          "digest": "sha256:c5ec173176e7ad42d313572f75a75d80e8d88d844e13efdc200473f508f39423",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-arm64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-darwin-amd64.tar.gz",
+          "size": 8799345,
+          "digest": "sha256:c93037e4c12d0dd0804e5b19e95651a548086a46c767c9a26d8f5ba587ce6d18",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-darwin-arm64.tar.gz",
+          "size": 8047096,
+          "digest": "sha256:531a47604de3768cc3dbd6a0bc5be2707d408a125fa894c4d016368a3d850997",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-linux-amd64.AppImage",
+          "size": 8653304,
+          "digest": "sha256:137f00c76a981f4781eff080cd5689ea97f13771af4ade1c1bd24f0c3c6b06a8",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-linux-amd64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-linux-amd64.tar.gz",
+          "size": 8483704,
+          "digest": "sha256:01fb8028b0633541099b51d1683d9a6c815e0748d7bc973f84a2dc2c19ea0f62",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-linux-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-linux-arm64.AppImage",
+          "size": 7973384,
+          "digest": "sha256:8ca5bca0648d900c344fb6200678b35bf392086aba7ba3110d44f563c649c21a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-linux-arm64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-linux-arm64.tar.gz",
+          "size": 7832026,
+          "digest": "sha256:e574df219bca3118c6836e94bd35bb8b6b6cc24b316ae2789d8a28acd5f8e6b2",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-linux-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-windows-amd64-portable.zip",
+          "size": 8505452,
+          "digest": "sha256:cf31776edcd8ee2b7376221709acac65628f9d09001513d397fd739c93e474d5",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-windows-amd64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-windows-amd64.tar.gz",
+          "size": 8660166,
+          "digest": "sha256:152ee5341b5ae384df0a69f86bca5e07a9af0056efb5cbefa48874b49c28ec3a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-windows-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-windows-arm64-portable.zip",
+          "size": 7741454,
+          "digest": "sha256:9e1414154341881d3f5cb3a9000d6655fc863c47906eb99557374dfb2e249182",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-windows-arm64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.2.1-windows-arm64.tar.gz",
+          "size": 7894284,
+          "digest": "sha256:b31c3d62dcd1ecc4288364d6648893b88a06aebc4b7092c0fa1f26429f5e407c",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-0.2.1-windows-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.2.1-amd64.exe",
+          "size": 6832290,
+          "digest": "sha256:a850cf476b5d1cd62f8f5acc44499c4f169dd75985574a2258f936abba1dd52a",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-setup-0.2.1-amd64.exe"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.2.1-arm64.exe",
+          "size": 5927894,
+          "digest": "sha256:083c748d7e84a3515c495af4d4eac290e64033a090fbe10b880b351831076f59",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot-setup-0.2.1-arm64.exe"
+        },
+        {
+          "name": "mqtt-pilot_0.2.1_amd64.deb",
+          "size": 8472318,
+          "digest": "sha256:97f635860ea3ec3bd081cedb8febb68ba4fb481111e2df3e4e585faba9a6e791",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot_0.2.1_amd64.deb"
+        },
+        {
+          "name": "mqtt-pilot_0.2.1_arm64.deb",
+          "size": 7821756,
+          "digest": "sha256:a023b5dc9aaf2761c520c16445f531d888180c5e1bc7450679416c369d5faccd",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/mqtt-pilot_0.2.1_arm64.deb"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 2202,
+          "digest": "sha256:86d36a5b3d70e26df136584ee6056dcd63029ab786c066dc85ee2f56a6f3cdb5",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/SHA256SUMS"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 3253,
+          "digest": "sha256:3952d9512e20103f7a31d38019ebd69a486e0792aa3ece1456fba8e79c38a39f",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    "checksums": "86d36a5b3d70e26df136584ee6056dcd63029ab786c066dc85ee2f56a6f3cdb5  SHA256SUMS\n6fbcde64770295a32268e0cbf82065fff333411f51636d2ca9ecd33818b10872  install.ps1\n41605b8153dc0565b6ca3cb6567faa14e8d396138d39c5af80cde4a5699d8e5f  install.sh\n8d06f6ed3eeb70b03b5b6bff609ede13fb83b5b77a341ef2a1ff7637ea41e13a  mqtt-pilot-0.2.0-to-0.2.1-darwin-amd64.delta\n2f626516ae7f1872aa3140aa3d9efaf77a8947cd803717bf09fa1e543d5ef339  mqtt-pilot-0.2.0-to-0.2.1-darwin-arm64.delta\n057f64aed224f2dbca2664f3ffaf533de89926f08811d03e771acdc27cdc8bf6  mqtt-pilot-0.2.0-to-0.2.1-linux-amd64.delta\n93945b8e97038cfcd95ada090634f66287787c3038d0bce54f33f50de521b14f  mqtt-pilot-0.2.0-to-0.2.1-linux-arm64.delta\ne6adf73043ad5e98489320eb8752d9bd8bded5c0993ac8ac7a29158bb0bb60b9  mqtt-pilot-0.2.0-to-0.2.1-windows-amd64.delta\n7adde61a026a4e0adc7915ba91ba0622bddcce6c6f9fce6e6547ee2187561256  mqtt-pilot-0.2.0-to-0.2.1-windows-arm64.delta\nd65ebb81301c87d0b06d8671eacbef6e5dfee437327ec15614dcac4cdf0fc802  mqtt-pilot-0.2.1-1.aarch64.rpm\n6a5b4d3fddba3b1e5c0f20d2b3f459a2dba4e061c89285a2ebc1d6bd0dab91ef  mqtt-pilot-0.2.1-1.x86_64.rpm\nb781e4537f4450b33b96e0bf515b298e754d8e4a15a6c7dca7fb670ebf33c077  mqtt-pilot-0.2.1-amd64.dmg\nc5ec173176e7ad42d313572f75a75d80e8d88d844e13efdc200473f508f39423  mqtt-pilot-0.2.1-arm64.dmg\nc93037e4c12d0dd0804e5b19e95651a548086a46c767c9a26d8f5ba587ce6d18  mqtt-pilot-0.2.1-darwin-amd64.tar.gz\n531a47604de3768cc3dbd6a0bc5be2707d408a125fa894c4d016368a3d850997  mqtt-pilot-0.2.1-darwin-arm64.tar.gz\n137f00c76a981f4781eff080cd5689ea97f13771af4ade1c1bd24f0c3c6b06a8  mqtt-pilot-0.2.1-linux-amd64.AppImage\n01fb8028b0633541099b51d1683d9a6c815e0748d7bc973f84a2dc2c19ea0f62  mqtt-pilot-0.2.1-linux-amd64.tar.gz\n8ca5bca0648d900c344fb6200678b35bf392086aba7ba3110d44f563c649c21a  mqtt-pilot-0.2.1-linux-arm64.AppImage\ne574df219bca3118c6836e94bd35bb8b6b6cc24b316ae2789d8a28acd5f8e6b2  mqtt-pilot-0.2.1-linux-arm64.tar.gz\ncf31776edcd8ee2b7376221709acac65628f9d09001513d397fd739c93e474d5  mqtt-pilot-0.2.1-windows-amd64-portable.zip\n152ee5341b5ae384df0a69f86bca5e07a9af0056efb5cbefa48874b49c28ec3a  mqtt-pilot-0.2.1-windows-amd64.tar.gz\n9e1414154341881d3f5cb3a9000d6655fc863c47906eb99557374dfb2e249182  mqtt-pilot-0.2.1-windows-arm64-portable.zip\nb31c3d62dcd1ecc4288364d6648893b88a06aebc4b7092c0fa1f26429f5e407c  mqtt-pilot-0.2.1-windows-arm64.tar.gz\na850cf476b5d1cd62f8f5acc44499c4f169dd75985574a2258f936abba1dd52a  mqtt-pilot-setup-0.2.1-amd64.exe\n083c748d7e84a3515c495af4d4eac290e64033a090fbe10b880b351831076f59  mqtt-pilot-setup-0.2.1-arm64.exe\n97f635860ea3ec3bd081cedb8febb68ba4fb481111e2df3e4e585faba9a6e791  mqtt-pilot_0.2.1_amd64.deb\na023b5dc9aaf2761c520c16445f531d888180c5e1bc7450679416c369d5faccd  mqtt-pilot_0.2.1_arm64.deb\n8c912569f557fbfc60969e3f21c47ea1a6d4950a646c179f561d97f3dc569ca2  update-darwin-amd64.json\n9f3686203c932c6ecb0d0e7e9064fba0018da19e6905a07f2a9fca8e00a759b6  update-darwin-arm64.json\n522bf407e085bda20ba70db10f50d381dc7c608345ed0686389494a0f229d4b7  update-linux-amd64.json\n169f7f363bb6f98a5847a523ae5c3b1ece1f1a6d4e5593dd29a9e869ba045cb6  update-linux-arm64.json\n81f18e91978155ef427f8b3a8c11056d1fdd9f2cfe960e0012098b7c4e85cfce  update-windows-amd64.json\n3dca846943230232c2ee3b7237083111d37dbcbef538f3646f7a955d128f07d8  update-windows-arm64.json\n"
+  },
+  {
+    "metadata": {
+      "tag_name": "v0.2.0",
+      "published_at": "2026-12-07T04:35:28Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.2.0",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-0.2.0-1.aarch64.rpm",
+          "size": 7819442,
+          "digest": "sha256:c9aa9715621b0325b17f5581bb724927544c9248209dca48ce500f0fa10e31ef",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-1.aarch64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-1.x86_64.rpm",
+          "size": 8472842,
+          "digest": "sha256:611c85363b18574abeca81ebcbdbc5958429a7f6adc4d10846cb532c872d2f1b",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-1.x86_64.rpm"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-amd64.dmg",
+          "size": 7006720,
+          "digest": "sha256:bd9a66e4c5dc14ce23ff1354324efbdc96f863bdd304954be69c2c8058fd1fd1",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-amd64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-arm64.dmg",
+          "size": 6038016,
+          "digest": "sha256:c3fafc5ddfeb35571b22a4c9eb2f2ad4aa8b9ce0c5c7ab3c22c8f056f5139553",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-arm64.dmg"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-darwin-amd64.tar.gz",
+          "size": 8798224,
+          "digest": "sha256:9a92fa77ba89dfedc7bfdb855304f99a3158761a1a4bf2ba6bc2026bd76511e0",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-darwin-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-darwin-arm64.tar.gz",
+          "size": 8045987,
+          "digest": "sha256:871c3f547a47a1a064890059d3e13d9b48cf1cab67d8db83d13eee992e448f19",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-darwin-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-linux-amd64.AppImage",
+          "size": 8649208,
+          "digest": "sha256:159720aac64755efeba4803e1ad849291c4c63f99e168bbe8b4cbbb04d41ea37",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-linux-amd64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-linux-amd64.tar.gz",
+          "size": 8482153,
+          "digest": "sha256:3d2330579869a7106d293397e49b27ed19de024dbbfcdbb882eb11c923edeea2",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-linux-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-linux-arm64.AppImage",
+          "size": 7969288,
+          "digest": "sha256:0c479e83ad7bc52986242471aae75da06a6d167d3f93db4d04f41c4e9af07a80",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-linux-arm64.AppImage"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-linux-arm64.tar.gz",
+          "size": 7828419,
+          "digest": "sha256:e2f358b4664f65aed18125249f9a21f071af5c8d7af07f65483aa4cf1ca8ee08",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-linux-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-windows-amd64-portable.zip",
+          "size": 8502940,
+          "digest": "sha256:8d2a87e60a9552ba122c882cf4f1cdf43249283424269bbfb62115b94267c329",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-windows-amd64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-windows-amd64.tar.gz",
+          "size": 8658372,
+          "digest": "sha256:9fade0f04b925cfac959d0c8d8fb142c04a5171569c78df837bc07a20a2d79c5",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-windows-amd64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-windows-arm64-portable.zip",
+          "size": 7739153,
+          "digest": "sha256:a2f5fa7251678dfb4abf8601d69aec78727f362398e669e7ae4d6f62f81b3257",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-windows-arm64-portable.zip"
+        },
+        {
+          "name": "mqtt-pilot-0.2.0-windows-arm64.tar.gz",
+          "size": 7891794,
+          "digest": "sha256:0cc1f187e41fa6a2b956c7d36d19ac7bb254a37e1e428f8ace2bf4fdebd29382",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-0.2.0-windows-arm64.tar.gz"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.2.0-amd64.exe",
+          "size": 6836237,
+          "digest": "sha256:422940d722131730f929f2bd714043a6587044bcd1b48a6d92a8998668c55940",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-setup-0.2.0-amd64.exe"
+        },
+        {
+          "name": "mqtt-pilot-setup-0.2.0-arm64.exe",
+          "size": 5923783,
+          "digest": "sha256:403da36a4b482bcf7e3d5abf95b125fff49784d2c8f038b7d84272fc7b04fb71",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot-setup-0.2.0-arm64.exe"
+        },
+        {
+          "name": "mqtt-pilot_0.2.0_amd64.deb",
+          "size": 8471382,
+          "digest": "sha256:5a09e38db7db5eee967d4b457f09c94fa4dd5b5f89016b715fa3aff16a31db70",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot_0.2.0_amd64.deb"
+        },
+        {
+          "name": "mqtt-pilot_0.2.0_arm64.deb",
+          "size": 7818820,
+          "digest": "sha256:6a0cc088f386990b96f23b074e7edb7598109ebfab3c98cee4ec0340c8d3e2da",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/mqtt-pilot_0.2.0_arm64.deb"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 1536,
+          "digest": "sha256:70c22868a6426ccd955afecabc154f28a5cef9e5428ef422b0369a8d55337b49",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/SHA256SUMS"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 2587,
+          "digest": "sha256:e9fdc807d928a522a631b68ba41d043c53799a6d73d22b1f92c0ce0889587707",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.2.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    "checksums": "70c22868a6426ccd955afecabc154f28a5cef9e5428ef422b0369a8d55337b49  SHA256SUMS\n6fbcde64770295a32268e0cbf82065fff333411f51636d2ca9ecd33818b10872  install.ps1\n292e88d279344497b5a14f2114d77b3cb9b166babc9647580496be038855d178  install.sh\nc9aa9715621b0325b17f5581bb724927544c9248209dca48ce500f0fa10e31ef  mqtt-pilot-0.2.0-1.aarch64.rpm\n611c85363b18574abeca81ebcbdbc5958429a7f6adc4d10846cb532c872d2f1b  mqtt-pilot-0.2.0-1.x86_64.rpm\nbd9a66e4c5dc14ce23ff1354324efbdc96f863bdd304954be69c2c8058fd1fd1  mqtt-pilot-0.2.0-amd64.dmg\nc3fafc5ddfeb35571b22a4c9eb2f2ad4aa8b9ce0c5c7ab3c22c8f056f5139553  mqtt-pilot-0.2.0-arm64.dmg\n9a92fa77ba89dfedc7bfdb855304f99a3158761a1a4bf2ba6bc2026bd76511e0  mqtt-pilot-0.2.0-darwin-amd64.tar.gz\n871c3f547a47a1a064890059d3e13d9b48cf1cab67d8db83d13eee992e448f19  mqtt-pilot-0.2.0-darwin-arm64.tar.gz\n159720aac64755efeba4803e1ad849291c4c63f99e168bbe8b4cbbb04d41ea37  mqtt-pilot-0.2.0-linux-amd64.AppImage\n3d2330579869a7106d293397e49b27ed19de024dbbfcdbb882eb11c923edeea2  mqtt-pilot-0.2.0-linux-amd64.tar.gz\n0c479e83ad7bc52986242471aae75da06a6d167d3f93db4d04f41c4e9af07a80  mqtt-pilot-0.2.0-linux-arm64.AppImage\ne2f358b4664f65aed18125249f9a21f071af5c8d7af07f65483aa4cf1ca8ee08  mqtt-pilot-0.2.0-linux-arm64.tar.gz\n8d2a87e60a9552ba122c882cf4f1cdf43249283424269bbfb62115b94267c329  mqtt-pilot-0.2.0-windows-amd64-portable.zip\n9fade0f04b925cfac959d0c8d8fb142c04a5171569c78df837bc07a20a2d79c5  mqtt-pilot-0.2.0-windows-amd64.tar.gz\na2f5fa7251678dfb4abf8601d69aec78727f362398e669e7ae4d6f62f81b3257  mqtt-pilot-0.2.0-windows-arm64-portable.zip\n0cc1f187e41fa6a2b956c7d36d19ac7bb254a37e1e428f8ace2bf4fdebd29382  mqtt-pilot-0.2.0-windows-arm64.tar.gz\n422940d722131730f929f2bd714043a6587044bcd1b48a6d92a8998668c55940  mqtt-pilot-setup-0.2.0-amd64.exe\n403da36a4b482bcf7e3d5abf95b125fff49784d2c8f038b7d84272fc7b04fb71  mqtt-pilot-setup-0.2.0-arm64.exe\n5a09e38db7db5eee967d4b457f09c94fa4dd5b5f89016b715fa3aff16a31db70  mqtt-pilot_0.2.0_amd64.deb\n6a0cc088f386990b96f23b074e7edb7598109ebfab3c98cee4ec0340c8d3e2da  mqtt-pilot_0.2.0_arm64.deb\nbc800248d94d28d82d6134aebe89de144f8115a261c19bec1fbe9d27274bd39d  update-darwin-amd64.json\n104a9cad58c640be1156c0f4fb731cb01c04d3e7afe279e3b91f8c967feb855c  update-darwin-arm64.json\n1a15da89ec368849b027fd4fb9547c879f66d64aa66260d605fb9379a1769f0e  update-linux-amd64.json\n1ddde973e43e11349177031658e49942d5bbb5dccf6f057fd3d1d1edf4e8f846  update-linux-arm64.json\nd70927ad6c0921e62ea9e654f7ce741beacc3495da60177289a5f9de8f71afa6  update-windows-amd64.json\na71fc729c6e44e185728afaac6344b887dff8fecca766f0d9f1799980dde303d  update-windows-arm64.json\n"
+  },
+  {
+    "metadata": {
+      "tag_name": "v0.1.0",
+      "published_at": "2026-12-02T10:09:57Z",
+      "html_url": "https://github.com/onlytl/mqtt-pilot/releases/tag/v0.1.0",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "mqtt-pilot-v0.1.0-windows-amd64.zip",
+          "size": 8061958,
+          "digest": "sha256:8d967ad15000d83f793f13546e8872699b9f4f0e5b09515b7f94cfe040dd82a7",
+          "browser_download_url": "https://github.com/onlytl/mqtt-pilot/releases/download/v0.1.0/mqtt-pilot-v0.1.0-windows-amd64.zip"
+        }
+      ]
+    },
+    "checksums": null
+  }
+]

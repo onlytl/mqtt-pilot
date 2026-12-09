@@ -116,3 +116,13 @@ pre{background:#11251a;color:#e5f6e9;overflow-x:auto;border-radius:.6rem;padding
 }
 @media(max-width:460px){.brand{font-size:1rem}.mark{width:30px;height:30px}.feature-grid{grid-template-columns:1fr}.feature-card{min-height:0}.shots{gap:.6rem}.shot figcaption{font-size:.77rem;padding:.55rem}.hero h1,[lang=en] .hero h1{font-size:clamp(2.95rem,13.5vw,4.1rem)}.hero{padding-top:2.7rem}.hero-actions{gap:.45rem}.hero-actions .button{padding-inline:.72rem}.compat{font-size:.67rem;justify-content:flex-start}.download-asset-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.release-packages{margin:1rem 0 1.25rem;padding:.95rem 1rem;border:1px solid var(--stroke);border-radius:.8rem;background:#e9f4ec}
+.release-packages summary{cursor:pointer;color:#165f43;font-weight:760}
+.release-packages a{color:#086345;text-decoration-thickness:1px;font-weight:650;overflow-wrap:anywhere}
+.release-packages ul{padding-inline-start:1.2rem}
+.release-package-list ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem 1.3rem;font-size:.86rem}
+.release-package-list li{min-width:0}
+.release-sha,.release-packages code{display:block;overflow-wrap:anywhere;color:#335c48;font-size:.75rem}
+.release-checksum{display:inline-block;margin:.55rem 0}
+@media(max-width:715px){.release-package-list ul{grid-template-columns:1fr}}

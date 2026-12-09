@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { parseChangelogMarkdown } from "../src/lib/changelog";
 import { copy, featureSections, photos, repository, type Locale, type Page } from "./content";
 import { loadReleaseCatalog, renderDownloadPage } from "./downloads";
+import { loadReleaseHistory, renderReleaseDownloads } from "./release-history";
 
 const root = join(import.meta.dir, "..");
 const output = join(import.meta.dir, "dist");
@@ -18,9 +19,10 @@ const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;
 const e = (value: string) => value.replace(/[&<>"']/g, (c) => entities[c]);
 const href = (locale: Locale, page: Page) => [basePath, "/", locale === "en" ? "en/" : "", routes[page]].join("");
 const asset = (name: string) => basePath + "/assets/" + name;
-const [release, changelog] = await Promise.all([
+const [release, changelog, history] = await Promise.all([
   loadReleaseCatalog(),
   readFile(join(root, "CHANGELOG.md"), "utf8").then(parseChangelogMarkdown),
+  loadReleaseHistory(),
 ]);
 if (!changelog.length) throw new Error("No releases found in CHANGELOG.md");
 
@@ -122,21 +124,40 @@ async function docsPage(locale: Locale) {
 
 function changelogPage(locale: Locale) {
   const t = copy[locale];
-  const versions = changelog.map((entry) => ({ id: entry.displayVersion, title: entry.displayVersion }));
-  const entries = changelog.map((entry) => {
-    const version = e(entry.displayVersion);
-    const time = entry.date ? '<time datetime="' + e(entry.date) + '">' + e(entry.date) + '</time>' : "";
-    const status = entry.displayVersion === release.version ? t.latest : /^v?\d+\.\d+\.\d+-/.test(entry.displayVersion) ? t.preview : "";
-    const body = entry.sections.map(({ title, items }) => [
+  const en = locale === "en";
+  const zh = !en;
+  const changeByVersion = new Map(changelog.map((entry) => [entry.displayVersion, entry]));
+  const versions = [...new Set([...changelog.map((entry) => entry.displayVersion), ...history.keys()])]
+    .map((id) => ({
+      id,
+      title: id,
+      date: history.get(id)?.publishedAt?.slice(0, 10) ?? changeByVersion.get(id)?.date ?? "",
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, "en", { numeric: true }));
+  const upgrade = '<section id="upgrade" class="guide"><h2>' + (zh ? "升级前检查" : "Before upgrading") +
+    '</h2><p>' + (zh
+      ? "先备份工作区，核对该版本的发布说明和安装包支持的系统与架构，再校验下载文件。历史版本只列出该版本实际发布的安装包；降级前另存备份，不要假定新版工作区可以直接由旧版打开。"
+      : "Back up your workspace first. Check the release notes and available platforms and architectures, then verify the download. Historical versions list only assets that were actually published. Keep a separate backup before downgrading; do not assume an older app can open a newer workspace.") +
+    '</p><a href="' + href(locale, "docs") + '#backups">' + (zh ? "备份与恢复指南" : "Backup and restore guide") + '</a></section>';
+  const entries = versions.map(({ id, date }) => {
+    const entry = changeByVersion.get(id);
+    const published = history.get(id);
+    const version = e(id);
+    const time = date ? '<time datetime="' + e(date) + '">' + e(date) + '</time>' : "";
+    const status = published?.prerelease ? t.preview : id === release.version ? t.latest : published ? t.stableVersion :
+      (zh ? "未核实发布状态" : "Release status unverified");
+    const body = entry?.sections.map(({ title, items }) => [
       title ? "### " + title + "\n" : "",
       ...items.flatMap(({ text, children }) => ["- " + text, ...children.map((child) => "  - " + child)]),
     ].join("\n")).join("\n\n");
-    return '<article class="release" id="' + version + '"><header class="release-head"><div><h2>' + version + '</h2>' +
-      (status ? '<span class="latest">' + status + '</span>' : "") + time + '</div><a href="' +
-      (entry.displayVersion === release.version ? href(locale, "download") : repository + "/releases/tag/" + encodeURIComponent(entry.displayVersion)) +
-      '">' + (entry.displayVersion === release.version ? t.allPackages : t.releaseDetails) + '</a></header><div class="prose" lang="en">' + Bun.markdown.html(body) + '</div></article>';
+    const links = published ? '<a href="' + e(published.releaseUrl) + '">' + t.releaseDetails + '</a>' : "";
+    const notes = body ? '<div class="prose" lang="en">' + Bun.markdown.html(body) + '</div>' :
+      (published ? '<p>' + (zh ? "此版本的详细变更请查看 GitHub 发布页。" : "See the GitHub release for the detailed notes.") + '</p>' : "");
+    return '<article class="release" data-release-version="' + version + '" id="' + version + '"><header class="release-head"><div><h2>' + version + '</h2><span class="latest">' + status + '</span>' +
+      time + '</div>' + links + '</header>' + renderReleaseDownloads(locale, published) + notes + '</article>';
   }).join("");
-  return readingPage(t.versionIndex, versions, t.nav.changelog, t.updatesIntro, entries);
+  return readingPage(t.versionIndex, [{ id: "upgrade", title: zh ? "升级前检查" : "Before upgrading" }, ...versions],
+    t.nav.changelog, t.updatesIntro, upgrade + entries);
 }
 
 async function emit(file: string, text: string) {
