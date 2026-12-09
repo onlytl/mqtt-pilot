@@ -77,7 +77,7 @@ A 28-second silent walkthrough of live messages, the topic tree, automatic repli
 
 [![Play the walkthrough: MQTT Pilot live messages and grouped subscriptions](./website/public/media/01-live-messages.webp)](https://onlytl.github.io/mqtt-pilot/en/#recording)
 
-[Watch on the project website](https://onlytl.github.io/mqtt-pilot/en/#recording) · [Open MP4](https://onlytl.github.io/mqtt-pilot/media/desktop-demo.mp4)
+[Watch on the project website](https://onlytl.github.io/mqtt-pilot/en/#recording) · [Open MP4](https://onlytl.github.io/mqtt-pilot/assets/media/desktop-demo.mp4)
 
 ### Telemetry chart
 
