@@ -702,7 +702,7 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 	}
 	defer tx.Rollback()
 
-	result, err := importWorkspaceBundleTx(ctx, tx, bundle)
+	result, err := importWorkspaceBundleTx(ctx, tx, bundle, nil)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -713,7 +713,7 @@ func (s *System) ImportWorkspace(ctx context.Context, rawJSON string) (ImportRes
 	return result, nil
 }
 
-func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceImportBundle) (ImportResult, error) {
+func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceImportBundle, connMap map[int64]int64) (ImportResult, error) {
 	var result ImportResult
 
 	// 1. Import connection folders in topological parent order.
@@ -768,7 +768,9 @@ func importWorkspaceBundleTx(ctx context.Context, tx *sql.Tx, bundle workspaceIm
 	}
 
 	// 2. Import connections.
-	connMap := make(map[int64]int64, len(bundle.Connections))
+	if connMap == nil {
+		connMap = make(map[int64]int64, len(bundle.Connections))
+	}
 	for _, rawConn := range bundle.Connections {
 		conn := rawConn.Connection
 		if rawConn.CleanStart != nil {

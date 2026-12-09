@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,5 +300,125 @@ func TestBackupRestoreReplaceAndMerge(t *testing.T) {
 	}
 	if len(catAfterMerge.Connections) != 2 {
 		t.Fatalf("expected 2 connections after merge restore, got %d", len(catAfterMerge.Connections))
+	}
+}
+
+func saveTestBackupConnection(t *testing.T, conns *Connections, name string) Connection {
+	t.Helper()
+	conn, err := conns.SaveConnection(context.Background(), Connection{
+		Name: name, BrokerURL: "mqtt://localhost", ClientID: name,
+		ProtocolVersion: "5.0", AuthType: "none", CleanStart: true,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+	return conn
+}
+
+func TestBackupReplaceAbortsWhenSafetySnapshotCannotBeWritten(t *testing.T) {
+	backup, conns, _, _, cleanup := setupBackupTestEnv(t)
+	defer cleanup()
+	ctx := context.Background()
+	saveTestBackupConnection(t, conns, "original")
+	snapshot, err := backup.CreateNow(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := saveTestBackupConnection(t, conns, "unsaved-changes")
+	if err := os.Chmod(backup.backupDir(), 0o555); err != nil {
+		t.Skipf("cannot set backup directory read-only: %v", err)
+	}
+	defer os.Chmod(backup.backupDir(), 0o755)
+	probe, err := os.CreateTemp(backup.backupDir(), "probe-*")
+	if err == nil {
+		_ = probe.Close()
+		_ = os.Remove(probe.Name())
+		t.Skip("this runtime permits writes to a read-only directory")
+	}
+	called := false
+	backup.hooks.OnBeforeReplace = func() func() {
+		called = true
+		return nil
+	}
+	if _, err := backup.Restore(ctx, snapshot.ID, "replace"); err == nil {
+		t.Fatal("replace should fail if its safety snapshot cannot be written")
+	}
+	if called {
+		t.Fatal("restore tore down live sessions even though it aborted")
+	}
+	catalog, err := conns.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Connections) != 2 || catalog.Connections[1].ID != current.ID {
+		t.Fatalf("replace modified current connections: %+v", catalog.Connections)
+	}
+}
+
+func TestBackupRestoreRemapsAutomationRuleScopes(t *testing.T) {
+	for _, mode := range []string{"merge", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			backup, conns, _, _, cleanup := setupBackupTestEnv(t)
+			defer cleanup()
+			ctx := context.Background()
+			padding := saveTestBackupConnection(t, conns, "padding")
+			source := saveTestBackupConnection(t, conns, "source")
+			if err := conns.DeleteConnection(ctx, padding.ID); err != nil {
+				t.Fatal(err)
+			}
+			clientData := fmt.Sprintf(`{"settings":{"language":"en-US"},"automationRules":[
+				{"id":"scoped","connectionId":%d},
+				{"id":"global","connectionId":null},
+				{"id":"orphan","connectionId":9999},
+				{"id":"invalid","connectionId":"%d"},
+				{"id":"missing"}
+			]}`, source.ID, source.ID)
+			snapshot, err := backup.CreateNow(ctx, clientData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conns.DeleteConnection(ctx, source.ID); err != nil {
+				t.Fatal(err)
+			}
+			saveTestBackupConnection(t, conns, "unrelated-1")
+			unrelated := saveTestBackupConnection(t, conns, "unrelated-2")
+			if unrelated.ID != source.ID {
+				t.Fatalf("test requires source ID reuse: %d != %d", unrelated.ID, source.ID)
+			}
+
+			result, err := backup.Restore(ctx, snapshot.ID, mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			catalog, err := conns.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var newID int64
+			for _, conn := range catalog.Connections {
+				if conn.Name == "source" {
+					newID = conn.ID
+				}
+			}
+			if newID == 0 || newID == source.ID {
+				t.Fatalf("restore must assign a different source ID; got %d, previously %d", newID, source.ID)
+			}
+			var restored struct {
+				Settings map[string]string `json:"settings"`
+				Rules    []struct {
+					ID           string `json:"id"`
+					ConnectionID *int64 `json:"connectionId"`
+				} `json:"automationRules"`
+			}
+			if err := json.Unmarshal([]byte(result.ClientDataJSON), &restored); err != nil {
+				t.Fatal(err)
+			}
+			if len(restored.Rules) != 2 || restored.Rules[0].ID != "scoped" ||
+				restored.Rules[0].ConnectionID == nil || *restored.Rules[0].ConnectionID != newID ||
+				restored.Rules[1].ID != "global" || restored.Rules[1].ConnectionID != nil ||
+				restored.Settings["language"] != "en-US" {
+				t.Fatalf("unexpected restored client data: %s", result.ClientDataJSON)
+			}
+		})
 	}
 }

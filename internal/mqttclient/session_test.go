@@ -101,3 +101,24 @@ func TestMQTT5ReasonCodeName(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishResponseError(t *testing.T) {
+	transportErr := errors.New("connection closed")
+	if err := publishResponseError(nil, transportErr); !errors.Is(err, transportErr) {
+		t.Fatalf("transport error not preserved: %v", err)
+	}
+	for _, code := range []byte{0, 0x10} {
+		if err := publishResponseError(&paho.PublishResponse{ReasonCode: code}, nil); err != nil {
+			t.Fatalf("success response 0x%02x yielded %v", code, err)
+		}
+	}
+	rejected := &paho.PublishResponse{
+		ReasonCode: 0x97,
+		Properties: &paho.PublishResponseProperties{ReasonString: "publish limit exceeded"},
+	}
+	if err := publishResponseError(rejected, nil); err == nil ||
+		!strings.Contains(err.Error(), "0x97 Quota exceeded") ||
+		!strings.Contains(err.Error(), "publish limit exceeded") {
+		t.Fatalf("negative acknowledgement not surfaced: %v", err)
+	}
+}

@@ -4,6 +4,7 @@ import {
   createThresholdAlertPresetRule,
   evaluateAutomationRule,
   extractJsonDotPath,
+  mergeRestoredAutomationRules,
   renderAutomationTemplate,
   resolveAutoReplyPlan,
   sanitizeAutomationRules,
@@ -127,4 +128,19 @@ describe("automationRules engine", () => {
     expect(sanitized[0]?.replyQos).toBe(2);
     expect(sanitizeAutomationRules("invalid")).toEqual([]);
   });
+});
+
+it("merges restored rules without overwriting rules scoped to existing connections", () => {
+  const [localScoped, global] = sanitizeAutomationRules([
+    { id: "same", connectionId: 1 },
+    { id: "global", connectionId: null },
+  ]);
+  const restored = sanitizeAutomationRules([
+    { id: "same", connectionId: 3 },
+    { id: "global", connectionId: null },
+  ]);
+  const merged = mergeRestoredAutomationRules([localScoped!, global!], restored);
+  expect(merged.map((rule) => rule.connectionId)).toEqual([1, null, 3]);
+  expect(merged[0]).toBe(localScoped!);
+  expect(new Set(merged.map((rule) => rule.id)).size).toBe(3);
 });

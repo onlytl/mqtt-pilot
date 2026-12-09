@@ -250,3 +250,62 @@ func TestSimulatorStopAndDialErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestSimulatorStopsBeforeProfileRemoval(t *testing.T) {
+	for _, mode := range []string{"delete", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			db, connID, cleanup := openSimulatorTestDB(t)
+			defer cleanup()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			sim := NewSimulator(db, nil)
+			defer sim.CloseAll()
+			clients := NewConnectionsWithSimulator(db, sim)
+			backup := NewBackup(db, t.TempDir(), "test", &BackupHooks{
+				OnBeforeReplace: func() func() { return HoldSimulatorsForWorkspaceReplace(sim) },
+			})
+			defer backup.Close()
+			snapshot, err := backup.CreateNow(ctx, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			published := make(chan struct{}, 1)
+			client := &mockSimClient{onPublish: func(recordedSimPub) {
+				select {
+				case published <- struct{}{}:
+				default:
+				}
+			}}
+			sim.dial = func(context.Context, string, mqttclient.Options) (simClient, error) {
+				return client, nil
+			}
+			cfg := SimulatorConfig{ConnectionID: connID, TopicTemplate: "test/telemetry", DeviceCount: 1, IntervalMs: 100}
+			if _, err := sim.Start(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-published:
+			case <-ctx.Done():
+				t.Fatal("simulator did not publish")
+			}
+
+			if mode == "delete" {
+				err = clients.DeleteConnection(ctx, connID)
+			} else {
+				_, err = backup.Restore(ctx, snapshot.ID, "replace")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !client.closed.Load() || sim.Status(ctx, connID).Running {
+				t.Fatal("profile operation returned before the simulated client stopped")
+			}
+			if mode == "delete" {
+				if _, err := sim.Start(ctx, cfg); err == nil {
+					t.Fatal("deleted profile could still start a simulator")
+				}
+			}
+		})
+	}
+}

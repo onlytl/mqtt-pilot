@@ -139,6 +139,24 @@ export function sanitizeAutomationRules(raw: unknown): AutomationRule[] {
   return list;
 }
 
+/** Merge imported rules without stealing the identity of an existing rule. */
+export function mergeRestoredAutomationRules(
+  current: AutomationRule[],
+  restored: AutomationRule[],
+): AutomationRule[] {
+  const result = [...current];
+  const ids = new Set(current.map((rule) => rule.id));
+  const currentScopes = new Map(current.map((rule) => [rule.id, rule.connectionId]));
+  for (const rule of restored) {
+    if (currentScopes.has(rule.id) && currentScopes.get(rule.id) === rule.connectionId) continue;
+    let id = rule.id;
+    while (ids.has(id)) id = newRuleId();
+    ids.add(id);
+    result.push(id === rule.id ? rule : { ...rule, id });
+  }
+  return result;
+}
+
 export function loadAutomationRules(): AutomationRule[] {
   try {
     const raw = localStorage.getItem(RULES_STORAGE_KEY);

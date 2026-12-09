@@ -77,13 +77,19 @@ type ConnectionCatalog struct {
 
 // Connections is the MyGo service for the saved connection tree.
 type Connections struct {
-	db *sql.DB
-	rt *MQTT
+	db        *sql.DB
+	rt        *MQTT
+	simulator *Simulator
 }
 
 // NewConnections creates the connection-management service for an open database.
 func NewConnections(db *sql.DB) *Connections {
 	return &Connections{db: db}
+}
+
+// NewConnectionsWithSimulator also stops active simulations when deleting profiles.
+func NewConnectionsWithSimulator(db *sql.DB, simulator *Simulator) *Connections {
+	return &Connections{db: db, simulator: simulator}
 }
 
 // SetRuntime attaches a live MQTT runtime so deleting a connection disconnects active sessions.
@@ -818,6 +824,11 @@ func decodeUserPropertiesJSON(raw string) []UserProperty {
 
 // DeleteConnection deletes a saved profile and its associated local data.
 func (s *Connections) DeleteConnection(ctx context.Context, id int64) error {
+	if s.simulator != nil {
+		s.simulator.lifecycle.Lock()
+		defer s.simulator.lifecycle.Unlock()
+		s.simulator.stopAndWait(id)
+	}
 	if s.rt != nil {
 		_ = s.rt.Disconnect(ctx, id)
 	}

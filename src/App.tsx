@@ -20,6 +20,7 @@ import {
   DEFAULT_SIMULATOR_DRAFT_CONFIG,
   evaluateAutomationRule,
   loadAutomationRules,
+  mergeRestoredAutomationRules,
   renderAutomationTemplate,
   resolveAutoReplyPlan,
   sanitizeAutomationRules,
@@ -4494,9 +4495,18 @@ export function App({
                 payloadCodecs: codecConfig,
               })
             }
-            onRestoreClientData={(rawClientJSON) => {
+            onRestoreClientData={(rawClientJSON, mode) => {
+              if (mode === "replace") {
+                for (const timerId of pendingReplyTimersRef.current) window.clearTimeout(timerId);
+                pendingReplyTimersRef.current.clear();
+                lastRuleTriggerMsRef.current.clear();
+                automationSeqByRuleRef.current.clear();
+                setRuleHitCountById({});
+                setAutomationLogsByConn({});
+              }
+              let hasRules = false;
               try {
-                const parsed = JSON.parse(rawClientJSON) as {
+                const parsed = JSON.parse(rawClientJSON || "{}") as {
                   settings?: Partial<AppSettings>;
                   automationRules?: unknown;
                   payloadCodecs?: unknown;
@@ -4505,13 +4515,21 @@ export function App({
                   onSettingsChange(parsed.settings);
                 }
                 if (Array.isArray(parsed.automationRules)) {
-                  setAutomationRules(sanitizeAutomationRules(parsed.automationRules));
+                  hasRules = true;
+                  const restored = sanitizeAutomationRules(parsed.automationRules);
+                  setAutomationRules((current) =>
+                    mode === "merge" ? mergeRestoredAutomationRules(current, restored) : restored,
+                  );
                 }
                 if (parsed.payloadCodecs && typeof parsed.payloadCodecs === "object") {
                   handleCodecConfigChange(sanitizePayloadCodecConfig(parsed.payloadCodecs));
                 }
               } catch {
                 // Ignore malformed client preferences section inside backup
+              }
+              if (mode === "replace" && !hasRules) {
+                // Scoped rules from the replaced workspace must not inherit reused IDs.
+                setAutomationRules((current) => current.filter((rule) => rule.connectionId === null));
               }
             }}
             onWorkspaceImported={() => {

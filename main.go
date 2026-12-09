@@ -155,8 +155,12 @@ func run() error {
 	defer simSvc.CloseAll()
 
 	backupSvc := workspace.NewBackup(db, dataDir, resolveAppVersion(), &workspace.BackupHooks{
-		OpenPath:        mygo.Shell.OpenPath,
-		OnBeforeReplace: mqttSvc.CloseAll,
+		OpenPath: mygo.Shell.OpenPath,
+		OnBeforeReplace: func() func() {
+			release := workspace.HoldSimulatorsForWorkspaceReplace(simSvc)
+			mqttSvc.CloseAll()
+			return release
+		},
 		OnUpdated: func(ov workspace.BackupOverview) {
 			_ = backupUpdatedEvent.Broadcast(ov)
 		},
@@ -168,7 +172,7 @@ func run() error {
 	defer cloudSvc.Close()
 	defer backupSvc.Close()
 
-	connSvc := workspace.NewConnections(db)
+	connSvc := workspace.NewConnectionsWithSimulator(db, simSvc)
 	connSvc.SetRuntime(mqttSvc)
 
 	subSvc := workspace.NewSubscriptions(db)
