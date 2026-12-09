@@ -1,0 +1,13 @@
+{
+  "example": "request-auto-reply",
+  "purpose": "Reference values for a test request and reply rule, not a workspace import",
+  "subscribe": "tutorial/reply/#",
+  "triggerTopicFilter": "tutorial/reply/request",
+  "matchMode": "any",
+  "replyTopic": "tutorial/reply/response",
+  "useIncomingResponseTopic": false,
+  "requestPayload": {"requestId": "test-001", "action": "ping"},
+  "replyPayload": {"ok": true, "requestId": "test-001"},
+  "qos": 0,
+  "retained": false
+}

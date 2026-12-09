@@ -3,7 +3,15 @@ import { join } from "node:path";
 
 const root = join(import.meta.dir, "dist");
 const prefix = (process.env.PAGES_BASE_PATH ?? "/mqtt-pilot").replace(/\/+$/, "");
-const routes = ["", "download/", "docs/", "changelog/"];
+const locales = ["zh-CN", "en"] as const;
+const routes = ["", "download/", "docs/", "changelog/", "search/", "faq/", "tutorials/"];
+const mandatoryFaqIds = ["install", "broker-discovery", "connection-auth-tls", "no-messages", "time-and-export", "backup-privacy"];
+const examples = {
+  "scheduled-publish": ["subscribe", "topic", "payloadTemplate", "intervalMs", "count"],
+  "request-auto-reply": ["subscribe", "triggerTopicFilter", "matchMode", "replyTopic", "requestPayload", "replyPayload"],
+  "batch-simulation": ["subscribe", "deviceCount", "clientIdPrefix", "topicTemplate", "payloadTemplate", "intervalMs", "messagesPerDevice", "rampUpMs"],
+} as const;
+const mandatoryTutorialIds = Object.keys(examples);
 const mandatoryDocIds = ["quickstart", "connections", "messages", "publishing", "automation", "backups", "support"];
 const errors: string[] = [];
 const check = (condition: unknown, issue: string) => {
@@ -43,7 +51,7 @@ async function walk(dir = ""): Promise<string[]> {
 }
 
 const files = new Set(await walk());
-for (const asset of ["site.css", "site.js", "demo.css", "demo.js", "download.js"]) {
+for (const asset of ["site.css", "site.js", "demo.css", "demo.js", "download.js", "search.js"]) {
   const file = "assets/" + asset;
   check(files.has(file) && (await stat(join(root, file))).size > 0, "Missing or empty " + file);
 }
@@ -81,7 +89,7 @@ function siteURL(route: string) {
   return origin + prefix + "/" + route;
 }
 
-for (const locale of ["zh-CN", "en"]) {
+for (const locale of locales) {
   const languageRoute = locale === "en" ? "en/" : "";
   const oppositeLocale = locale === "en" ? "zh-CN" : "en";
   const oppositeRoute = locale === "en" ? "" : "en/";
@@ -118,13 +126,45 @@ for (const locale of ["zh-CN", "en"]) {
         file + ": load the recording only after activation");
       check(media && page.tags.some((t) => t.name === "a" && t.attrs.get("href") === media), file + ": recording needs a link fallback");
       check(page.tags.some((t) => t.name === "button" && t.attrs.has("data-play")), file + ": missing explicit recording play control");
-      for (const locale of ["zh-CN", "en"]) {
+      for (const locale of locales) {
         check(page.tags.some((t) => t.name === "track" && t.attrs.get("kind") === "captions" &&
           t.attrs.get("srclang") === locale && t.attrs.get("src")?.endsWith(".vtt")), file + ": missing " + locale + " recording captions");
       }
     }
     if (route === "docs/") {
       for (const id of mandatoryDocIds) check(page.ids.has(id), file + ": missing #" + id);
+    }
+    const searchPath = prefix + "/" + languageRoute + "search/";
+    check(page.tags.some((t) => t.name === "a" && t.attrs.get("href") === searchPath),
+      file + ": missing local search navigation");
+    if (route === "" || route === "docs/") {
+      for (const pageRoute of ["faq/", "tutorials/"])
+        check(page.tags.some((t) => t.name === "a" && t.attrs.get("href") === prefix + "/" + languageRoute + pageRoute),
+          file + ": missing local resource link " + pageRoute);
+    }
+    if (route === "search/") {
+      const form = page.tags.find((t) => t.name === "form" && t.attrs.has("data-search"));
+      check(form?.attrs.get("data-index") === prefix + "/assets/search-" + locale + ".json",
+        file + ": search form points to the wrong locale or asset");
+      check(form?.attrs.get("action") === searchPath && form.attrs.get("method")?.toLowerCase() === "get",
+        file + ": expected a bookmarkable local search form");
+      check(page.tags.some((t) => t.name === "input" && t.attrs.get("name") === "q" && t.attrs.get("type") === "search"),
+        file + ": missing query field");
+      check(page.tags.some((t) => t.name === "script" && t.attrs.get("src") === prefix + "/assets/search.js" && t.attrs.get("type") === "module"),
+        file + ": missing local search module");
+      check(page.tags.some((t) => t.attrs.has("data-search-status") && t.attrs.get("role") === "status"),
+        file + ": missing accessible search status");
+    }
+    if (route === "faq/") {
+      for (const id of mandatoryFaqIds) check(page.ids.has(id), file + ": missing FAQ #" + id);
+    }
+    if (route === "tutorials/") {
+      for (const id of mandatoryTutorialIds) {
+        check(page.ids.has(id), file + ": missing tutorial #" + id);
+        const url = prefix + "/assets/examples/" + id + ".json";
+        check(page.tags.some((t) => t.name === "a" && t.attrs.get("href") === url && t.attrs.has("download")),
+          file + ": missing example download " + url);
+      }
     }
     if (route === "download/") {
       const bundle = page.tags.filter((t) => t.name === "a" && t.attrs.has("data-release-asset"));
@@ -206,9 +246,117 @@ function resolveLocal(page: Page, url: URL) {
   check(pages.get(file)?.ids.has(id), page.file + ": missing local fragment " + url.pathname + url.hash);
 }
 
+async function readJSON(file: string): Promise<unknown> {
+  if (!files.has(file)) {
+    check(false, "Missing " + file);
+    return undefined;
+  }
+  try {
+    return JSON.parse(await readFile(join(root, file), "utf8"));
+  } catch (error) {
+    check(false, file + ": invalid JSON: " + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+function jsonRecord(input: unknown): Record<string, unknown> | undefined {
+  return input !== null && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown> : undefined;
+}
+
+const readingRoutes = ["docs/", "faq/", "tutorials/"] as const;
+const guideIds = (file: string) => new Set(pages.get(file)?.tags.flatMap((tag) => {
+  const id = tag.attrs.get("id");
+  return tag.name === "section" && tag.attrs.get("class")?.split(/\s+/).includes("guide") && id ? [id] : [];
+}));
+for (const route of readingRoutes) {
+  const zh = guideIds(route + "index.html"), en = guideIds("en/" + route + "index.html");
+  check(zh.size > 0 && zh.size === en.size && [...zh].every((id) => en.has(id)),
+    route + ": guide section IDs must match in both languages");
+}
+
+let searchCount = 0;
+for (const locale of locales) {
+  const languageRoute = locale === "en" ? "en/" : "";
+  const file = "assets/search-" + locale + ".json";
+  const index = await readJSON(file);
+  if (!Array.isArray(index) || !index.length) {
+    check(false, file + ": expected a nonempty array of search records");
+    continue;
+  }
+  searchCount += index.length;
+  const indexedFragments = new Set<string>();
+  const expectedRoutes = new Set(readingRoutes.map((route) => prefix + "/" + languageRoute + route));
+  const seen = new Set<string>();
+  for (const [i, entry] of index.entries()) {
+    const row = jsonRecord(entry);
+    if (!row) {
+      check(false, file + ": invalid search record at position " + i);
+      continue;
+    }
+    const href = row.href;
+    const position = file + ": record " + i;
+    for (const key of ["title", "section", "body"]) {
+      const v = row[key];
+      check(typeof v === "string" && !!v.trim(), position + " needs a non-empty " + key);
+    }
+    if (typeof href !== "string" || !href.startsWith(prefix + "/" + languageRoute) || href.startsWith("//")) {
+      check(false, position + " must link to a site-relative URL in " + locale);
+      continue;
+    }
+    try {
+      const url = new URL(href, siteURL(languageRoute + "search/"));
+      const clean = url.pathname + url.hash;
+      const fragment = decodeURIComponent(url.hash.slice(1));
+      check(url.origin === origin && !url.search && !!fragment && expectedRoutes.has(url.pathname),
+        position + " must link to an indexed docs, FAQ or tutorial section: " + href);
+      check(!seen.has(clean), position + " duplicates " + href);
+      seen.add(clean);
+      const fileName = url.pathname.slice(prefix.length + 1) + "index.html";
+      check(guideIds(fileName).has(fragment), position + " links to a missing guide section: " + href);
+      indexedFragments.add(url.pathname + "#" + fragment);
+    } catch {
+      check(false, position + " has an invalid URL: " + href);
+    }
+  }
+  for (const route of readingRoutes) {
+    const path = prefix + "/" + languageRoute + route;
+    for (const id of guideIds(languageRoute + route + "index.html"))
+      check(indexedFragments.has(path + "#" + id), file + ": not indexed " + path + "#" + id);
+  }
+}
+
+for (const [id, keys] of Object.entries(examples)) {
+  const file = "assets/examples/" + id + ".json";
+  const recipe = jsonRecord(await readJSON(file));
+  check(recipe?.example === id, file + ": missing or incorrect example identifier");
+  if (!recipe) continue;
+  for (const key of keys) check(Object.hasOwn(recipe, key), file + ": missing recipe field " + key);
+  check(Number.isInteger(recipe.qos) && Number(recipe.qos) >= 0 && Number(recipe.qos) <= 2, file + ": QoS must be 0, 1 or 2");
+  check(recipe.retained === false, file + ": reference recipes must not publish retained messages");
+  const privateKeys = /^(?:broker|host|hostname|url|username|password|credentials|token|clientSecret|privateKey)$/i;
+  const inspect = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    for (const [key, child] of Object.entries(value)) {
+      check(!privateKeys.test(key), file + ": reference recipe must not contain connection settings or secrets");
+      inspect(child);
+    }
+  };
+  inspect(recipe);
+  for (const key of keys) {
+    const v = recipe[key];
+    if (typeof v === "number") {
+      check(Number.isSafeInteger(v) && v > 0, file + ": expected a positive integer for " + key);
+    } else if (typeof v === "string") {
+      check(!!v.trim(), file + ": empty value for " + key);
+    }
+  }
+  if (id === "request-auto-reply")
+    check(recipe.triggerTopicFilter !== recipe.replyTopic, file + ": reply topic must differ from request topic");
+}
+
 for (const page of pages.values()) {
   for (const t of page.tags) {
-    for (const key of ["href", "src", "poster", "data-src", "srcset"]) {
+    for (const key of ["href", "src", "poster", "data-src", "srcset", "action", "data-index"]) {
       if (!t.attrs.has(key)) continue;
       const attr = t.attrs.get(key) ?? "";
       const values = key === "srcset" ? attr.split(/,\s*/).map((value) => value.trim().split(/\s/)[0]) : [attr];
@@ -264,5 +412,5 @@ if (errors.length) {
   console.error(errors.map((error) => "- " + error).join("\n"));
   process.exitCode = 1;
 } else {
-  console.log("Verified " + pages.size + " pages, local assets and anchors, and " + assetLinks.size + " release downloads for " + (prefix || "/"));
+  console.log("Verified " + pages.size + " pages, local assets and anchors, and " + assetLinks.size + " release downloads, " + searchCount + " search records and " + Object.keys(examples).length + " example downloads for " + (prefix || "/"));
 }

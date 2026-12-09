@@ -1,5 +1,5 @@
 export type Locale = "zh-CN" | "en";
-export type Page = "home" | "download" | "docs" | "changelog";
+export type Page = "home" | "download" | "docs" | "changelog" | "faq" | "tutorials" | "search";
 
 export const repository = "https://github.com/onlytl/mqtt-pilot";
 
