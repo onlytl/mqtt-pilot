@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -522,7 +524,7 @@ func (s *Session) startMQTT311(connectCtx context.Context, opts Options) error {
 		subToken := client.SubscribeMultiple(subs, nil)
 		select {
 		case <-subToken.Done():
-			if err := subToken.Error(); err != nil {
+			if _, err := mqtt311SubackResults(subToken, slices.Sorted(maps.Keys(subs))...); err != nil {
 				s.emitDiagnostic(DiagnosticEvent{
 					Stage:   "subscribe",
 					Level:   "error",
@@ -742,7 +744,8 @@ func (s *Session) subscribeSpec(ctx context.Context, spec SubscriptionSpec) (err
 		token := s.client.Subscribe(spec.TopicFilter, spec.QoS, nil)
 		select {
 		case <-token.Done():
-			if err := token.Error(); err != nil {
+			granted, err := mqtt311SubackResults(token, spec.TopicFilter)
+			if err != nil {
 				s.emitDiagnostic(DiagnosticEvent{
 					Stage:   "subscribe",
 					Level:   "error",
@@ -754,7 +757,7 @@ func (s *Session) subscribeSpec(ctx context.Context, spec SubscriptionSpec) (err
 			s.emitDiagnostic(DiagnosticEvent{
 				Stage:   "subscribe",
 				Level:   "success",
-				Summary: fmt.Sprintf("SUBSCRIBE %s confirmed (QoS %d)", spec.TopicFilter, spec.QoS),
+				Summary: fmt.Sprintf("SUBSCRIBE %s confirmed (QoS %d)", spec.TopicFilter, granted[spec.TopicFilter]),
 			})
 			return nil
 		case <-opCtx.Done():
@@ -762,6 +765,31 @@ func (s *Session) subscribeSpec(ctx context.Context, spec SubscriptionSpec) (err
 		}
 	}
 	return errors.New("MQTT 客户端尚未就绪")
+}
+
+// MQTT 3.1.1 rejection is a per-filter result, not a Paho token error.
+func mqtt311SubackResults(token mqtt311.Token, filters ...string) (map[string]byte, error) {
+	if err := token.Error(); err != nil {
+		return nil, err
+	}
+	ack, ok := token.(interface{ Result() map[string]byte })
+	if !ok {
+		return nil, errors.New("Broker 未返回 MQTT 3.1.1 订阅确认结果")
+	}
+	results := ack.Result()
+	var failures []error
+	for _, filter := range filters {
+		code, exists := results[filter]
+		switch {
+		case !exists:
+			failures = append(failures, fmt.Errorf("%q 缺少 SUBACK 结果", filter))
+		case code == 0x80:
+			failures = append(failures, fmt.Errorf("Broker 拒绝订阅 %q (SUBACK 0x80)", filter))
+		case code > 2:
+			failures = append(failures, fmt.Errorf("主题 %q 的 SUBACK 返回码无效 (0x%02X)", filter, code))
+		}
+	}
+	return results, errors.Join(failures...)
 }
 
 // MQTT5ReasonCodeName maps MQTT 5.0 CONNACK/SUBACK/UNSUBACK/DISCONNECT reason codes to standard descriptions.
