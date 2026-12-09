@@ -175,6 +175,21 @@ for (const locale of locales) {
       for (const os of ["windows", "macos", "linux"]) {
         for (const arch of ["x64", "arm64"]) check(matrix.has(os + "/" + arch), file + ": missing " + os + "/" + arch);
       }
+      const primary = page.tags.filter((t) => t.attrs.has("data-download-primary"));
+      for (const os of ["windows", "macos", "linux"]) {
+        for (const arch of ["x64", "arm64"]) {
+          const matches = primary.filter((t) => t.attrs.get("data-os") === os && t.attrs.get("data-arch") === arch);
+          check(matches.length === 1, file + ": expected one default package for " + os + "/" + arch);
+        }
+      }
+      const alternatives = page.tags.filter((t) => t.attrs.has("data-download-alternatives"));
+      check(alternatives.every((t) => t.name === "details" && !t.attrs.has("open") && !t.attrs.has("hidden")),
+        file + ": alternatives must be collapsed but discoverable without JavaScript");
+      check(page.ids.has("compatibility"), file + ": missing compatibility section");
+      check(page.tags.some((t) => t.name === "a" && t.attrs.get("href") === "#compatibility"),
+        file + ": missing jump link to compatibility section");
+      check(page.tags.some((t) => t.name === "a" && t.attrs.get("href")?.endsWith("/docs/#quickstart")),
+        file + ": missing path from downloads to first message");
       const checksums = page.tags.find((t) => t.name === "a" && t.attrs.get("class")?.split(/\s+/).includes("download-checksums"))?.attrs.get("href");
       check(checksums?.startsWith(github + "/releases/download/") && checksums.endsWith("/SHA256SUMS.txt"), file + ": missing official checksum link");
       for (const a of bundle) {

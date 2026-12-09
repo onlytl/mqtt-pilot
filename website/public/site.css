@@ -156,3 +156,20 @@ pre{background:#11251a;color:#e5f6e9;overflow-x:auto;border-radius:.6rem;padding
 .search-result h2{margin:0 0 .42rem;font-size:1.12rem;letter-spacing:0}
 .search-result-section{margin:0 0 .18rem}
 .search-result mark{color:#124329;background:#d6efaa;border-radius:.15rem;padding-inline:.06em}
+
+/* Recommended downloads and platform notes */
+.download-primary-assets .download-asset{border-color:#79b897;background:linear-gradient(135deg,#fafffb,#e8f5eb)}
+.download-recommended{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:.12rem .56rem;margin-bottom:.42rem;border-radius:1rem;background:#d1ecd9;color:#195639;font-size:.75rem;font-weight:750}
+.download-alternatives{margin:.85rem 0 1rem;border:1px solid var(--stroke);border-radius:.75rem;background:#f4faf5}
+.download-alternatives>summary{padding:.68rem .86rem;cursor:pointer;color:#135d42;font-weight:750}
+.download-alternatives>summary:hover{text-decoration:underline;text-underline-offset:.2em}
+.download-alternatives[open]>summary{border-bottom:1px solid var(--stroke)}
+.download-alternatives .download-asset-grid{padding:.75rem}
+.download-compatibility{scroll-margin-top:1.5rem}
+.download-compatibility ul{padding-inline-start:1.15rem;margin:.5rem 0 .9rem}
+.download-compatibility li+li{margin-top:.34rem}
+.download-compatibility p:last-child{margin-bottom:0}
+.download-primary-assets .download-asset-link{background:#b3efc8;border-color:#99d8af;color:#123d29}
+.download-primary-assets .download-asset-link:hover{background:#d5fbe3}
+.download-guide-links{margin-top:.8rem}.download-guide-links a{color:#c4f7d7;text-decoration-thickness:1px}
+.download-picker h2{scroll-margin-top:1.4rem}

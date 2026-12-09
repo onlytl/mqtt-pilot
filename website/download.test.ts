@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import snapshot from "./release-snapshot.json";
-import { catalogFromRelease, classifyPackage, renderDownloadPage } from "./downloads";
+import { catalogFromRelease, classifyPackage, groupDownloadPackages, renderDownloadPage } from "./downloads";
 
 const catalog = () => catalogFromRelease(snapshot.metadata, snapshot.checksumText, "snapshot");
 describe("download catalog", () => {
@@ -54,9 +54,85 @@ describe("download catalog", () => {
     const html = renderDownloadPage("zh-CN", catalog(), { docs: "/mqtt-pilot/docs/", changelog: "/mqtt-pilot/changelog/" });
     expect(html.match(/data-release-asset=/g)).toHaveLength(18);
     expect(html).not.toMatch(/data-download-asset[^>]* hidden/);
+    expect(html.match(/data-download-primary/g)).toHaveLength(6);
+    expect(html.match(/<details class="download-alternatives" data-download-alternatives>/g)).toHaveLength(3);
+    expect(html.match(/data-sha256="[a-f0-9]{64}"/g)).toHaveLength(18);
+    expect(html).toContain('class="button button-primary" href="#download-packages"');
+    expect(html).toContain('href="#compatibility"');
+    expect(html).toContain('id="compatibility"');
     expect(html).toContain("/mqtt-pilot/docs/#quickstart");
     expect(html).toContain("/mqtt-pilot/changelog/");
     expect(html).toContain("稳定版快照");
     expect(renderDownloadPage("en", { ...catalog(), source: "github" }, { docs: "/en/docs/", changelog: "/en/changelog/" })).toContain("Latest stable release");
+  });
+
+  test("selects a recommended format per platform and architecture without losing alternative assets", () => {
+    const assets = catalog().assets;
+    for (const [os, main, otherCount] of [["windows", "exe", 4], ["macos", "dmg", 2], ["linux", "AppImage", 6]] as const) {
+      const { primary, alternatives } = groupDownloadPackages(assets, os);
+      expect(primary.map((item) => [item.arch, item.format])).toEqual([["x64", main], ["arm64", main]]);
+      expect(alternatives).toHaveLength(otherCount);
+      expect(new Set([...primary, ...alternatives])).toEqual(new Set(assets.filter((item) => item.os === os)));
+    }
+    const onlyArmFallback = assets.filter((asset) => !(asset.os === "linux" && asset.arch === "arm64" && asset.format === "AppImage"));
+    expect(groupDownloadPackages(onlyArmFallback, "linux").primary.map((item) => [item.arch, item.format])).toEqual([
+      ["x64", "AppImage"], ["arm64", "deb"],
+    ]);
+  });
+
+  test("labels verified native evidence separately from published build artifacts in both locales", () => {
+    const paths = { docs: "/docs/", changelog: "/changelog/" };
+    for (const locale of ["en", "zh-CN"] as const) {
+      const html = renderDownloadPage(locale, catalog(), paths);
+      expect(html).toContain("Microsoft Edge WebView2 Runtime");
+      expect(html).toContain("WebKitGTK 4.1");
+      expect(html).toContain("Debian 13");
+      expect(html).toContain(locale === "en" ? "not a minimum OS requirement" : "不是最低系统版本");
+      expect(html).toContain(locale === "en" ? "not smoke-tested natively" : "尚未原生验证");
+    }
+  });
+
+  test("filters primary and alternative packages without hiding other formats with a match", async () => {
+    const asset = (os: string, arch: string) => ({ dataset: { os, arch }, hidden: false });
+    const windowsX64 = asset("windows", "x64");
+    const windowsArm = asset("windows", "arm64");
+    const windowsAlternate = asset("windows", "x64");
+    const mac = asset("macos", "arm64");
+    const group = (assets: typeof windowsX64[]) => ({
+      hidden: false, querySelector: () => assets.find((item) => !item.hidden),
+    });
+    const windows = group([windowsX64, windowsArm, windowsAlternate]);
+    const macos = group([mac]);
+    const alternatives = group([windowsAlternate]);
+    const os = { value: "" };
+    const arch = { value: "" };
+    const empty = { hidden: true };
+    let change = () => {};
+    const controls = { hidden: true, addEventListener: (_: string, handler: () => void) => { change = handler; } };
+    const queries = {
+      "[data-download-controls]": controls,
+      "[data-download-os]": os,
+      "[data-download-arch]": arch,
+      "[data-device-note]": { textContent: "Choose", dataset: {} },
+      "[data-download-empty]": empty,
+    };
+    const all = {
+      "[data-download-platform]": [windows, macos],
+      "[data-download-alternatives]": [alternatives],
+      "[data-download-asset]": [windowsX64, windowsArm, windowsAlternate, mac],
+    };
+    const document = { querySelector: () => ({
+      querySelector: (selector: keyof typeof queries) => queries[selector],
+      querySelectorAll: (selector: keyof typeof all) => all[selector],
+    }) };
+    const js = await Bun.file(new URL("./public/download.js", import.meta.url)).text();
+    new Function("document", "navigator", js)(document, { userAgent: "Android Mobile" });
+    expect(controls.hidden).toBe(false);
+    os.value = "windows"; arch.value = "arm64"; change();
+    expect([windows.hidden, windowsArm.hidden, alternatives.hidden, macos.hidden]).toEqual([false, false, true, true]);
+    arch.value = "x64"; change();
+    expect([windowsX64.hidden, windowsArm.hidden, alternatives.hidden, windowsAlternate.hidden]).toEqual([false, true, false, false]);
+    os.value = "linux"; change();
+    expect(empty.hidden).toBe(false);
   });
 });
